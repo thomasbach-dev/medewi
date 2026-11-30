@@ -67,7 +67,8 @@ local, gitignored `.envrc` — see the README's Configuration section.
 - **Never send a single byte to port 2323.** It is the machine's bootloader
   port; the first byte resets the controller. `leva.Dial` refuses it; the
   sim ships a tripwire; keep both. The one exception is for a person, not
-  for code or agents: the barista restores an unedited backup by
+  for code or agents: the barista restores a fresh backup, unedited or
+  edited with `levabak write --set`, by
   [docs/runbooks/eeprom-restore.md](docs/runbooks/eeprom-restore.md)
   (decision 0008). Never connect there and never type into that session.
 - **Real-machine contact only when the user explicitly asks.** Machine

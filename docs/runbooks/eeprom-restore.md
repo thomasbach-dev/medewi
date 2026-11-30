@@ -1,10 +1,11 @@
-# Runbook: restore an unedited backup by the vendor procedure
+# Runbook: restore a backup by the vendor procedure
 
 The one allowed contact with the bootloader port
 ([decision 0008](../decisions/0008-manual-restore-probe.md), issue #83).
-The barista sends the machine the EEPROM image it already holds, with a
-terminal program, and keeps a log of every byte. If all goes well no
-setting changes; what we gain is the bootloader's real dialogue.
+The barista sends the machine a fresh backup of its own EEPROM, with a
+terminal program, and keeps a log of every byte. The image is either
+unedited (then no setting changes) or edited with `levabak write --set`
+(then exactly those settings change).
 
 Plan 30 minutes in which nobody needs coffee. Read the whole runbook
 once before the session, the section "When something goes wrong"
@@ -19,8 +20,11 @@ included.
    EEPROM, `c` clears flash and EEPROM, `f` erases the firmware (ito
    module manual p. 34). Type nothing else, and paste nothing, into the
    bootloader session.
-3. **Only the backup taken in this session.** Not an older one, and not
-   a file from `levabak write --set`.
+3. **Only the backup taken in this session**, as it is or edited with
+   `levabak write --set`. Not an older one: it would bring back old
+   counters and the old saved setpoint. Not an image edited by any
+   other means: `write` fixes the checksum, and a wrong checksum costs
+   every setting.
 4. **The first byte resets the controller.** Heating stops, a running
    program ends, cold mode is lost. While the bootloader runs, nothing
    regulates the boiler as far as we know: if the machine heats or
@@ -160,6 +164,25 @@ file: the settings were not checked` and `firmware differs (3.2, )`.
 The last line prints the session directory; the next steps find it by
 themselves (the newest one).
 
+**To change settings**, make the edited image now and send it in place
+of the copy. Keep the unedited copy as `orig.hex`: it is the way back.
+The example sets the eco timer to 46 minutes; `levabak show --eeprom`
+lists the paths that can be set.
+
+```sh
+D=private/backups
+W=$(ls -d private/restore-probe/*/ | tail -1); W=${W%/}
+SRC=$(ls "$D"/*_pre-restore.mcm.hex | tail -1)
+mv "$W/restore.hex" "$W/orig.hex"
+levabak write --out "$W/edit.mcm.hex" --set 'Eco/Eco=46' "$SRC"
+sed 's/$/\r/' "$W/edit.mcm.hex" > "$W/restore.hex"
+levabak check "$W/restore.hex"
+levabak diff "$SRC" "$W/restore.hex"
+```
+
+`write` and `diff` must both show the settings you asked for and the
+checksum byte 0x0087, and nothing else. Stop if there is more.
+
 ## 3. Release the machine
 
 ```sh
@@ -262,10 +285,12 @@ retries every 30 s. Try the backup again after a minute.
 
 Expected: `check` says `ok`; `diff` shows no `setting` row, and `eeprom`
 rows only for the counters of the state block, or none at all. That is
-the proof that the restore changed nothing.
+the proof that the restore changed nothing. After an edited image:
+`diff` shows the settings you set, their bytes and the checksum byte,
+as in step 2.
 
-If settings differ, or the machine shows factory defaults: go to "The
-settings are gone" below.
+If other settings differ, or the machine shows factory defaults: go to
+"The settings are gone" below.
 
 ## When something goes wrong
 
@@ -295,9 +320,9 @@ A damaged image makes the firmware reset every setting to factory
 defaults (firmware manual p. 234). The machine may then ask for its
 license key.
 
-1. Run the whole procedure again from step 3, with the same
-   `restore.hex`. The bootloader does not live in the EEPROM, so it is
-   still there.
+1. Run the whole procedure again from step 3, with the unedited
+   image (`orig.hex` after an edit, else the same `restore.hex`). The
+   bootloader does not live in the EEPROM, so it is still there.
 2. If the second restore also ends in defaults: stop. Enter the license
    key at the machine, then the settings by hand, reading them from the
    backup: `levabak show "$D"/*_pre-restore.mcu.txt`. Keep both wire

@@ -160,6 +160,6 @@ the machine. How they get there:
 - The default path never forces data entry (anti-goal: mandatory science).
 - No medewi software may ever connect to the leva! bootloader port
   (2323): the first byte sent to it resets the controller. The one
-  exception is a person restoring an unedited backup by
+  exception is a person restoring a fresh backup, unedited or edited with `levabak write --set`, by
   [runbooks/eeprom-restore.md](runbooks/eeprom-restore.md)
   ([decision 0008](decisions/0008-manual-restore-probe.md)).
