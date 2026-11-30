@@ -492,6 +492,71 @@ Tray 250 ml, Purge 2000 ml.
   `levabak check` cross-checks every entry that has a number in the MCu
   against the EEPROM. All backups of 2026-11-16 to 2026-11-27 pass.
 
+## Bootloader port (2323)
+
+One session, 2026-11-30: the barista restored an unedited backup by
+[runbooks/eeprom-restore.md](runbooks/eeprom-restore.md) (decision 0008,
+#83), with `socat`, `picocom` and `sx`. The wire log stays in
+`private/`. Everything here is from that one run. The rule stands: no
+medewi code and no agent connects to this port.
+
+- **Before the first byte** the port is a second view of the
+  controller's serial line: the idle banner `$id: leva! (3.2)` arrives
+  about once a second, as on port 23. Connecting changes nothing at the
+  machine.
+- **Entering:** the first data sent (here CR LF) resets the controller.
+  270 ms later the bootloader prints
+
+  ```
+  Connected to AVR
+
+  (q)uit (c)lear (f)lash (e)eprom (r)eset (p)ass-through (b)ootloader (s)ignal
+  ```
+
+  as one line, without the "or" of the manual. Line ends are CR LF, and
+  an empty line precedes each text. The menu line then repeats about
+  once a second for as long as no command comes (20 times in 20 s).
+- **`e`** needs no RETURN: 12 ms after the letter the bootloader prints
+  `Waiting for XMODEM...` (shorter than the manual's text). The first
+  `C` follows 0.5 s later, then one `C` a second. 19 of them passed
+  before the transfer started; the manual gives 60 s.
+- **The transfer** is plain XMODEM-CRC: 128-byte blocks, each answered
+  with ACK, EOT answered with ACK. The file was the stored `MCm` text
+  with CR LF line ends and the short end record `:00000001F`, 11532
+  bytes: 91 blocks, the last padded with 0x1A. No block was repeated.
+  A block took 0.2 s on average (0.13 to 0.30 s), 18 s in all.
+- **After the transfer** the bootloader was silent: no text, no menu.
+  `q` sent 34 s after the EOT got no answer, and neither did a CR LF 6 s
+  later. A short press of the encoder did nothing either (the manual
+  says it leaves the bootloader). The controller did not restart by
+  itself.
+- **The display** stayed black the whole time the bootloader ran
+  (operator).
+- **Leaving:** closing the TCP connection brought the firmware back, as
+  the stock esp-link source says (it resets the controller when a
+  programming connection closes). The machine started as after a
+  power-on (operator).
+- **Afterwards** the machine heated to its setpoint: the restart
+  dropped cold mode, as every restart does. The backup taken six minutes later has an `MCm`
+  image identical to the one sent, byte for byte, the state block and
+  its counters included.
+
+Open:
+
+- An identical image cannot prove that the bootloader wrote anything:
+  the result would be the same had it dropped the data. The steady
+  0.2 s per block fits an EEPROM write of the 44 or so bytes a block
+  carries, but that is a hint. Only a restore of an image with a known
+  change can settle it, and with it the question whether the bootloader
+  checks an image.
+- Whether `q` or the encoder (short or long press) works from the menu,
+  before a transfer. After one they did not.
+- What the heater outputs do while the bootloader runs.
+- Whether LF line ends and the standard end record `:00000001FF` are
+  taken as well.
+- Timing of the way back: from the closing of the connection to the
+  first banner on port 23.
+
 ## Autotune
 
 From the raw logs of three runs (2026-11-16, two on 2026-11-19), each
