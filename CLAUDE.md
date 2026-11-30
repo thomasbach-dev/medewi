@@ -82,6 +82,11 @@ local, gitignored `.envrc` — see the README's Configuration section.
   For the pure power toggles `MCa`/`MCe`/`MCE` (phase-2 daemon design) the
   clamp is vacuous and the watchdog is the firmware's own eco/standby
   timers; verify-after-write is still mandatory.
+- **The Wifi chip's web interface (port 80): GET only.** It has no
+  login, and its POST endpoints reset the controller, send text to it
+  and change Wifi, MQTT and serial settings
+  ([docs/machine-behaviour.md](docs/machine-behaviour.md)). Never POST
+  there, and fetch only the known pages and status endpoints.
 - **Never commit:** vendor-authored content (the Status-Monitor XML, help
   text), real `MCu`/`MCm` dumps (license key inside), private hostnames or
   paths. `private/` and `captures/` are gitignored;

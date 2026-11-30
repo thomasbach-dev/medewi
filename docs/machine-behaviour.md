@@ -492,6 +492,36 @@ Tray 250 ml, Purge 2000 ml.
   `levabak check` cross-checks every entry that has a number in the MCu
   against the EEPROM. All backups of 2026-11-16 to 2026-11-27 pass.
 
+## Web interface of the Wifi chip (port 80)
+
+Read on 2026-11-30 with GET requests only (pages, scripts, status
+endpoints).
+
+- It is the esp-link web interface under the vendor's name: version
+  string `ito 1.1 - 2019-06-30`, and the home page names esp-link as
+  its base. The same page describes port 2323 as the session below
+  found it: the first received character resets the controller and
+  starts the bootloader, then the port is a transparent bridge.
+- **It has no login, and it writes with POST:** `/console/reset` resets
+  the controller, `/console/send` sends text to it, `/console/baud`
+  changes the serial speed, `/log/reset` restarts the Wifi chip, and
+  the Wifi, MQTT and services forms change settings. medewi and agents
+  send GET only (`CLAUDE.md`).
+- **Syslog** (services page) forwards the Wifi chip's own debug log by
+  UDP: HTTP requests, connections accepted on port 23, Wifi events. No
+  machine data. Off by default (no host).
+- **MQTT** (protocols page) has two parts. The chip can publish its own
+  status, `{"rssi": …, "heap_free": …}`: signal strength and free
+  memory. And it can relay topics for the controller, which the
+  controller would have to ask for in SLIP frames on the serial line;
+  no vendor manual mentions MQTT, SLIP or syslog, and nothing suggests
+  that leva! does. Off by default.
+- Read-only status as JSON: `/system/info` (reset cause, baud rate,
+  free memory, flash partition), `/mqtt` (settings, plus the status
+  value with the RSSI even while MQTT is off), `/services/info`,
+  `/log/text` (the debug log), `/menu`. Pages come gzip-compressed
+  only: a client must accept gzip.
+
 ## Bootloader port (2323)
 
 One session, 2026-11-30: the barista restored an unedited backup by

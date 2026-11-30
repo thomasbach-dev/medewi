@@ -37,8 +37,11 @@ Two programs are involved, on the two chips of the ito module.
 
 **The Wifi chip (ESP8266)** runs a firmware based on the open-source
 [esp-link](https://github.com/jeelabs/esp-link). Port 2323 is esp-link's
-"programming port". In the stock source (`serial/serbridge.c`), which
-the vendor may have changed:
+"programming port". The module's own web page says so too: based on
+esp-link, and port 2323 resets the controller on the first received
+character and is then a transparent bridge for flashing. In the stock
+source (`serial/serbridge.c`), which the vendor may have changed in
+details:
 
 - Connecting does nothing. The first data received resets the
   controller, and the chip holds a "stay in the bootloader" signal for
