@@ -93,9 +93,11 @@ outputs, and whether it checks the image.
 - The transfer of a backup takes 18 s.
 - The display is black while the bootloader runs.
 - After the transfer the bootloader is silent and does not react to
-  `q`, RETURN or a short press of the encoder. Closing the connection
-  brings the firmware back, like a power-on.
-- The image read back afterwards was identical to the one sent.
+  `q`, RETURN or the encoder, pressed short or long. Closing the
+  connection brings the firmware back at once, like a power-on.
+- The image read back afterwards was identical to the one sent. A
+  second session the same day sent an image with one edited setting;
+  it was stored and accepted.
 
 Tried on a laptop against a local stand-in, not on the machine:
 
@@ -303,16 +305,12 @@ license key.
 
 ### The controller does not come back after closing
 
-In this order, waiting a minute after each:
+Wait a minute. Then switch the machine off at its power switch, wait
+ten seconds, switch it on. The encoder is no help: it did nothing in
+the bootloader, pressed short or long.
 
-1. Press the encoder, short and then long: the manual says it leaves
-   the bootloader like `q`. A short press did nothing in the first
-   session.
-2. Switch the machine off at its power switch, wait ten seconds, switch
-   it on.
-
-If it starts normally, go to step 8. If the display stays dark or shows
-the bootloader after both, connect again (step 4), press RETURN, and
+If it starts normally, go to step 8. If the display stays dark,
+connect again (step 4), press RETURN, and
 note what the terminal shows.
 
 ### A wrong key was typed

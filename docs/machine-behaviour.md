@@ -524,11 +524,24 @@ endpoints).
 
 ## Bootloader port (2323)
 
-One session, 2026-11-30: the barista restored an unedited backup by
-[runbooks/eeprom-restore.md](runbooks/eeprom-restore.md) (decision 0008,
-#83), with `socat`, `picocom` and `sx`. The wire log stays in
-`private/`. Everything here is from that one run. The rule stands: no
-medewi code and no agent connects to this port.
+Two sessions on 2026-11-30, both by the barista with `socat`, `picocom`
+and `sx`, following
+[runbooks/eeprom-restore.md](runbooks/eeprom-restore.md). The first
+restored an unedited backup (decision 0008, #83). The second, on the
+operator's decision the same evening, restored an image with one
+change made by `levabak write --set`. The wire logs stay in `private/`.
+The dialogue and the timing were the same in both; the numbers below
+are from the first. The rule stands: no medewi code and no agent
+connects to this port.
+
+- **The restore writes, and an edited image is accepted** (second
+  session). The image was a fresh backup with `Eco/Eco` set from 45 to
+  46 min, which changes one settings byte and the checksum byte 0x0087.
+  After the restart the machine kept all its settings, the menu showed
+  46, and the backup taken then has an `MCm` image identical to the
+  edited one, byte for byte; `levabak diff` shows the one setting and
+  the two bytes. So `levabak write` fixes the checksum the way the
+  firmware expects it.
 
 - **Before the first byte** the port is a second view of the
   controller's serial line: the idle banner `$id: leva! (3.2)` arrives
@@ -557,15 +570,15 @@ medewi code and no agent connects to this port.
   A block took 0.2 s on average (0.13 to 0.30 s), 18 s in all.
 - **After the transfer** the bootloader was silent: no text, no menu.
   `q` sent 34 s after the EOT got no answer, and neither did a CR LF 6 s
-  later. A short press of the encoder did nothing either (the manual
-  says it leaves the bootloader). The controller did not restart by
-  itself.
-- **The display** stayed black the whole time the bootloader ran
-  (operator).
+  later. Pressing the encoder did nothing either, short or for five
+  seconds (the manual says it leaves the bootloader). The controller
+  did not restart by itself.
+- **The display** stayed black the whole time the bootloader ran, and
+  the machine gave no beep or other sign (operator).
 - **Leaving:** closing the TCP connection brought the firmware back, as
   the stock esp-link source says (it resets the controller when a
   programming connection closes). The machine started as after a
-  power-on (operator).
+  power-on, with the display back at once (operator).
 - **Afterwards** the machine heated to its setpoint: the restart
   dropped cold mode, as every restart does. The backup taken six minutes later has an `MCm`
   image identical to the one sent, byte for byte, the state block and
@@ -573,15 +586,15 @@ medewi code and no agent connects to this port.
 
 Open:
 
-- An identical image cannot prove that the bootloader wrote anything:
-  the result would be the same had it dropped the data. The steady
-  0.2 s per block fits an EEPROM write of the 44 or so bytes a block
-  carries, but that is a hint. Only a restore of an image with a known
-  change can settle it, and with it the question whether the bootloader
-  checks an image.
-- Whether `q` or the encoder (short or long press) works from the menu,
-  before a transfer. After one they did not.
-- What the heater outputs do while the bootloader runs.
+- Whether the bootloader or the firmware rejects an image with a wrong
+  checksum, and what an interrupted transfer leaves behind. Neither was
+  tried. The manual says a bad checksum resets all settings.
+- Whether the bootloader writes each block as it arrives or the whole
+  image at the end. A block took 0.2 s in both sessions.
+- Whether `q` or the encoder works from the menu, before a transfer.
+  After one they did not.
+- What the heater outputs do while the bootloader runs. Nothing was
+  noticed from outside.
 - Whether LF line ends and the standard end record `:00000001FF` are
   taken as well.
 - Timing of the way back: from the closing of the connection to the
