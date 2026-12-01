@@ -1,10 +1,11 @@
-# Runbook: restore an unedited backup by the vendor procedure
+# Runbook: restore a backup by the vendor procedure
 
 The one allowed contact with the bootloader port
 ([decision 0008](../decisions/0008-manual-restore-probe.md), issue #83).
-The barista sends the machine the EEPROM image it already holds, with a
-terminal program, and keeps a log of every byte. If all goes well no
-setting changes; what we gain is the bootloader's real dialogue.
+The barista sends the machine a fresh backup of its own EEPROM, with a
+terminal program, and keeps a log of every byte. The image is either
+unedited (then no setting changes) or edited with `levabak write --set`
+(then exactly those settings change).
 
 Plan 30 minutes in which nobody needs coffee. Read the whole runbook
 once before the session, the section "When something goes wrong"
@@ -19,8 +20,11 @@ included.
    EEPROM, `c` clears flash and EEPROM, `f` erases the firmware (ito
    module manual p. 34). Type nothing else, and paste nothing, into the
    bootloader session.
-3. **Only the backup taken in this session.** Not an older one, and not
-   a file from `levabak write --set`.
+3. **Only the backup taken in this session**, as it is or edited with
+   `levabak write --set`. Not an older one: it would bring back old
+   counters and the old saved setpoint. Not an image edited by any
+   other means: `write` fixes the checksum, and a wrong checksum costs
+   every setting.
 4. **The first byte resets the controller.** Heating stops, a running
    program ends, cold mode is lost. While the bootloader runs, nothing
    regulates the boiler as far as we know: if the machine heats or
@@ -37,8 +41,11 @@ Two programs are involved, on the two chips of the ito module.
 
 **The Wifi chip (ESP8266)** runs a firmware based on the open-source
 [esp-link](https://github.com/jeelabs/esp-link). Port 2323 is esp-link's
-"programming port". In the stock source (`serial/serbridge.c`), which
-the vendor may have changed:
+"programming port". The module's own web page says so too: based on
+esp-link, and port 2323 resets the controller on the first received
+character and is then a transparent bridge for flashing. In the stock
+source (`serial/serbridge.c`), which the vendor may have changed in
+details:
 
 - Connecting does nothing. The first data received resets the
   controller, and the chip holds a "stay in the bootloader" signal for
@@ -77,8 +84,24 @@ came from (p. 58), and a bad settings checksum resets all settings to
 factory defaults (p. 234).
 
 Not known from any source: what the bootloader does with the heater
-outputs, whether it checks the image, and what it makes of our line
-ends and the short end record.
+outputs, and whether it checks the image.
+
+**Seen on the machine** in the first session (2026-11-30; details in
+[machine-behaviour.md](../machine-behaviour.md), "Bootloader port"):
+
+- Before the first byte the port shows the idle banner, like port 23.
+- The menu comes 0.3 s after RETURN and repeats about once a second.
+  Its text differs a little from the manual's (no "or").
+- `e` needs no RETURN and answers `Waiting for XMODEM...`, then one `C`
+  a second.
+- The transfer of a backup takes 18 s.
+- The display is black while the bootloader runs.
+- After the transfer the bootloader is silent and does not react to
+  `q`, RETURN or the encoder, pressed short or long. Closing the
+  connection brings the firmware back at once, like a power-on.
+- The image read back afterwards was identical to the one sent. A
+  second session the same day sent an image with one edited setting;
+  it was stored and accepted.
 
 Tried on a laptop against a local stand-in, not on the machine:
 
@@ -134,9 +157,31 @@ levabak diff "$SRC" "$W/restore.hex"
 echo "$W"
 ```
 
-`check` must say `ok`, and `diff` must say `no differences`. The last
-line prints the session directory; the next steps find it by
+`check` must say `ok`, and `diff` must say `no differences`. Both also
+print warnings that are fine here, because `restore.hex` stands alone
+and has no firmware version in its name: `unpaired mcm file`, `no MCu
+file: the settings were not checked` and `firmware differs (3.2, )`.
+The last line prints the session directory; the next steps find it by
 themselves (the newest one).
+
+**To change settings**, make the edited image now and send it in place
+of the copy. Keep the unedited copy as `orig.hex`: it is the way back.
+The example sets the eco timer to 46 minutes; `levabak show --eeprom`
+lists the paths that can be set.
+
+```sh
+D=private/backups
+W=$(ls -d private/restore-probe/*/ | tail -1); W=${W%/}
+SRC=$(ls "$D"/*_pre-restore.mcm.hex | tail -1)
+mv "$W/restore.hex" "$W/orig.hex"
+levabak write --out "$W/edit.mcm.hex" --set 'Eco/Eco=46' "$SRC"
+sed 's/$/\r/' "$W/edit.mcm.hex" > "$W/restore.hex"
+levabak check "$W/restore.hex"
+levabak diff "$SRC" "$W/restore.hex"
+```
+
+`write` and `diff` must both show the settings you asked for and the
+checksum byte 0x0087, and nothing else. Stop if there is more.
 
 ## 3. Release the machine
 
@@ -170,7 +215,9 @@ cd "$W"
 picocom --noinit --noreset --echo --omap crcrlf --send-cmd "sx -vv" --logfile screen.log tty
 ```
 
-picocom says `Terminal ready`. Still nothing was sent. Its own keys:
+picocom says `Terminal ready`, and the banner `$id: leva! (3.2)` scrolls
+by once a second: the firmware is still running. Still nothing was
+sent. picocom's own keys:
 `C-a C-s` sends a file, `C-a C-q` quits. Everything else you type goes
 to the bootloader, and you see it because of `--echo`.
 
@@ -181,9 +228,10 @@ machine does: beeps, display, pump, heating lamp.
 
 Press RETURN once.
 
-Expected: the machine beeps, the display changes, and terminal 2 shows
-`Connected to AVR` and the menu line `(q)uit or (c)lear (f)lash
-(e)eprom (r)eset (p)ass-through (b)ootloader (s)ignal`.
+Expected: the display goes black, and terminal 2 shows
+`Connected to AVR` and the menu line `(q)uit (c)lear (f)lash
+(e)eprom (r)eset (p)ass-through (b)ootloader (s)ignal`. The menu line
+repeats every second; that is normal.
 
 If nothing appears within 10 s: press nothing more. Go to "No answer
 after RETURN" below.
@@ -191,13 +239,12 @@ after RETURN" below.
 ## 6. Send the image
 
 1. Check Caps Lock. Type a lower-case `e`.
-2. Expected: `Waiting for XMODEM-CRC transfer...`, then a growing row
-   of `C`. If nothing comes within 3 s, press RETURN once (the manual
-   says a command wants it) and note that it was needed.
+2. Expected, at once and without RETURN: `Waiting for XMODEM...`, then
+   a row of `C` that grows by one a second.
 3. Within 60 s, press `C-a C-s`. picocom asks `*** file:`. Type
    `restore.hex` and press Enter.
-4. `sx` prints the blocks it sends and ends with `Transfer complete`.
-   It takes a few seconds.
+4. `sx` counts the bytes it sends and ends with `Transfer complete` and
+   `exit status: 0`. It takes about 20 seconds.
 
 Do not type while the transfer runs.
 
@@ -206,16 +253,19 @@ If `sx` ends with `Transfer incomplete`, or no `C` ever appears: go to
 
 ## 7. Leave the bootloader
 
-Type a lower-case `q`. If nothing happens within 3 s, press RETURN
-once.
+After a transfer the bootloader prints nothing and does not react to
+`q` or RETURN (first session). The way out is to close the connection:
 
-Expected: the controller starts again; the display shows the normal
-start-up. Note how long that takes.
+1. Wait 30 s after `Transfer complete`. Type nothing.
+2. Quit picocom with `C-a C-q`.
+3. Stop socat in terminal 1 with `Ctrl-C`.
 
-Then quit picocom with `C-a C-q` and stop socat in terminal 1 with
-`Ctrl-C`. Closing the connection resets the controller once more, if
-the Wifi chip behaves like stock esp-link: note whether the machine
-restarts a second time.
+Expected: the Wifi chip resets the controller, and the display shows
+the normal start-up. Note how long that takes.
+
+If you leave without a transfer, from the menu: type a lower-case `q`
+and note whether the controller starts again; then close the connection
+the same way.
 
 ## 8. Read back
 
@@ -235,10 +285,12 @@ retries every 30 s. Try the backup again after a minute.
 
 Expected: `check` says `ok`; `diff` shows no `setting` row, and `eeprom`
 rows only for the counters of the state block, or none at all. That is
-the proof that the restore changed nothing.
+the proof that the restore changed nothing. After an edited image:
+`diff` shows the settings you set, their bytes and the checksum byte,
+as in step 2.
 
-If settings differ, or the machine shows factory defaults: go to "The
-settings are gone" below.
+If other settings differ, or the machine shows factory defaults: go to
+"The settings are gone" below.
 
 ## When something goes wrong
 
@@ -258,7 +310,7 @@ If the display shows the bootloader but the terminal shows nothing, type
 ### The transfer fails
 
 The bootloader should be back at its menu. Type `e` and send the file
-once more. If it fails a second time, type `q` and go to step 8: the
+once more. If it fails a second time, leave by step 7 and go to step 8: the
 read-back shows what the machine holds now. Do not try other files or
 other tools in the same session.
 
@@ -268,28 +320,23 @@ A damaged image makes the firmware reset every setting to factory
 defaults (firmware manual p. 234). The machine may then ask for its
 license key.
 
-1. Run the whole procedure again from step 3, with the same
-   `restore.hex`. The bootloader does not live in the EEPROM, so it is
-   still there.
+1. Run the whole procedure again from step 3, with the unedited
+   image (`orig.hex` after an edit, else the same `restore.hex`). The
+   bootloader does not live in the EEPROM, so it is still there.
 2. If the second restore also ends in defaults: stop. Enter the license
    key at the machine, then the settings by hand, reading them from the
    backup: `levabak show "$D"/*_pre-restore.mcu.txt`. Keep both wire
    logs; they say what the bootloader did with the file.
 
-### The controller does not come back after `q`
+### The controller does not come back after closing
 
-In this order, waiting a minute after each:
+Wait a minute. Then switch the machine off at its power switch, wait
+ten seconds, switch it on. The encoder is no help: it did nothing in
+the bootloader, pressed short or long.
 
-1. Press the encoder once: the manual says it leaves the bootloader
-   like `q`.
-2. Close the connection: quit picocom (`C-a C-q`) and stop socat. Stock
-   esp-link then resets the controller into the firmware.
-3. Switch the machine off at its power switch, wait ten seconds, switch
-   it on.
-
-If it starts normally, go to step 8. If the display stays dark or shows
-the bootloader after all three, connect again (step 4), press RETURN,
-and note what the terminal shows.
+If it starts normally, go to step 8. If the display stays dark,
+connect again (step 4), press RETURN, and
+note what the terminal shows.
 
 ### A wrong key was typed
 
@@ -300,7 +347,7 @@ and note what the terminal shows.
   firmware file, then this restore. Stop the session and plan that
   calmly.
 - Anything else: type nothing more, note the key and what the terminal
-  shows, then `q`.
+  shows, then leave by step 7.
 
 ### The connection drops mid-session
 

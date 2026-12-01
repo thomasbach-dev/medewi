@@ -1,6 +1,11 @@
-# 0008 — A person may restore an unedited backup by the vendor procedure
+# 0008 — A person may restore a fresh backup by the vendor procedure
 
-Date: 2026-11-27. Status: accepted.
+Date: 2026-11-27. Status: accepted. Amended 2026-11-30: points 1 and 2
+also allow an image edited with `levabak write --set`. The operator
+decided so after two sessions that day: an unedited image, then one
+with a single setting changed, both stored and accepted
+(`docs/machine-behaviour.md`, "Bootloader port"). The context below is
+as written before those sessions.
 
 ## Context
 
@@ -33,13 +38,14 @@ changes.
 
 ## Decision
 
-1. The barista may restore an **unedited** backup with a terminal
-   program, following
+1. The barista may restore a fresh backup with a terminal program,
+   following
    [runbooks/eeprom-restore.md](../runbooks/eeprom-restore.md). This is
    the only allowed contact with port 2323.
 2. The image is a backup of the same machine on the same firmware, taken
-   in the same session and passed by `levabak check`. No image from
-   `levabak write --set`, and no older backup.
+   in the same session and passed by `levabak check`. It is sent as it
+   is, or edited with `levabak write --set` and nothing else. No older
+   backup.
 3. The only keys sent to the bootloader are RETURN, `e` and `q`, plus
    the XMODEM transfer. The other bootloader commands erase the EEPROM
    or the firmware and are never typed.
@@ -50,9 +56,8 @@ changes.
    types into the terminal session. `leva.Dial` keeps refusing the port
    and the simulator keeps its tripwire.
 
-Not decided here: a restore of an edited image, and a restore done by
-medewid. Each needs its own record, written with what this probe shows
-(#87).
+Not decided here: a restore done by medewid. It needs its own record,
+written with what the manual sessions show (#87).
 
 ## Consequences
 

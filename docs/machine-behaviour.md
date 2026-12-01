@@ -492,6 +492,114 @@ Tray 250 ml, Purge 2000 ml.
   `levabak check` cross-checks every entry that has a number in the MCu
   against the EEPROM. All backups of 2026-11-16 to 2026-11-27 pass.
 
+## Web interface of the Wifi chip (port 80)
+
+Read on 2026-11-30 with GET requests only (pages, scripts, status
+endpoints).
+
+- It is the esp-link web interface under the vendor's name: version
+  string `ito 1.1 - 2019-06-30`, and the home page names esp-link as
+  its base. The same page describes port 2323 as the session below
+  found it: the first received character resets the controller and
+  starts the bootloader, then the port is a transparent bridge.
+- **It has no login, and it writes with POST:** `/console/reset` resets
+  the controller, `/console/send` sends text to it, `/console/baud`
+  changes the serial speed, `/log/reset` restarts the Wifi chip, and
+  the Wifi, MQTT and services forms change settings. medewi and agents
+  send GET only (`CLAUDE.md`).
+- **Syslog** (services page) forwards the Wifi chip's own debug log by
+  UDP: HTTP requests, connections accepted on port 23, Wifi events. No
+  machine data. Off by default (no host).
+- **MQTT** (protocols page) has two parts. The chip can publish its own
+  status, `{"rssi": …, "heap_free": …}`: signal strength and free
+  memory. And it can relay topics for the controller, which the
+  controller would have to ask for in SLIP frames on the serial line;
+  no vendor manual mentions MQTT, SLIP or syslog, and nothing suggests
+  that leva! does. Off by default.
+- Read-only status as JSON: `/system/info` (reset cause, baud rate,
+  free memory, flash partition), `/mqtt` (settings, plus the status
+  value with the RSSI even while MQTT is off), `/services/info`,
+  `/log/text` (the debug log), `/menu`. Pages come gzip-compressed
+  only: a client must accept gzip.
+
+## Bootloader port (2323)
+
+Two sessions on 2026-11-30, both by the barista with `socat`, `picocom`
+and `sx`, following
+[runbooks/eeprom-restore.md](runbooks/eeprom-restore.md). The first
+restored an unedited backup (decision 0008, #83). The second, on the
+operator's decision the same evening, restored an image with one
+change made by `levabak write --set`. The wire logs stay in `private/`.
+The dialogue and the timing were the same in both; the numbers below
+are from the first. The rule stands: no medewi code and no agent
+connects to this port.
+
+- **The restore writes, and an edited image is accepted** (second
+  session). The image was a fresh backup with `Eco/Eco` set from 45 to
+  46 min, which changes one settings byte and the checksum byte 0x0087.
+  After the restart the machine kept all its settings, the menu showed
+  46, and the backup taken then has an `MCm` image identical to the
+  edited one, byte for byte; `levabak diff` shows the one setting and
+  the two bytes. So `levabak write` fixes the checksum the way the
+  firmware expects it.
+
+- **Before the first byte** the port is a second view of the
+  controller's serial line: the idle banner `$id: leva! (3.2)` arrives
+  about once a second, as on port 23. Connecting changes nothing at the
+  machine.
+- **Entering:** the first data sent (here CR LF) resets the controller.
+  270 ms later the bootloader prints
+
+  ```
+  Connected to AVR
+
+  (q)uit (c)lear (f)lash (e)eprom (r)eset (p)ass-through (b)ootloader (s)ignal
+  ```
+
+  as one line, without the "or" of the manual. Line ends are CR LF, and
+  an empty line precedes each text. The menu line then repeats about
+  once a second for as long as no command comes (20 times in 20 s).
+- **`e`** needs no RETURN: 12 ms after the letter the bootloader prints
+  `Waiting for XMODEM...` (shorter than the manual's text). The first
+  `C` follows 0.5 s later, then one `C` a second. 19 of them passed
+  before the transfer started; the manual gives 60 s.
+- **The transfer** is plain XMODEM-CRC: 128-byte blocks, each answered
+  with ACK, EOT answered with ACK. The file was the stored `MCm` text
+  with CR LF line ends and the short end record `:00000001F`, 11532
+  bytes: 91 blocks, the last padded with 0x1A. No block was repeated.
+  A block took 0.2 s on average (0.13 to 0.30 s), 18 s in all.
+- **After the transfer** the bootloader was silent: no text, no menu.
+  `q` sent 34 s after the EOT got no answer, and neither did a CR LF 6 s
+  later. Pressing the encoder did nothing either, short or for five
+  seconds (the manual says it leaves the bootloader). The controller
+  did not restart by itself.
+- **The display** stayed black the whole time the bootloader ran, and
+  the machine gave no beep or other sign (operator).
+- **Leaving:** closing the TCP connection brought the firmware back, as
+  the stock esp-link source says (it resets the controller when a
+  programming connection closes). The machine started as after a
+  power-on, with the display back at once (operator).
+- **Afterwards** the machine heated to its setpoint: the restart
+  dropped cold mode, as every restart does. The backup taken six minutes later has an `MCm`
+  image identical to the one sent, byte for byte, the state block and
+  its counters included.
+
+Open:
+
+- Whether the bootloader or the firmware rejects an image with a wrong
+  checksum, and what an interrupted transfer leaves behind. Neither was
+  tried. The manual says a bad checksum resets all settings.
+- Whether the bootloader writes each block as it arrives or the whole
+  image at the end. A block took 0.2 s in both sessions.
+- Whether `q` or the encoder works from the menu, before a transfer.
+  After one they did not.
+- What the heater outputs do while the bootloader runs. Nothing was
+  noticed from outside.
+- Whether LF line ends and the standard end record `:00000001FF` are
+  taken as well.
+- Timing of the way back: from the closing of the connection to the
+  first banner on port 23.
+
 ## Autotune
 
 From the raw logs of three runs (2026-11-16, two on 2026-11-19), each

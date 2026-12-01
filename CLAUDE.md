@@ -67,7 +67,8 @@ local, gitignored `.envrc` — see the README's Configuration section.
 - **Never send a single byte to port 2323.** It is the machine's bootloader
   port; the first byte resets the controller. `leva.Dial` refuses it; the
   sim ships a tripwire; keep both. The one exception is for a person, not
-  for code or agents: the barista restores an unedited backup by
+  for code or agents: the barista restores a fresh backup, unedited or
+  edited with `levabak write --set`, by
   [docs/runbooks/eeprom-restore.md](docs/runbooks/eeprom-restore.md)
   (decision 0008). Never connect there and never type into that session.
 - **Real-machine contact only when the user explicitly asks.** Machine
@@ -82,6 +83,11 @@ local, gitignored `.envrc` — see the README's Configuration section.
   For the pure power toggles `MCa`/`MCe`/`MCE` (phase-2 daemon design) the
   clamp is vacuous and the watchdog is the firmware's own eco/standby
   timers; verify-after-write is still mandatory.
+- **The Wifi chip's web interface (port 80): GET only.** It has no
+  login, and its POST endpoints reset the controller, send text to it
+  and change Wifi, MQTT and serial settings
+  ([docs/machine-behaviour.md](docs/machine-behaviour.md)). Never POST
+  there, and fetch only the known pages and status endpoints.
 - **Never commit:** vendor-authored content (the Status-Monitor XML, help
   text), real `MCu`/`MCm` dumps (license key inside), private hostnames or
   paths. `private/` and `captures/` are gitignored;
