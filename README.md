@@ -287,3 +287,5 @@ go test ./...                 # unit + conformance against the simulator
 nix build .#levasim           # also .#levacap, .#levalog, .#levabak, .#medewid, .#medewictl
 go run ./cmd/levasim --fixtures testdata/fixtures/synthetic
 ```
+
+`levasim --bootloader ADDR` also serves the bootloader port; it is off by default, the first byte on that port resets the simulated controller into its bootloader, and the tripwire stays the default on 2323.

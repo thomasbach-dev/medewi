@@ -99,12 +99,47 @@ func TestServesOnFlagAddr(t *testing.T) {
 	if code := r.shutdown(); code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, r.stderr.String())
 	}
-	m := regexp.MustCompile(`(?m)^levasim listening on (\S+) \(tripwire off\)$`).FindStringSubmatch(r.stdout.String())
+	m := regexp.MustCompile(`(?m)^levasim listening on (\S+) \(tripwire off, bootloader off\)$`).FindStringSubmatch(r.stdout.String())
 	if m == nil {
 		t.Fatalf("no listen line in stdout: %q", r.stdout.String())
 	}
 	if m[1] != r.addr {
 		t.Errorf("printed addr %q, ready addr %q", m[1], r.addr)
+	}
+}
+
+func TestBootloaderFlag(t *testing.T) {
+	r := start(t, "--addr", "127.0.0.1:0", "--tripwire", "", "--bootloader", "127.0.0.1:0")
+	m := regexp.MustCompile(`(?m)^levasim listening on \S+ \(tripwire off, bootloader (\S+)\)$`).FindStringSubmatch(r.stdout.String())
+	if m == nil || m[1] == "off" {
+		t.Fatalf("no bootloader address in stdout: %q", r.stdout.String())
+	}
+	c, err := net.Dial("tcp", m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 1)
+	if _, err := c.Read(buf); err != nil {
+		t.Fatalf("no banner from the bootloader port: %v", err)
+	}
+}
+
+func TestBootloaderClashesWithTripwire(t *testing.T) {
+	var out, errb bytes.Buffer
+	done := make(chan struct{})
+	close(done)
+	code := run([]string{"--addr", "127.0.0.1:0", "--bootloader", "127.0.0.1:2323"}, &out, &errb, nil, done)
+	if code != 2 {
+		t.Fatalf("exit %d, want 2; stderr: %s", code, errb.String())
+	}
+	want := `levasim: --bootloader and --tripwire are both 127.0.0.1:2323: move the tripwire or turn it off with --tripwire ""` + "\n"
+	if errb.String() != want {
+		t.Errorf("stderr = %q, want %q", errb.String(), want)
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q, want nothing listening", out.String())
 	}
 }
 
