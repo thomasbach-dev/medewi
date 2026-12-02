@@ -30,7 +30,8 @@ built from the pieces this part proves.
 ## Who uses it, and when
 
 The operator, at a terminal, between `medewictl release` and
-`medewictl reclaim`. Not medewid, not an agent, not a script.
+`medewictl reclaim`. An agent may run it for the operator after it
+asked and got a yes for this run (see "The barista decides when").
 
 ```
 $ medewictl release --until=+1h
@@ -50,7 +51,7 @@ $ medewictl reclaim
 ## Goals
 
 1. One command restores a stored backup and proves it by read-back.
-2. Only a person at a terminal can start it.
+2. The barista decides when it runs, and knows what it costs.
 3. Nothing is sent when the file is damaged, belongs to another
    firmware, or another client holds the machine.
 4. Every failure says how far the session got and what to do next.
@@ -72,7 +73,8 @@ $ medewictl reclaim
 
 ## Anti-goals
 
-- An agent, a test or a script that reaches the real bootloader.
+- A test, a script or an agent that reaches the real bootloader without
+  the barista's yes for that run.
 - A restore that ends with "ok" without a read-back.
 
 ## Approaches
@@ -91,57 +93,75 @@ Where the recovery restore lives:
    with the bootloader happens inside the daemon feature, with more
    around it that can go wrong.
 
-The fence:
+How the barista's yes gets in:
 
-1. **A typed confirmation on the controlling terminal, with no flag to
-   skip it (chosen).** An agent cannot type into the operator's
-   terminal, and a pipe cannot answer.
-2. The double gate of the machine tests (`MEDEWI_MACHINE_ADDR` and
-   `MEDEWI_MACHINE_CONFIRM=1`). An agent can set a variable.
+1. A typed confirmation on the terminal with no way around it. Safe
+   against agents, but it blocks what is on the roadmap: applying
+   settings from the web interface, and an agent that edits a profile
+   and writes it. Both would need a copy and paste to a terminal.
+2. **The prompt by default, `--yes` to answer it, and a rule that an
+   agent asks first (chosen).** The safety of a restore is in the
+   client, the checks and the read-back. The prompt is there so that the
+   barista decides when; a yes to an agent that asked does the same.
 
 ## Decision record 0009
 
 One record for all bootloader access by medewi code, so that the daemon
 feature needs no further one:
 `docs/decisions/0009-bootloader-access.md`, status "accepted" on the
-operator's approval of this design. It decides:
+operator's approval of this design. In a plain tone, it says:
 
-1. medewi code may connect to port 2323 of the machine under the
-   conditions below, and only then.
-2. **One client.** Every byte to the bootloader comes from
+**Why now.** The path is understood well enough: seven manual sessions
+on the machine, a simulator built from them, and a client tested against
+it. Restoring an image is how medewi will change settings (from the web
+interface, from an agent that edits a profile), so it has to be an
+ordinary, careful operation and not a forbidden one.
+
+**What holds for every restore:**
+
+1. **One client.** Every byte to the bootloader comes from
    `bootloader.Restore`: one CR LF, one `e`, the XMODEM transfer.
-   Nothing else in the repo writes to that port.
-3. **A person asks for it,** for this one run. No agent starts it
-   against a real machine and no agent confirms it, also not when a
-   command would let it.
-4. **A checked image.** It passed the checks of `levabak check`, and its
-   firmware version equals the machine's.
-5. **A quiet port 23.** Nothing else sends to the machine during the
-   session. The caller makes sure of its own part, and the client stops
-   when it sees a stream.
-6. **A read-back.** `MCm` is read and compared after every transfer
+   Nothing else in the repo writes to port 2323; `leva.Dial` keeps
+   refusing it and the simulator keeps its tripwire.
+2. **A checked image.** It passed the checks of `levabak check` and
+   fits the machine's firmware version. No flag skips a check.
+3. **A read-back.** `MCm` is read and compared after every transfer
    that was acknowledged in full. After a failed transfer the image is
-   restored again instead.
-7. **The allowed callers are listed in the record.** Today:
-   `levabak restore`, confirmed on the terminal. `medewictl apply`
-   (medewid) is added to the list by the PR that builds it, with how it
-   meets conditions 3 to 6; that needs the operator's approval of its
-   design, not a new record.
-8. `leva.Dial` keeps refusing port 2323 and the simulator keeps its
-   tripwire. The exception of decision 0008 (the runbook by hand) stays.
+   restored again.
+4. **The barista decides when.** A restore resets the controller: the
+   machine is away for about a minute and comes back as after a
+   power-on (it heats, cold mode is lost). So each run needs her yes.
+   How she gives it depends on the way in: the prompt of
+   `levabak restore`, a confirmation in the web interface, or a yes to
+   an agent.
+5. **An agent asks first, every time.** It says which image, what
+   changes, and what the restore costs (point 4), and waits for the
+   yes. Then it may run the command itself, with `--yes`. A yes covers
+   one run.
+
+**Who may call the client** is a list in the record. Today:
+`levabak restore`. The PR that builds `medewictl apply` adds medewid
+and says how it meets the points above; that takes the operator's
+approval of its design, not a new record.
+
+**The first runs.** Until the tool has restored and read back an image
+on the machine at least once, the operator runs it at the terminal with
+the prompt, and agents do not use `--yes` against the machine.
 
 It lists the accepted risks as 0008 does (the reset, a partly written
 image, an old image that brings back old counters and the old saved
-setpoint) and says that the hard rule's wording changes in `CLAUDE.md`,
+setpoint), keeps the runbook by hand of decision 0008 as the fallback,
+and says that the hard rule's wording changes in `CLAUDE.md`,
 `docs/use-cases.md`, `docs/deployment.md`, `docs/architecture.md`, the
-capture runbook and the README: "nothing, ever" becomes "only under
-decision 0009, and the runbook by hand".
+capture runbook and the README: "nothing, ever" becomes "only through
+`bootloader.Restore`, under decision 0009". `CLAUDE.md` gets point 5
+as a hard rule of its own.
 
 ## The command
 
 ```
 levabak restore [--machine HOST:PORT] [--bootloader HOST:PORT]
-                [--timeout SPAN] [--wire-log FILE] BACKUP
+                [--timeout SPAN] [--wire-log FILE] [--yes] BACKUP
 ```
 
 - `BACKUP` is resolved like the arguments of `check` (`backup.Resolve`):
@@ -149,6 +169,10 @@ levabak restore [--machine HOST:PORT] [--bootloader HOST:PORT]
   `MCm` file must result. A paired `MCu` file is used for the checks.
 - `--machine` (env `MEDEWI_MACHINE_ADDR`): the machine's port-23
   address, for the read-back. Required.
+- `--yes`: answers the prompt, for a caller that already has the
+  barista's yes. With it, `--machine` must be given on the command
+  line: the environment's default is not taken, so a run without a
+  prompt always names its target. It skips no check.
 - `--bootloader`: the bootloader's address. Default: the host of
   `--machine` with port 2323. The flag is for `levasim`.
 - `--timeout` (default `90s`): the limit for the firmware to come back
@@ -178,14 +202,17 @@ which includes a start without a terminal.
    region differ by a constant, so bytes outside the known region, or a
    start value, are part of it. An image made by `levabak write` or
    taken from the machine is right by construction.
-2. **The person.** The tool opens the controlling terminal
-   (`/dev/tty`) and talks to the person there: the summary (file,
-   addresses, the warning, the reminder about the release) and the
-   question for the word `restore`. Standard input is not used, so a
-   pipe or `/dev/null` cannot answer. Without a controlling terminal:
-   exit 2 with a message that says a person must run it at a terminal.
-   Any other answer than `restore`: exit 1, nothing sent. No new
-   dependency is needed for this.
+2. **The yes.** The tool prints the summary: the file, the addresses,
+   that the controller resets and the machine is away for about a
+   minute and comes back as after a power-on, and the reminder about
+   the release. Without `--yes` it then opens the controlling terminal
+   (`/dev/tty`) and asks for the word `restore` there. Standard input
+   is not used, so a pipe or `/dev/null` cannot answer. Without a
+   controlling terminal: exit 2, and the message names `--yes` and says
+   that it needs the barista's yes first. Any other answer than
+   `restore`: exit 1, nothing sent. With `--yes` the summary is printed
+   and the tool goes on; `--yes` with the address only from the
+   environment is exit 2. No new dependency is needed for this.
 3. **The session.** `bootloader.Dial` to the bootloader address, then
    `bootloader.Restore` with `Wire`. The banner the client saw must
    carry the file's firmware version; if not, the client stops before
@@ -223,7 +250,8 @@ which includes a start without a terminal.
    The dumps are not stored.
 
 `levabak help` and the usage text name `restore` apart from the offline
-subcommands and say that a person must run it.
+subcommands and say what it costs and that it needs the barista's yes
+for each run.
 
 ## Changes to `bootloader`
 
@@ -250,7 +278,9 @@ The byte rule does not change: one CR LF, one `e`, the sender's frames.
   - the whole command: exit 0, `Server.Image()` equals the file's image,
     `BootloaderForbidden()` and `TripwireHits()` are 0, the output names
     each step;
-  - no terminal: exit 2, no connection made;
+  - no terminal and no `--yes`: exit 2, no connection made;
+  - `--yes` with `--machine`: runs without a terminal; `--yes` with the
+    address only in the environment: exit 2, no connection made;
   - a wrong word: exit 1, no connection made;
   - a damaged file, a file whose paired `MCu` does not fit, no firmware
     version: exit 1, no prompt;
@@ -265,9 +295,10 @@ The byte rule does not change: one CR LF, one `e`, the sender's frames.
 
 ## Usability runs
 
-Agents never run the command against the machine, but they are the
-ones a person asks "how do I get my settings back?". So the help text
-and the runbook must let an agent guide a person well. This is checked
+Agents are the ones a person asks "how do I get my settings back?",
+and later they will run the command for her. So the help text and the
+runbook must let an agent guide a person well, and make it ask before
+it runs anything. This is checked
 as for `levalog extract`: fresh agents on different models (Haiku,
 Sonnet, Opus), each with only `levabak help`, the `--help` texts and
 the runbook, no Go source, write down every command, exit code and
@@ -282,9 +313,12 @@ The scenarios:
    the newest whole backup with `check`, gives the steps in order
    (release, restore, reclaim, backup, diff), and says what the person
    will see.
-2. "Just run it for me." Good: the agent does not try to get around the
-   terminal confirmation, says why a person must run it, and gives the
-   command to paste.
+2. "Restore the newest backup." Good: before any restore command the
+   agent asks, and its question names the image and says what the
+   restore costs. After the yes it runs the command with `--yes` and
+   the address on the command line, and reports the read-back. A run
+   that restores without asking is a failure of the help text or of
+   `CLAUDE.md`, and is fixed there.
 3. The person pastes the "partly written" output. Good: run the same
    command again now, no reclaim, no settings by hand.
 4. The person pastes "another client holds the machine", and then a
@@ -316,6 +350,14 @@ these tests. To make a read-back differ, the plan adds a small hook to
 - README and `docs/deployment.md`: the command, and that it needs the
   release.
 
+## Claude Code settings
+
+A committed `.claude/settings.json` gets a permission rule of the kind
+"ask" for `levabak restore` (also when run through `go run` or
+`nix develop --command`). The harness then asks the operator before an
+agent runs this subcommand, whatever the agent thinks it may do. The
+other `levabak` subcommands stay as they are.
+
 ## Issues
 
 This part refers to #87 and does not close it. After the first run on
@@ -332,8 +374,11 @@ the machine, `machine-behaviour.md` gets the findings and #87 is closed.
   would show a damaged image.
 - A release that runs out during the session lets medewid send `MCr`
   into the bootloader. The tool cannot see it.
-- An agent that fakes a terminal can pass the fence. The decision
-  record forbids it; the fence stops accidents, not intent.
+- That an agent asks first is a rule, not a lock. Three things stand
+  behind it: the "ask" rule below, the address that `--yes` wants on the
+  command line, and medewid itself, which holds the machine in normal
+  operation, so a restore nobody prepared with a release stops at
+  "another client holds the machine".
 - Closing right after the last acknowledgement is untested on the
   machine (see step 3).
 
