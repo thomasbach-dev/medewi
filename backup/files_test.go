@@ -3,6 +3,7 @@ package backup
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -173,5 +174,42 @@ func TestResolveDirOrdersByTimeAcrossSubdirs(t *testing.T) {
 	}
 	if !bks[0].Time.Before(bks[1].Time) {
 		t.Errorf("order: %v then %v", bks[0].Time, bks[1].Time)
+	}
+}
+
+func TestBackupProblems(t *testing.T) {
+	l := Layout{Firmware: "test", Entries: []Entry{
+		{Offset: 0, Type: "u16", Scale: 0.1, Sub: 181, MCuPath: "Alpha/Pump", Compare: true},
+	}}
+	mcu := func(v string, probs ...Problem) *MCu {
+		return &MCu{Settings: []Setting{{Path: "Alpha/Pump", Value: v}}, Problems: probs}
+	}
+	mcm := func(probs ...Problem) *MCm {
+		return &MCm{Image: []byte{0xd6, 0}, Problems: probs}
+	}
+	pu := Problem{Line: 3, Kind: KindMCu, Text: "u"}
+	pm := Problem{Line: 5, Kind: KindMCm, Text: "m"}
+
+	if got := (&Backup{MCu: mcu("3.3b"), MCm: mcm()}).Problems(l, true); got != nil {
+		t.Errorf("whole backup: %+v", got)
+	}
+	if got := (&Backup{MCu: mcu("3.3b"), MCm: mcm(pm)}).Problems(l, true); !reflect.DeepEqual(got, []Problem{pm}) {
+		t.Errorf("damaged MCm: %+v", got)
+	}
+	if got := (&Backup{MCu: mcu("3.3b", pu), MCm: mcm(pm)}).Problems(l, true); !reflect.DeepEqual(got, []Problem{pu, pm}) {
+		t.Errorf("MCu problems come first: %+v", got)
+	}
+	bad := &Backup{MCu: mcu("4.0"), MCm: mcm()}
+	if got := bad.Problems(l, true); len(got) != 1 || got[0].Kind != KindPair {
+		t.Errorf("contradiction with a layout: %+v", got)
+	}
+	if got := bad.Problems(l, false); got != nil {
+		t.Errorf("contradiction without a layout: %+v", got)
+	}
+	if got := (&Backup{MCu: mcu("3.3b", pu)}).Problems(l, true); !reflect.DeepEqual(got, []Problem{pu}) {
+		t.Errorf("only MCu: %+v", got)
+	}
+	if got := (&Backup{MCm: mcm(pm)}).Problems(l, true); !reflect.DeepEqual(got, []Problem{pm}) {
+		t.Errorf("only MCm: %+v", got)
 	}
 }
