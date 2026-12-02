@@ -452,6 +452,30 @@ After the migration an older medewid refuses to start ("unsupported
 schema version 2"), so rolling back needs the database copy taken before
 the upgrade.
 
+## Brew notes
+
+A recorded brew can carry one short note, for example a verdict after
+tasting. It is never required.
+
+```sh
+medewictl status                            # last_brew: id=42 …
+medewictl note 42 a bit sour, grind finer
+medewictl note --clear 42
+```
+
+| Endpoint | Body | Reply |
+| --- | --- | --- |
+| `POST /api/brews/{id}/note` | `{"text": "…"}`; `""` clears the note | `{"ok", "id", "notes"}` |
+
+The text is one line of at most 200 bytes of UTF-8, without control
+characters (tab, CR and LF included); anything else gets 400, an unknown
+brew 404. The `text` key is required, so `{}` does not clear a note by
+accident. The note is stored in the existing `notes` column of the
+`brews` table (no schema change), and `GET /api/brews` and `last_brew` in
+`GET /api/status` return it. The endpoint has the same mTLS client-CA
+protection and cross-origin checks as `POST /api/power`. It touches only
+the database, so it also works while the machine is released.
+
 ## Backups
 
 **Brew database.** `medewi.db` runs in WAL mode: committed data can sit in

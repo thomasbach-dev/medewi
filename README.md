@@ -188,6 +188,15 @@ panel's Mark field or `medewictl mark`) writes `mark: …` into the raw log,
 to find a moment again later. Design:
 [docs/design/2026-11-05-display-sampling.md](docs/design/2026-11-05-display-sampling.md).
 
+**Brew notes.** After tasting, you can attach a short note to a recorded
+brew: `POST /api/brews/{id}/note` with `{"text": "…"}`, or `medewictl
+note ID TEXT…`. The note goes into the brew's `notes` in the database, so
+it survives a restart, and `GET /api/brews` and `last_brew` in
+`/api/status` return it. A note is optional, one line, at most 200 bytes
+of UTF-8, without control characters; a new note replaces the old one,
+and `""` (`medewictl note --clear ID`) removes it. The ops panel does not
+list brews yet, so it has no note field.
+
 NixOS module (`nixosModules.medewid`): options
 `services.medewid.{enable,package,environmentFile,xmlFile,tlsCert,tlsKey,tlsClientCA,tlsMetricsCA,listen,healthAddr,openFirewall,ipAddressAllow}`.
 Step-by-step deployment (certificates, sandbox, event hook, metrics,
@@ -216,6 +225,8 @@ server CA. Unset, the three files default to `client.crt`, `client.key` and
 medewictl status
 medewictl power eco            # active | eco | standby
 medewictl mark pre-infusion over
+medewictl note 42 a bit sour, grind finer   # note on brew 42 (id from status' last_brew)
+medewictl note --clear 42                   # remove it
 medewictl backup --out DIR [--note TEXT]
 medewictl release --until=+1h30min  # free the machine; default +1h; also 15:00 (systemd.time)
 medewictl reclaim                   # take it back early
