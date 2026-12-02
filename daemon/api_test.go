@@ -465,7 +465,8 @@ func TestAPIBrewNoteBadRequests(t *testing.T) {
 		"NUL":                 {path, `{"text":"a\u0000b"}`, 400},
 		"DEL":                 {path, "{\"text\":\"a\x7fb\"}", 400},
 		"C1 control":          {path, `{"text":"a\u0085b"}`, 400},
-		"line separator":      {path, `{"text":"a b"}`, 400},
+		"line separator":      {path, `{"text":"a\u2028b"}`, 400},
+		"paragraph separator": {path, `{"text":"a\u2029b"}`, 400},
 		"invalid UTF-8":       {path, "{\"text\":\"a\xffb\"}", 400},
 		"lone surrogate":      {path, `{"text":"a\udc00b"}`, 400},
 		"body over 1 KiB":     {path, `{"text":"a","pad":"` + strings.Repeat("x", 1100) + `"}`, 400},
