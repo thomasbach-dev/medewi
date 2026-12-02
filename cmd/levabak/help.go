@@ -147,7 +147,10 @@ guess). Entries that lie past the end of the image are skipped. The
 counters and the current setpoints sit in a state block that the
 firmware moves: its entries are read where the block is in that image
 (so their offsets differ between backups) and are left out when the
-image holds no such block. There
+image holds no such block. The flow test and the pressure test each
+store a curve: one row per phase angle, the angle in name ("flow test
+at 5° (ml/min)", "pressure test at 120° (bar)"). A curve is listed
+only when its flag byte says the test ran. There
 --path selects by the entry's MCu path (entries without one are dropped).`,
 		examples: []string{
 			"  levabak show x.mcu.txt                                  # the settings of one backup",
@@ -176,7 +179,12 @@ decoded values, then the unknown changed bytes as runs of hex. The state
 block (counters, current setpoints) is compared by meaning: if it sits at
 different places in A and B, the first eeprom row says so (note "state
 block moved", a and b its offsets), and the block's rows have B's offset
-as key and "at 0x.... in A" in note. A setting
+as key and "at 0x.... in A" in note. A test curve is compared point by
+point when the test ran on either side; a side where it never ran is
+empty, with "no test data in A" (or B) in note. A setting whose value
+changes between a phase angle ("85°") and a flow rate ("3.6ML/S") has
+"display format changed" in note: after a flow test the firmware shows
+pump power as a flow rate; the stored value is not compared. A setting
 in a damaged region of a damaged backup (see check) is marked damaged in
 note instead of being reported as added or removed; with any damage a
 path on one side only is "damaged; only in A" or "damaged; only in B".
@@ -201,7 +209,7 @@ BACKUPs it lists the layout of each distinct firmware among them. A
 firmware without a layout is an error (exit 1). These entries are what
 show --eeprom reads and diff names. The entries of the state block come
 first; the block moves, so their offset counts from its start
-("state+0x06").`,
+("state+0x06"). The points of the test curves come last.`,
 		examples: []string{
 			"  levabak layout                                          # the entries for firmware 3.2",
 			"  levabak --firmware 3.2 layout --format csv > layout.csv",

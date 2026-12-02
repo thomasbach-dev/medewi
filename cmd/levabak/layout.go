@@ -60,6 +60,12 @@ func layoutCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		for _, e := range l.Entries {
 			row(hex4(e.Offset), e)
 		}
+		// The test tables come last, after the fixed entries.
+		for _, tb := range l.Tables {
+			for _, e := range tb.Entries {
+				row(hex4(e.Offset), e)
+			}
+		}
 	}
 	if err := t.write(stdout, *format); err != nil {
 		return fail(stderr, 1, "%v", err)

@@ -22,10 +22,50 @@ var layout32 = Layout{Firmware: "3.2", Entries: sorted(
 		{0x04F9, "u8", 1, 0, "Profiles: Use (slot)", "Profiles/Use", false, "likely", "1 -> 3, MCu SOAK 1.0b -> DARK"},
 		{0x08AA, "u16", 1, 0, "Eco: time to eco (min)", "Eco/Eco", true, "confirmed", "45 -> 46 -> 45"},
 		{0x08AC, "u16", 1, 0, "Eco: time to standby (min)", "Eco/Standby", true, "confirmed", "90 -> 91 -> 90"},
+		{flowFlag32, "u8", 1, 0, "flow test has data (0 no, 1 yes)", "", false, "confirmed", "0 -> 1 with the first flow test"},
+		{pressureFlag32, "u8", 1, 0, "pressure test has data (0 no, 1 yes)", "", false, "confirmed", "0 -> 1 with the first pressure test"},
 	},
 	profileEntries32(),
 	doseEntries32(),
-), State: state32, Checksum: checksum32}
+), State: state32, Tables: tables32(), Checksum: checksum32}
+
+// The test tables (issue #73): after Run › Test flow and Run › Test
+// pressure the firmware stores the curve it measured, the values MCf and
+// MCb return. A flag byte per test turns 1 once it ran. Flags and tables
+// lie outside the region the checksum is known to cover.
+const (
+	flowFlag32      = 0x0F54
+	pressureFlag32  = 0x0F55
+	flowTable32     = 0x0F56
+	pressureTable32 = 0x0FA0
+)
+
+// tables32 lists the flow table (37 points, 0°-180° every 5°) and the
+// pressure table (46 points in the test's own order: 120°-50° every 2°,
+// then 45°-0° every 5°). Both hold u16 little-endian, like every entry.
+func tables32() []Table {
+	var flow, pressure []Entry
+	for i := 0; i < 37; i++ {
+		flow = append(flow, Entry{
+			flowTable32 + 2*i, "u16", 1, 0, fmt.Sprintf("flow test at %d° (ml/min)", 5*i), "", false,
+			"likely", "values equal MCf of the same day; the unit is inferred from the report's flow rate at full power",
+		})
+	}
+	var angles []int
+	for a := 120; a >= 50; a -= 2 {
+		angles = append(angles, a)
+	}
+	for a := 45; a >= 0; a -= 5 {
+		angles = append(angles, a)
+	}
+	for i, a := range angles {
+		pressure = append(pressure, Entry{
+			pressureTable32 + 2*i, "u16", 0.01, 0, fmt.Sprintf("pressure test at %d° (bar)", a), "", false,
+			"confirmed", "values equal MCb of the same day; raw in centibar",
+		})
+	}
+	return []Table{{Flag: flowFlag32, Entries: flow}, {Flag: pressureFlag32, Entries: pressure}}
+}
 
 // checksum32: in every one of 16 backup pairs the change of 0x0087
 // equals the XOR of the changed settings bytes. The region is the span

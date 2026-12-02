@@ -22,12 +22,28 @@ type Entry struct {
 
 // Layout is the set of known entries for one firmware version. Entries
 // sit at fixed offsets; the entries of State sit in a block the firmware
-// moves, so use At to get the entries of one image.
+// moves, and the entries of Tables hold data only once a test ran, so
+// use At to get the entries of one image.
 type Layout struct {
 	Firmware string
 	Entries  []Entry
 	State    Block
+	Tables   []Table
 	Checksum Checksum
+}
+
+// Table is the curve a test program stores: one entry per phase angle,
+// at fixed offsets, with the angle in the entry's name. The angles are
+// not stored; they follow from the index. The entries hold data only
+// when the flag byte at Flag reads 1.
+type Table struct {
+	Flag    int
+	Entries []Entry
+}
+
+// Ran reports whether img holds the table's data: its flag byte reads 1.
+func (t Table) Ran(img []byte) bool {
+	return t.Flag >= 0 && t.Flag < len(img) && img[t.Flag] == 1
 }
 
 // Block is a group of entries the firmware keeps together and moves
@@ -72,14 +88,23 @@ func (b Block) at(base int) []Entry {
 	return out
 }
 
-// At returns the entries of img ordered by offset: the fixed ones and,
-// when img holds the state block, the block's entries where it sits.
+// At returns the entries of img ordered by offset: the fixed ones, the
+// state block's entries where it sits (when img holds the block) and the
+// entries of each table whose test ran.
 func (l Layout) At(img []byte) []Entry {
-	base, ok := l.State.Find(img)
-	if !ok {
+	lists := [][]Entry{l.Entries}
+	if base, ok := l.State.Find(img); ok {
+		lists = append(lists, l.State.at(base))
+	}
+	for _, t := range l.Tables {
+		if t.Ran(img) {
+			lists = append(lists, t.Entries)
+		}
+	}
+	if len(lists) == 1 {
 		return l.Entries
 	}
-	return sorted(l.Entries, l.State.at(base))
+	return sorted(lists...)
 }
 
 // LayoutFor returns the known layout for a firmware version.
