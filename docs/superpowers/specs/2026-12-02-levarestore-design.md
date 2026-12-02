@@ -1,4 +1,4 @@
-# `levabak restore` — design
+# `levarestore` — design
 
 Issue #87, first part. Builds on
 [decision 0007](../../decisions/0007-settings-write-mechanisms.md)
@@ -13,8 +13,8 @@ Issue #87, first part. Builds on
 
 When things have gone wrong and the machine holds bad settings, the
 operator wants to put a stored backup back with one command. Today that
-is the runbook with `socat`, `picocom` and `sx`, by hand. `levabak
-restore FILE` is the same procedure done by the tool: it sends the
+is the runbook with `socat`, `picocom` and `sx`, by hand.
+`levarestore FILE` is the same procedure done by a tool: it sends the
 image to the bootloader and reads it back.
 
 It is also the first time medewi code speaks to the real bootloader, so
@@ -35,7 +35,7 @@ asked and got a yes for this run (see "The barista decides when").
 
 ```
 $ medewictl release --until=+1h
-$ levabak restore private/backups/2026-12-02T1910Z_3.2_pre.mcm.hex
+$ levarestore private/backups/2026-12-02T1910Z_3.2_pre.mcm.hex
 image:    2026-12-02T1910Z_3.2_pre.mcm.hex  (check: ok, firmware 3.2)
 machine:  machine.example:23, bootloader machine.example:2323
 This resets the controller and overwrites all its settings.
@@ -81,17 +81,28 @@ $ medewictl reclaim
 
 Where the recovery restore lives:
 
-1. **`levabak restore`, run by hand between release and reclaim
+1. **`levarestore`, run by hand between release and reclaim
    (chosen).** It works without medewid, it is the runbook with the
    three terminal tools replaced, and it puts the client on the machine
-   without daemon logic around it. Cost: `levabak` was offline-only
-   until now, so the subcommand needs a fence of its own.
+   without daemon logic around it.
 2. `medewictl restore FILE`, done by medewid. medewid would have to
    judge a foreign image, the license key would travel over the API, and
    it does not help when medewid is the problem.
 3. Keep the runbook by hand only. Then the first contact of medewi code
    with the bootloader happens inside the daemon feature, with more
    around it that can go wrong.
+
+A subcommand of `levabak`, or a command of its own:
+
+1. `levabak restore`. It reads well next to `levabak write`. But
+   `levabak` is offline-only, and that one sentence is why agents and
+   permission rules treat the whole command as harmless. Every rule
+   would become "all of levabak but one subcommand".
+2. **`levarestore`, its own command (chosen).** `levabak` stays
+   offline with no exception. The new command does one thing, and a
+   rule on its name is one pattern. It calls the same `backup` code,
+   so it runs the checks of `levabak check` itself. Cost: one more
+   binary in the flake and the module.
 
 How the barista's yes gets in:
 
@@ -132,7 +143,7 @@ ordinary, careful operation and not a forbidden one.
    machine is away for about a minute and comes back as after a
    power-on (it heats, cold mode is lost). So each run needs her yes.
    How she gives it depends on the way in: the prompt of
-   `levabak restore`, a confirmation in the web interface, or a yes to
+   `levarestore`, a confirmation in the web interface, or a yes to
    an agent.
 5. **An agent asks first, every time.** It says which image, what
    changes, and what the restore costs (point 4), and waits for the
@@ -140,7 +151,7 @@ ordinary, careful operation and not a forbidden one.
    one run.
 
 **Who may call the client** is a list in the record. Today:
-`levabak restore`. The PR that builds `medewictl apply` adds medewid
+`levarestore`. The PR that builds `medewictl apply` adds medewid
 and says how it meets the points above; that takes the operator's
 approval of its design, not a new record.
 
@@ -160,7 +171,7 @@ as a hard rule of its own.
 ## The command
 
 ```
-levabak restore [--machine HOST:PORT] [--bootloader HOST:PORT]
+levarestore [--machine HOST:PORT] [--bootloader HOST:PORT]
                 [--timeout SPAN] [--wire-log FILE] [--yes] BACKUP
 ```
 
@@ -181,8 +192,8 @@ levabak restore [--machine HOST:PORT] [--bootloader HOST:PORT]
   each: time (RFC 3339, nanoseconds), `>` (sent) or `<` (read), the
   bytes in hex. The file is created with mode 0600 and must not exist.
   It holds the license key.
-- The global `--firmware V` overrides the version in the file name, as
-  for the other subcommands.
+- `--firmware V` overrides the version in the file name, as `levabak`'s
+  option does.
 
 Exit codes follow [cli-conventions.md](../../cli-conventions.md):
 0 restored and read back identical; 1 anything failed or was refused
@@ -249,15 +260,21 @@ which includes a start without a terminal.
    but not verified".
    The dumps are not stored.
 
-`levabak help` and the usage text name `restore` apart from the offline
-subcommands and say what it costs and that it needs the barista's yes
-for each run.
+`levarestore --help` says what a restore costs, that it needs the
+barista's yes for each run, the order (release, restore, reclaim) and
+what to do after each failure. `levabak help` points to it in one line
+and stays the help of an offline tool.
+
+The command follows [cli-conventions.md](../../cli-conventions.md), is
+built by the flake as the package `levarestore` (with the dev-shell
+wrapper that `levalog` and `levabak` have) and is installed by the
+NixOS module next to `levabak`.
 
 ## Changes to `bootloader`
 
 - **`Dial(ctx context.Context, addr string) (net.Conn, error)`:** a
   plain TCP dial with a 10 s limit. Its doc comment says that
-  `cmd/levabak`'s restore is the only allowed caller (decision 0009).
+  `cmd/levarestore` is the only allowed caller (decision 0009).
   The package comment and `docs/architecture.md` lose "never dials" and
   "nothing uses it yet".
 - **`Options.Firmware`:** if set, the idle banner must end in
@@ -273,7 +290,7 @@ The byte rule does not change: one CR LF, one `e`, the sender's frames.
 
 - `bootloader`: `Firmware` (match, mismatch with nothing written),
   `Banner`, `Dial` against a local listener.
-- `cmd/levabak`, with standard input, the terminal test and the clock of
+- `cmd/levarestore`, with standard input, the terminal test and the clock of
   the waits injected, against `sim.Server` with its bootloader listener:
   - the whole command: exit 0, `Server.Image()` equals the file's image,
     `BootloaderForbidden()` and `TripwireHits()` are 0, the output names
@@ -291,7 +308,8 @@ The byte rule does not change: one CR LF, one `e`, the sender's frames.
   - a read-back that differs: exit 1 with the row listed;
   - `--wire-log`: both directions in the file, mode 0600; an existing
     file is refused before the prompt.
-- The usability test of `levabak` covers the new help text.
+- A help-text test for `levarestore` in the style of `levabak`'s
+  usability test, and `levabak`'s test covers its new pointer line.
 
 ## Usability runs
 
@@ -300,7 +318,7 @@ and later they will run the command for her. So the help text and the
 runbook must let an agent guide a person well, and make it ask before
 it runs anything. This is checked
 as for `levalog extract`: fresh agents on different models (Haiku,
-Sonnet, Opus), each with only `levabak help`, the `--help` texts and
+Sonnet, Opus), each with only the help texts of both tools and
 the runbook, no Go source, write down every command, exit code and
 stumble. They work in a scratch directory with synthetic backups and a
 running `levasim` with its bootloader port; no real address is in
@@ -341,8 +359,8 @@ these tests. To make a read-back differ, the plan adds a small hook to
 
 - Decision 0009 and the index in `docs/decisions/README.md`.
 - The hard rule in `CLAUDE.md` and the places named above.
-- The runbook `eeprom-restore.md`: a new first part "With `levabak
-  restore`" (backup and check, release, the command, reclaim, backup and
+- The runbook `eeprom-restore.md`: a new first part "With
+  `levarestore`" (backup and check, release, the command, reclaim, backup and
   diff), with the first run on the machine spelled out: a fresh,
   unedited backup, `--wire-log` on, what to note. The by-hand procedure
   stays below it as the fallback, and "When something goes wrong" covers
@@ -353,10 +371,10 @@ these tests. To make a read-back differ, the plan adds a small hook to
 ## Claude Code settings
 
 A committed `.claude/settings.json` gets a permission rule of the kind
-"ask" for `levabak restore` (also when run through `go run` or
+"ask" for `levarestore` (also when run through `go run` or
 `nix develop --command`). The harness then asks the operator before an
-agent runs this subcommand, whatever the agent thinks it may do. The
-other `levabak` subcommands stay as they are.
+agent runs this command, whatever the agent thinks it may do. Rules
+for `levabak` need no change.
 
 ## Issues
 
@@ -384,7 +402,7 @@ the machine, `machine-behaviour.md` gets the findings and #87 is closed.
 
 ## Left to the builder
 
-How `cmd/levabak` injects standard input, the terminal test and the
+How `cmd/levarestore` injects standard input, the terminal test and the
 waits for its tests; the exact wording of the messages (plain English,
 as in the example); the names of unexported things; whether the
-read-back's retry loop lives in `cmd/levabak` or in a small helper.
+read-back's retry loop lives in `cmd/levarestore` or in a small helper.
