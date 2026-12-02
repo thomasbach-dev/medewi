@@ -352,6 +352,95 @@ func TestStatusOutput(t *testing.T) {
 	}
 }
 
+// The last brew's notes show in status, quoted; empty notes are left out.
+func TestStatusLastBrewNotes(t *testing.T) {
+	for notes, want := range map[string]string{
+		"sour – grind finer": "id=7 kind=shot started=2026-11-05T10:00:00Z duration_s=28 peak_bar=9.1 volume_ml=36 notes=\"sour – grind finer\"\n",
+		"":                   "id=7 kind=shot started=2026-11-05T10:00:00Z duration_s=28 peak_bar=9.1 volume_ml=36\n",
+	} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			n, _ := json.Marshal(notes)
+			_, _ = w.Write([]byte(`{"connected":true,"power":"active","last_brew":{"id":7,"started_at":"2026-11-05T10:00:00Z",` +
+				`"kind":"shot","duration_s":28,"peak_bar":9.1,"volume_ml":36,"notes":` + string(n) + `}}`))
+		}))
+		code, stdout, stderr := exec(t, srv, "status")
+		srv.Close()
+		if code != 0 || !strings.Contains(stdout, "last_brew: "+want) {
+			t.Errorf("notes %q: exit %d, stderr %q, stdout:\n%s", notes, code, stderr, stdout)
+		}
+	}
+}
+
+// noteServer answers a note request with code and records the request.
+func noteServer(t *testing.T, code int, reply string, path, body *string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := new(bytes.Buffer)
+		_, _ = b.ReadFrom(r.Body)
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("bad request %s %q", r.Method, r.Header.Get("Content-Type"))
+		}
+		*path, *body = r.URL.Path, b.String()
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(reply))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestNote(t *testing.T) {
+	var path, body string
+	srv := noteServer(t, 200, `{"ok":true,"id":12,"notes":"x"}`, &path, &body)
+	code, stdout, stderr := exec(t, srv, "note", "12", "sour", "<b>&", "--", "grind", "finer")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if path != "/api/brews/12/note" || body != `{"text":"sour <b>& -- grind finer"}` {
+		t.Errorf("sent %s %q", path, body)
+	}
+	if stdout != "brew 12: note set\n" {
+		t.Errorf("stdout = %q", stdout)
+	}
+}
+
+func TestNoteClear(t *testing.T) {
+	var path, body string
+	srv := noteServer(t, 200, `{"ok":true,"id":12,"notes":""}`, &path, &body)
+	code, stdout, stderr := exec(t, srv, "note", "--clear", "12")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if path != "/api/brews/12/note" || body != `{"text":""}` || stdout != "brew 12: note cleared\n" {
+		t.Errorf("sent %s %q, stdout %q", path, body, stdout)
+	}
+}
+
+func TestNoteFailure(t *testing.T) {
+	var path, body string
+	srv := noteServer(t, 404, `{"ok":false,"error":"no such brew"}`, &path, &body)
+	code, _, stderr := exec(t, srv, "note", "99", "x")
+	if code != 1 || !strings.Contains(stderr, "no such brew") || !strings.HasPrefix(stderr, "medewictl: ") {
+		t.Errorf("exit %d stderr %q", code, stderr)
+	}
+}
+
+func TestNoteUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"note"},
+		{"note", "12"},
+		{"note", "abc", "x"},
+		{"note", "0", "x"},
+		{"note", "-3", "x"},
+		{"note", "--clear"},
+		{"note", "--clear", "12", "x"},
+	} {
+		var out, errb bytes.Buffer
+		if code := run(args, &out, &errb); code != 2 || !strings.Contains(errb.String(), "medewictl: ") {
+			t.Errorf("%q: exit %d, stderr %q; want 2", args, code, errb.String())
+		}
+	}
+}
+
 func TestInsecurePlainHTTP(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"connected":true,"spec_ok":true,"ready":true,"brew_open":false,` +

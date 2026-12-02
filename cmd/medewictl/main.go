@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +47,9 @@ func usage(w io.Writer) {
   status
   power active|eco|standby
   mark TEXT...              note TEXT in medewid's raw traffic log
+  note ID TEXT...           set the note of brew ID (one line, at most 200
+                             bytes; ID as in status' last_brew)
+  note --clear ID           remove the note of brew ID
   backup --out DIR|- [--note TEXT]
                              save MCu and MCm; --note TEXT is appended to both
                              file names (letters, digits, . - _ kept, others
@@ -95,12 +99,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		sfs.StringVar(&outDir, "out", "", "output directory, or - for stdout")
 		sfs.StringVar(&note, "note", "", "text appended to the file names (unsafe characters become _)")
 	}
+	var clearNote bool
+	if sub == "note" {
+		sfs.BoolVar(&clearNote, "clear", false, "remove the note instead of setting one")
+	}
 	untilArg := "+1h"
 	if sub == "release" {
 		sfs.StringVar(&untilArg, "until", untilArg, "release until this time: +SPAN (e.g. +1h30min), HH:MM or a date")
 	}
 	switch sub {
-	case "status", "power", "mark", "backup", "release", "reclaim":
+	case "status", "power", "mark", "note", "backup", "release", "reclaim":
 	default:
 		_, _ = fmt.Fprintf(stderr, "medewictl: unknown subcommand %q\n", sub)
 		usage(stderr)
@@ -116,6 +124,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	rest = sfs.Args()
 
 	var state, text string
+	var brewID int64
 	var until time.Time
 	switch sub {
 	case "release":
@@ -144,6 +153,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stderr, "medewictl: mark needs a text")
 			return 2
 		}
+	case "note":
+		var err error
+		if brewID, text, err = noteArgs(rest, clearNote); err != nil {
+			_, _ = fmt.Fprintf(stderr, "medewictl: %v\n", err)
+			return 2
+		}
 	case "backup":
 		if len(rest) != 0 || outDir == "" {
 			_, _ = fmt.Fprintln(stderr, "medewictl: backup needs --out DIR (or --out -)")
@@ -169,6 +184,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdPower(client, base, state, stdout, stderr)
 	case "mark":
 		return cmdMark(client, base, text, stderr)
+	case "note":
+		return cmdNote(client, base, brewID, text, stdout, stderr)
 	case "release":
 		return cmdRelease(client, base, until, stdout, stderr)
 	case "reclaim":
@@ -261,13 +278,16 @@ func get(client *http.Client, url string) (*http.Response, []byte, error) {
 	return do(client, req)
 }
 
-// postJSON posts v as JSON.
+// postJSON posts v as JSON. "<", ">" and "&" stay as they are, so a text
+// full of them does not grow sixfold against medewid's 1 KiB body limit.
 func postJSON(client *http.Client, url string, v any) (*http.Response, []byte, error) {
-	b, err := json.Marshal(v)
-	if err != nil {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
 		return nil, nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(b))
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(bytes.TrimSuffix(b.Bytes(), []byte("\n"))))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -306,6 +326,7 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 			DurationS float64  `json:"duration_s"`
 			PeakBar   float64  `json:"peak_bar"`
 			VolumeML  *float64 `json:"volume_ml"`
+			Notes     string   `json:"notes"`
 		} `json:"last_brew"`
 	}
 	if err := json.Unmarshal(body, &s); err != nil {
@@ -332,6 +353,9 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 	if b := s.LastBrew; b != nil {
 		last = fmt.Sprintf("id=%d kind=%s started=%s duration_s=%g peak_bar=%g volume_ml=%s",
 			b.ID, b.Kind, b.StartedAt, b.DurationS, b.PeakBar, num(b.VolumeML))
+		if b.Notes != "" {
+			last += fmt.Sprintf(" notes=%q", b.Notes)
+		}
 	}
 	_, _ = fmt.Fprintf(stdout, "connected: %t\nspec_ok: %t\nready: %t\nmachine_ready: %t\nbrew_open: %t\npower: %s\nfirmware: %s\ntemp: %s\nsetpoint: %s\nreleased_until: %s\nlast_brew: %s\n",
 		s.Connected, s.SpecOK, s.Ready, s.MachineReady, s.BrewOpen, str(s.Power), str(s.Firmware), num(s.Temp), num(s.Setpoint), released, last)
@@ -361,6 +385,46 @@ func cmdMark(client *http.Client, base, text string, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "medewictl: mark failed (%s): %s\n", resp.Status, r.Error)
 		return 1
 	}
+	return 0
+}
+
+// noteArgs checks the arguments of note: a brew ID and the text, or with
+// clearNote only the ID (the text is then "").
+func noteArgs(rest []string, clearNote bool) (int64, string, error) {
+	switch {
+	case clearNote && len(rest) != 1:
+		return 0, "", errors.New("note --clear needs exactly one brew ID")
+	case !clearNote && len(rest) < 2:
+		return 0, "", errors.New("note needs a brew ID and a text (or --clear ID)")
+	}
+	id, err := strconv.ParseInt(rest[0], 10, 64)
+	if err != nil || id < 1 {
+		return 0, "", fmt.Errorf("note: bad brew ID %q: want a positive integer", rest[0])
+	}
+	return id, strings.Join(rest[1:], " "), nil
+}
+
+func cmdNote(client *http.Client, base string, id int64, text string, stdout, stderr io.Writer) int {
+	resp, body, err := postJSON(client, base+"/api/brews/"+strconv.FormatInt(id, 10)+"/note", map[string]string{"text": text})
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "medewictl: %v\n", err)
+		return 1
+	}
+	if resp.StatusCode != http.StatusOK {
+		var r struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &r) != nil || r.Error == "" {
+			r.Error = string(bytes.TrimSpace(body))
+		}
+		_, _ = fmt.Fprintf(stderr, "medewictl: note on brew %d failed (%s): %s\n", id, resp.Status, r.Error)
+		return 1
+	}
+	what := "set"
+	if text == "" {
+		what = "cleared"
+	}
+	_, _ = fmt.Fprintf(stdout, "brew %d: note %s\n", id, what)
 	return 0
 }
 
