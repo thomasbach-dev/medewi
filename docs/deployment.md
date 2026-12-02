@@ -400,6 +400,44 @@ groups:
         expr: increase(medewi_rawlog_write_errors_total[1h]) > 0 or increase(medewi_rawlog_dropped_total[1h]) > 0
 ```
 
+### Grafana dashboard
+
+[nix/grafana/medewi.json](../nix/grafana/medewi.json) is a dashboard for
+these metrics, in three rows:
+
+- **Machine now:** connection (with spec mismatch and release),
+  reconnects, power state, readiness (`medewi_ready` and
+  `medewi_machine_ready` side by side), boiler temperature with the
+  setpoint, heater output.
+- **Usage:** shots, flushes and wand draws per day, pump time and water
+  per day, and the totals for the selected time range.
+- **Data quality:** report lines per second, decode errors and fragments,
+  daemon restarts, raw-log events and raw-log size.
+
+The flake exports it as the package `grafana-dashboards`: a directory with
+`medewi.json`, ready for Grafana's file provider. The medewid module does
+not touch Grafana; add the provider to the host's Grafana configuration:
+
+```nix
+# in the host configuration, with `medewi` the flake input
+services.grafana.provision = {
+  enable = true;
+  dashboards.settings.providers = [{
+    name = "medewi";
+    options.path = inputs.medewi.packages.${pkgs.stdenv.hostPlatform.system}.grafana-dashboards;
+  }];
+};
+```
+
+The dashboard has a `datasource` variable and picks the default
+Prometheus data source; choose another one at the top of the dashboard.
+Its uid is `medewi`, so links to it stay valid across updates. It expects
+one medewid per data source: with several, each panel shows one series
+per instance. A provisioned dashboard cannot be saved from the Grafana
+UI; change the JSON in this repo instead. A test in `cmd/medewid` checks
+that every metric and label value the queries use is one medewid
+exports.
+
 ## Releasing the machine
 
 To run something else against the machine (a conformance run, a

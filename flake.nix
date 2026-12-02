@@ -20,6 +20,9 @@
           ./.golangci.yml
           ./testdata
           ./daemon/panel.html # //go:embed
+          # A cmd/medewid test checks its queries against the exported
+          # metrics; the medewid build runs that test too.
+          ./nix/grafana/medewi.json
           (lib.fileset.fileFilter (f: f.hasExt "go") ./.)
         ];
       };
@@ -75,6 +78,16 @@
         medewictl = build "medewictl";
         levalog = build "levalog";
         levabak = build "levabak";
+
+        # The Grafana dashboard for medewid's metrics, as a directory for
+        # Grafana's file provider (services.grafana.provision.dashboards).
+        grafana-dashboards =
+          pkgs.runCommand "medewi-grafana-dashboards" { nativeBuildInputs = [ pkgs.jq ]; }
+            ''
+              mkdir $out
+              jq -e . ${./nix/grafana/medewi.json} > /dev/null
+              cp ${./nix/grafana/medewi.json} $out/medewi.json
+            '';
       };
 
       nixosModules.medewid = import ./nix/module.nix self;
