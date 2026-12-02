@@ -110,6 +110,10 @@ type Sender struct {
 	// NAK, a timeout or noise; 0 means DefaultRetries.
 	AckTimeout time.Duration
 	Retries    int
+	// NoCancel stops Send from ever writing the two CAN bytes. Use it
+	// when the receiver's reaction to a cancel is not known: Send then
+	// just returns its error and the caller closes the connection.
+	NoCancel bool
 }
 
 // Send transfers data to the receiver behind p and returns nil once the
@@ -117,7 +121,8 @@ type Sender struct {
 // other outcome is a *TransferError. Send waits for the receiver's
 // request first and sends nothing before it. When it gives up on a
 // receiver that is still there (retries used up, ctx done, checksum
-// mode), it sends two CAN bytes so the receiver stops waiting.
+// mode), it sends two CAN bytes so the receiver stops waiting, unless
+// NoCancel is set: then it sends no CAN byte at all.
 func (s Sender) Send(ctx context.Context, p Port, data []byte) error {
 	if len(data) == 0 {
 		return errors.New("xmodem: no data to send")
@@ -136,7 +141,7 @@ func (s Sender) Send(ctx context.Context, p Port, data []byte) error {
 	}
 	t := &transfer{Sender: s, ctx: ctx, p: p, blocks: (len(data) + BlockSize - 1) / BlockSize}
 	fail := func(block int, cancel bool, err error) error {
-		if cancel {
+		if cancel && !s.NoCancel {
 			_, _ = p.Write([]byte{can, can})
 		}
 		return &TransferError{Block: block, Blocks: t.blocks, Acked: t.acked, Err: err}
