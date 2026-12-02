@@ -133,6 +133,10 @@ type Server struct {
 
 	received []string // every command line from any client, in order
 
+	// image is the EEPROM image; MCm answers from it once imageWritten.
+	image        []byte
+	imageWritten bool
+
 	quit chan struct{} // closed by Stop; ends the heartbeat goroutine
 
 	wg   sync.WaitGroup
@@ -159,6 +163,7 @@ func New(cfg Config) *Server {
 	return &Server{
 		cfg: cfg, clients: make(map[*client]struct{}), quit: make(chan struct{}),
 		stream: cfg.Stream, lcd: firstFrame(cfg.Stream), clk: realClock{},
+		image: initialImage(cfg.Responses["MCm"]),
 	}
 }
 
@@ -345,6 +350,18 @@ func (s *Server) readLoop(c *client) {
 		case "MCR":
 			s.resendLast()
 			continue
+		}
+		if cmd == "MCm" {
+			s.mu.Lock()
+			var lines []string
+			if s.imageWritten {
+				lines = mcmLines(s.image)
+			}
+			s.mu.Unlock()
+			if lines != nil {
+				s.broadcast(lines)
+				continue
+			}
 		}
 		if resp, ok := s.cfg.Responses[cmd]; ok {
 			s.broadcast(resp)
