@@ -217,6 +217,12 @@ From here on medewid is off the machine. The ops panel shows the
 release. Open the session (step 4) only after the release has succeeded
 (safety rule 5).
 
+The release ends by itself after the hour. If medewid takes the machine
+back while a session is open, its commands reach the bootloader (safety
+rule 5). So before every return to step 4, check on the ops panel that
+the release still holds for at least 30 minutes. If it does not, run
+this step again first.
+
 ## 4. Open the session
 
 Terminal 1 holds the TCP connection and logs both directions with
@@ -355,11 +361,13 @@ Follow these points for every transfer that does not end with
    blocks). Type nothing into the bootloader.
 2. Close the connection as in step 7: quit picocom with `C-a C-q`,
    then stop socat in terminal 1 with `Ctrl-C`. If picocom does not
-   react, stop socat in terminal 1 first. The firmware then starts on what is
-   stored. It may show factory defaults if the stored image is mixed
+   react, stop socat in terminal 1 first; picocom then ends by itself
+   or with `C-a C-q`. The firmware then starts on what is stored. It
+   may show factory defaults if the stored image is mixed
    (firmware manual p. 234). That is expected here: do not change
    settings by hand.
-3. Do not reclaim the machine. Open a new session (step 4). Press
+3. Do not reclaim the machine. Check that the release still holds
+   (step 3). Open a new session (step 4). Press
    RETURN and wait for the menu (step 5). Then type `e` and send the
    unedited file (step 6): at picocom's `*** file:` prompt type
    `orig.hex` if you edited, otherwise `restore.hex`.
@@ -401,7 +409,8 @@ note what the terminal shows.
 
 ### A wrong key was typed
 
-- `E`: the EEPROM is empty. Send the image again: `e`, then step 6.
+- `E`: the EEPROM is empty. Send the unedited image: `e`, then step 6
+  with `orig.hex` if you edited, otherwise `restore.hex`.
 - `r`: the bootloader prints `Reset AVR` and is silent from then on
   (seen). Close the connection, wait for the firmware, then start again
   at step 4. An upper-case key did nothing where it was tried (`C`);
