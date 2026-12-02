@@ -224,7 +224,9 @@ About 4 min from selecting the program to `Test pressure ✓`.
 - The `MCm` dump holds the same data: flag 0x0F55 (00 → 01 with the
   first test) and the table at 0x0FA0, 46 × u16 **little-endian** in
   centibar, in `MCb` order (120° first); the angles follow from the
-  index. Decoding it in `levabak` is issue #73.
+  index. `levabak show --eeprom` lists it as 46 rows, one per angle
+  (`pressure test at 120° (bar)`, value in bar), once the flag is 1;
+  `levabak diff` compares it point by point (issue #73).
 
 ## Flow test program (run menu)
 
@@ -253,9 +255,16 @@ afterwards the menus show pump power as a flow rate.
   sweep did not reach (above 110°) read 0. `MCb` was unchanged.
 - The `MCm` dump holds the same data: flag 0x0F54 (00 → 01) and the
   table at 0x0F56, 37 × u16 little-endian in ml/min (issue #73).
+  `levabak show --eeprom` lists it as 37 rows (`flow test at 5°
+  (ml/min)`) once the flag is 1; the layout marks the points `likely`,
+  since the unit is inferred.
 - `levabak diff` before → after shows every `PumpPwr` setting (warm-up,
   flush, flood) as changed, `85°` → `3.6ML/S`, `-°` → `7.1ML/S`: a
-  change of display only; the stored values stay the same (issue #73).
+  change of display only; the stored values stay the same. `levabak
+  diff` notes such a row as `display format changed (° -> ML/S); stored
+  value not compared` (issue #73). It does not map the angle through
+  the flow table: how the firmware rounds and which angles it reads
+  between the 5° steps is not known.
 
 ## Descale program (run menu)
 
@@ -467,6 +476,14 @@ Tray 250 ml, Purge 2000 ml.
     0x0136 reset setpoint, 0x0138/0x013A/0x013C user setpoints 1-3,
     0x013E safety limit (all u16, 0.1 deg; 0 = not set).
   - **Eco timers:** 0x08AA time to eco, 0x08AC time to standby (u16, min).
+  - **Test tables:** 0x0F54 and 0x0F55 are the flags of the flow and
+    the pressure test (u8, 1 once the test ran). The flow table at
+    0x0F56 and the pressure table at 0x0FA0 hold one u16 per phase
+    angle (see [Pressure test program](#pressure-test-program-run-menu)
+    and [Flow test program](#flow-test-program-run-menu)). `levabak`
+    lists a table's points only when its flag is 1; `levabak diff`
+    shows a side whose test never ran as empty, with "no test data in
+    A" (or B) in the note.
   - **Checksum:** 0x0087 is an XOR over the settings. In every one of 16
     backup pairs its change equals the XOR of the changed settings
     bytes. Covered for certain: 0x0128-0x08AC. Not covered: the state

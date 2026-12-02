@@ -53,3 +53,52 @@ func ValidMCu() []string {
 		Cell(0, "Cancel"),
 	}
 }
+
+// Places of the test tables in the leva! 3.2 EEPROM image (issue #73):
+// a flag byte per test (1 once it ran) and a table of u16 little-endian.
+const (
+	FlowFlag32      = 0x0F54
+	PressureFlag32  = 0x0F55
+	FlowTable32     = 0x0F56
+	PressureTable32 = 0x0FA0
+)
+
+// FlowCurve returns an invented flow-test curve: 37 values in ml/min for
+// 0°-180° every 5°, falling with the angle and 0 from 110° on.
+func FlowCurve() []uint16 {
+	c := make([]uint16, 37)
+	for i := range c {
+		if i < 22 {
+			c[i] = uint16(400 - i*i/2 - i)
+		}
+	}
+	return c
+}
+
+// PressureCurve returns an invented pressure-test curve: 46 values in
+// centibar in the test's order (120°-50° every 2°, then 45°-0° every 5°),
+// rising as the angle falls.
+func PressureCurve() []uint16 {
+	c := make([]uint16, 46)
+	for i := range c {
+		c[i] = uint16(150 + 20*i)
+	}
+	return c
+}
+
+// SetTables32 writes the curves little-endian into img at the 3.2 places
+// and sets their flags to 1. A nil curve leaves that table and its flag
+// alone.
+func SetTables32(img []byte, flow, pressure []uint16) {
+	put := func(flag, base int, c []uint16) {
+		if c == nil {
+			return
+		}
+		img[flag] = 1
+		for i, v := range c {
+			img[base+2*i], img[base+2*i+1] = byte(v), byte(v>>8)
+		}
+	}
+	put(FlowFlag32, FlowTable32, flow)
+	put(PressureFlag32, PressureTable32, pressure)
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // Change is one difference between two backups. Section is "setting" or
@@ -21,7 +22,13 @@ type Change struct{ Section, Key, A, B, Note string }
 // layout's state block is compared by meaning: when it sits at different
 // places in A and B, one row says so (Key and B: its place in B, A: its
 // place in A) and comes first; the block's rows carry B's offsets and
-// name A's in the note. A half
+// name A's in the note. A table of the layout is compared point by
+// point when its test ran on either side; a side where it never ran has
+// an empty value and "no test data in A" (or B) in the note. When the
+// test ran on neither side its bytes are unknown bytes. A setting whose
+// value changes between a phase angle ("85°") and a flow rate
+// ("3.6ML/S") gets a note that the display format changed: the firmware
+// shows pump power as a flow rate once a flow test stored data. A half
 // missing on either side yields no rows for that half. Without a layout
 // (haveLayout false) every changed byte is unknown.
 func Diff(a, b *Backup, l Layout, haveLayout bool) []Change {
@@ -117,7 +124,7 @@ func diffSettings(a, b *MCu) []Change {
 		case !ok:
 			out = append(out, Change{"setting", s.Path, "", s.Value, oneSided("B", "added")})
 		case old.Value != s.Value:
-			out = append(out, Change{"setting", s.Path, old.Value, s.Value, note(s, "")})
+			out = append(out, Change{"setting", s.Path, old.Value, s.Value, note(s, formatNote(old.Value, s.Value))})
 		}
 	}
 	for _, s := range a.Settings {
@@ -126,6 +133,36 @@ func diffSettings(a, b *MCu) []Change {
 		}
 	}
 	return out
+}
+
+// pumpFormat says how a pump power value prints: "°" for a phase angle
+// ("85°", "-°"), "ML/S" for a flow rate ("3.6ML/S"), else "".
+func pumpFormat(v string) string {
+	for _, unit := range []string{"°", "ML/S"} {
+		n, ok := strings.CutSuffix(v, unit)
+		if !ok || n == "" {
+			continue
+		}
+		if n == "-" {
+			return unit
+		}
+		if num, rest, ok := SplitNumber(n); ok && num == n && rest == "" {
+			return unit
+		}
+	}
+	return ""
+}
+
+// formatNote is the note for a setting that changed from a to b: after a
+// flow test the firmware shows every pump power as a flow rate instead
+// of a phase angle (and the Display menu switches it back), so such a
+// change may be one of display only. The stored value is not compared.
+func formatNote(a, b string) string {
+	fa, fb := pumpFormat(a), pumpFormat(b)
+	if fa == "" || fb == "" || fa == fb {
+		return ""
+	}
+	return fmt.Sprintf("display format changed (%s -> %s); stored value not compared", fa, fb)
 }
 
 // sectionCounts returns the number of non-menu settings below a depth-0
@@ -175,6 +212,23 @@ func diffEEPROM(a, b []byte, l Layout) []Change {
 		out = append(out, Change{"eeprom", offsetKey(baseB), offsetKey(baseA), offsetKey(baseB), "state block moved"})
 	}
 	entries = append([]Entry(nil), entries...)
+	// noData names the side whose test never ran, by table entry offset.
+	noData := map[int]string{}
+	for _, t := range l.Tables {
+		ranA, ranB := t.Ran(a), t.Ran(b)
+		if !ranA && !ranB {
+			continue
+		}
+		entries = append(entries, t.Entries...)
+		for _, e := range t.Entries {
+			switch {
+			case !ranA:
+				noData[e.Offset] = "A"
+			case !ranB:
+				noData[e.Offset] = "B"
+			}
+		}
+	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Offset < entries[j].Offset })
 	for _, e := range entries {
 		ra, va, oka := e.Decode(a)
@@ -185,20 +239,23 @@ func diffEEPROM(a, b []byte, l Layout) []Change {
 		for i := 0; i < e.Width(); i++ {
 			covered[e.Offset+i] = true
 		}
-		if oka && okb && ra == rb {
+		side := noData[e.Offset]
+		if oka && okb && ra == rb && side == "" {
 			continue
 		}
 		c := Change{
 			Section: "eeprom", Key: offsetKey(e.Offset),
 			Note: fmt.Sprintf("%s (%s)", e.Name, e.Confidence) + inA(e.Offset),
 		}
-		if oka {
+		if oka && side != "A" {
 			c.A = e.Format(va)
 		}
-		if okb {
+		if okb && side != "B" {
 			c.B = e.Format(vb)
 		}
 		switch {
+		case side != "":
+			c.Note += "; no test data in " + side
 		case !okb:
 			c.Note += "; only in A"
 		case !oka:
