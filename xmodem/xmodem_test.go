@@ -324,6 +324,46 @@ func TestSendGivesUpOnEOT(t *testing.T) {
 	}
 }
 
+func TestSendNoCancel(t *testing.T) {
+	tests := map[string]struct {
+		run     func(r *receiver) (*receiver, error)
+		wantErr error
+	}{
+		"retries used up": {func(r *receiver) (*receiver, error) {
+			r.drop = map[int]bool{}
+			for i := 2; i < 100; i++ {
+				r.drop[i] = true
+			}
+			return r, Sender{Retries: 3, NoCancel: true}.Send(context.Background(), r, payload(3*BlockSize))
+		}, ErrRetries},
+		"context done": {func(r *receiver) (*receiver, error) {
+			ctx, cancel := context.WithCancel(context.Background())
+			hook := &cancelOnFrame{receiver: r, n: 2, cancel: cancel}
+			return r, Sender{NoCancel: true}.Send(ctx, hook, payload(4*BlockSize))
+		}, context.Canceled},
+		"checksum mode": {func(r *receiver) (*receiver, error) {
+			r.start = []byte{nak}
+			return r, Sender{NoCancel: true}.Send(context.Background(), r, payload(5))
+		}, ErrChecksumMode},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			r, err := tt.run(newReceiver(t))
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err %v, want %v", err, tt.wantErr)
+			}
+			if r.cancels != 0 {
+				t.Errorf("cancels %d, want 0", r.cancels)
+			}
+			for _, w := range r.writes {
+				if bytes.IndexByte(w, CAN) >= 0 && len(w) < 3+BlockSize+2 {
+					t.Errorf("write %x holds a CAN", w)
+				}
+			}
+		})
+	}
+}
+
 func TestSendReceiverCancels(t *testing.T) {
 	r := newReceiver(t)
 	r.reply = map[int][]byte{2: {can, can}}

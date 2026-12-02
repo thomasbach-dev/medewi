@@ -12,7 +12,8 @@ the always-on daemon `medewid` (`daemon/`, `watch/`, `brew/`, `store/`, `rawlog/
 exporter, brew DB, power control, release/reclaim of the machine, ops panel, raw traffic log), the client `cmd/medewictl`,
 the settings-backup reader `cmd/levabak` (`backup/`: check, show, diff; `write` makes an edited EEPROM image file),
 the log decoder `cmd/levalog` (`logview/`, `systime/`, `program/`; its `extract`
-turns a raw-log window into a fixture, its `programs` finds program runs)
+turns a raw-log window into a fixture, its `programs` finds program runs),
+the restore client `bootloader/` (with `xmodem/`; nothing uses it yet)
 and the NixOS module `nix/module.nix`; recipe execution is still to come.
 Start with
 [docs/architecture.md](docs/architecture.md); decisions live in
@@ -115,7 +116,10 @@ the firmware-flash gate. `cmd/levacap` records fixtures atomically;
 current LCD (latest recorded frame passed), mirrored every 100 ms after
 `MC@` (the last one sent wins). `sim` can also serve the bootloader
 port: shared line, menu, `e` with XMODEM into a 4 KiB image that `MCm`
-reads back. It is off by default, and the tripwire stays.
+reads back. It is off by default, and the tripwire stays. `bootloader/`
+runs one restore session on a connection it is handed and never dials;
+it is tested against `sim` only, and the hard rule on port 2323 is
+unchanged.
 
 ## Empirical machine facts (from real captures; keep code consistent)
 
