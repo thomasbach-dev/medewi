@@ -588,10 +588,9 @@ numbers of the first list are from 2026-11-30, the new ones from
   with CR LF line ends and the short end record `:00000001F`, 11532
   bytes: 91 blocks, the last padded with 0x1A. No block was repeated.
   A block took 0.2 s on average (0.13 to 0.30 s), 18 s in all.
-- **After the transfer** the bootloader was silent: no text, no menu
-  (silent, as after a complete transfer; it also follows a refused
-  file, see "The end of a transfer").
-  `q` sent 34 s after the EOT got no answer, and neither did a CR LF 6 s
+- **After the transfer** the bootloader was silent: no text, no menu.
+  The same silence follows a refused file (see "The end of a
+  transfer"). `q` sent 34 s after the EOT got no answer, and neither did a CR LF 6 s
   later. Pressing the encoder did nothing either, short or for five
   seconds (the manual says it leaves the bootloader). The controller
   did not restart by itself.
@@ -614,8 +613,9 @@ numbers of the first list are from 2026-11-30, the new ones from
   was opened while medewid still held the machine and streamed reports.
   When its stream stopped, medewid sent `MCr`, and the bootloader took
   the `r`: it printed `Reset AVR` and was silent from then on (`q` and
-  RETURN got no answer). The upper-case `C` did nothing. The settings
-  were intact afterwards. `MCb` and `MCf`, which a backup sends, hold the
+  RETURN got no answer). Of the upper-case letters only `C` was seen:
+  it did nothing. `E` was not tried; the ito manual (p. 34) says it
+  clears the EEPROM. The settings were intact afterwards. `MCb` and `MCf`, which a backup sends, hold the
   menu keys `b` and `f`. Release the machine before any bootloader
   session.
 - **`q` from the menu** (2026-12-01): `Exit` 5 ms after the key, and the
@@ -628,7 +628,8 @@ numbers of the first list are from 2026-11-30, the new ones from
   `PID #1` and then the help text that `MCh` prints. The first banner
   follows 1 s later.
 - **The end of a transfer** (2026-12-01). Records are stored as they
-  arrive, not at the end of the transfer.
+  arrive (seen for the first blocks of a refused and of a cut
+  transfer), not at the end of the transfer.
   - A complete XMODEM transfer of the first 30 lines of an edited image
     ended without an end record. The bootloader did not answer the EOT
     with an ACK. 57 ms later it sent 49 CAN bytes, CR LF and `BAD
@@ -664,6 +665,9 @@ Open:
 - What the bootloader does when the sender cancels (CAN CAN). The
   terminal program died without sending it.
 - Whether the encoder works from the menu. After a transfer it did not.
+- The time from closing the bootloader connection to the firmware's
+  greeting. It is known only as "within 1.2 s", and only for a close
+  after `q`.
 - What the heater outputs do while the bootloader runs. Nothing was
   noticed from outside.
 - Whether LF line ends and the standard end record `:00000001FF` are

@@ -103,8 +103,9 @@ reporting flag clears. Reset into the firmware: the same clean state,
 and the firmware greets as the machine did on 2026-12-01: `PID #1` and
 then the lines of its help text, each with CR LF, as one item to every
 connection. The help lines are `Config.Responses["MCh"]`; without that
-entry only `PID #1` goes out. The heartbeat runs again, and the first
-banner follows one banner interval later (on the machine: 1 s). How
+entry only `PID #1` goes out. The heartbeat runs again; the next banner
+follows within one banner interval (the simulator's heartbeat keeps its
+own rhythm; on the machine it was 1 s after the greeting). How
 long the firmware needs from a reset by closing to the greeting is not
 known; the simulator uses the 400 ms seen after `q`.
 
@@ -125,9 +126,15 @@ one case.
 
 Times are on the simulator's clock, divided by `Speed` like the replay.
 
+Input that arrives after a reset into the bootloader, and before the
+menu's first output has gone out, is dropped. This holds after every
+reset into the bootloader, also after the reset by a second
+programming connection. Nothing seen on the machine covers this time,
+so the simulator takes the worse case: a client must wait for the menu.
+
 | State | Output | Input |
 | --- | --- | --- |
-| menu | 250 ms after the reset (seen: 213 and 270 ms): the text `Connected to AVR`, then the menu text; after that the menu text every second, whatever input comes | `e`: to waiting. `q`: 5 ms later the text `Exit`, and 400 ms after that the firmware starts (seen 2026-12-01). `r`: a forbidden key, counted; the text `Reset AVR`, then the done state (seen). `c f p b s`: a forbidden key, counted, no effect. Anything else, upper case included: ignored |
+| menu | 250 ms after the reset (seen: 213 and 270 ms): the text `Connected to AVR`, then the menu text; after that the menu text every second, whatever input comes | `e`: to waiting. `q`: 5 ms later the text `Exit`, and 400 ms after that the firmware starts (seen 2026-12-01). `r`: a forbidden key, counted; the text `Reset AVR`, then the done state (seen). `c f p b s`: a forbidden key, counted, no effect. `E`: a forbidden key, counted, no effect (the ito manual says it clears the EEPROM). Anything else, the other upper-case keys included: ignored |
 | waiting | 12 ms after `e`: the text `Waiting for XMODEM...`; the first `C` 0.5 s later, then one per second | the XMODEM receiver |
 | receiving | ACK or NAK per block | the XMODEM receiver |
 | done | nothing | everything ignored (seen: `q`, RETURN) |
@@ -143,7 +150,10 @@ Keys are single lower-case bytes with no RETURN, from either port. This
 was seen on 2026-12-01: medewid, still connected on port 23, sent `MCr`
 into the menu; the bootloader took the `r` (`Reset AVR`, then silence)
 and did nothing on the upper-case `C`. What `c f p b s` print or do is
-not known and never tested; the simulator only counts them.
+not known and never tested; the simulator only counts them. `E` was
+not tried. The ito manual (p. 34) says it clears the EEPROM, so the
+simulator counts it as a forbidden key too. medewid's power command
+`MCE` holds that key.
 
 The end of a transfer (seen in the cut sessions of 2026-12-01):
 
@@ -207,7 +217,8 @@ The receiving half of XMODEM-CRC, for the simulator's use.
 - 128-byte blocks with SOH, block number, its complement and CRC-16. A
   good block: ACK, payload delivered. A repeat of the last block: ACK,
   not delivered again. A bad CRC or a wrong number: NAK. CAN CAN: the
-  transfer is cancelled. EOT: ACK, done.
+  transfer is cancelled. EOT ends the transfer, and the receiver sends
+  no reply; the caller answers (ACK, or the refusal).
 - A fault hook for tests: a function that may turn the reply to block
   *n* into a NAK or into nothing, so the sender's retries are exercised
   from the receiving side too.
@@ -268,6 +279,13 @@ Each is marked in the code where it is made.
 | After `q`, input on the bootloader connection reaches the firmware | esp-link source |
 | LF line ends and the standard end record are taken | none |
 | A bad record is skipped, the transfer goes on | none |
+| `E` is a forbidden key, counted, with no effect in the simulator | ito manual p. 34; not seen, only the upper-case `C` was seen to do nothing |
+| Input before the menu's first output is dropped, after every reset into the bootloader | none; a client must wait for the menu |
+| A last line without a line end is never taken: an end record followed only by `0x1A` padding gives `BAD FORMAT` | none |
+| The firmware starts 400 ms after a reset by closing | the 400 ms seen after `q`; after a close only "within 1.2 s" was seen |
+| The first data of a second programming connection resets the controller again | esp-link source |
+| Input is dropped while the firmware starts | none |
+| The first data is the first TCP chunk | esp-link source: the first received packet |
 
 ## Left to the builder
 

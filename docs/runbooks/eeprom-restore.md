@@ -34,9 +34,10 @@ included.
 5. **No connection to port 2323 before `medewictl release` has
    succeeded.** The Wifi chip passes what medewid sends on port 23 on to
    the controller, and the bootloader reads it as menu keys: `MCr`
-   typed an `r` (reset) in a session by accident, and `MCb` and `MCf`
-   hold the keys `b` and `f`. Release the machine first (step 3), then
-   open the session (step 4).
+   typed an `r` (reset) in a session by accident. `MCb` and `MCf` hold
+   the keys `b` and `f`, and medewid's power commands `MCe` and `MCE`
+   hold `e` and `E`. Release the machine first (step 3), then open the
+   session (step 4).
 6. **Everything this session writes is private.** The backup and the
    wire log hold the license key. They stay in the gitignored
    `private/` directory.
@@ -281,8 +282,8 @@ after RETURN" below.
 
 Do not type while the transfer runs.
 
-If `sx` ends with `Transfer incomplete`, or no `C` ever appears: go to
-"The transfer fails" below.
+If `sx` ends with `Transfer incomplete`, the terminal shows `BAD
+FORMAT`, or no `C` ever appears: go to "The transfer fails" below.
 
 ## 7. Leave the bootloader
 
@@ -344,15 +345,34 @@ If the display shows the bootloader but the terminal shows nothing, type
 
 ### The transfer fails
 
-After a cut transfer the bootloader waits for the sender. After a
-refused file (`BAD FORMAT`, after an EOT without an ACK) it is silent:
-close the connection and start again at step 4. Treat every refused or
-cut transfer as a partly written image: records are stored before the
-transfer ends (seen for the first blocks). Restore the unedited image
-again: type `e` and send the file once more.
-If it fails a second time, leave by step 7 and go to step 8: the
-read-back shows what the machine holds now. Do not try other files or
-other tools in the same session.
+Follow these points for every transfer that does not end with
+`Transfer complete`:
+
+1. What you may see: `sx` gives up (`Transfer incomplete`), or the
+   terminal shows `BAD FORMAT`, or nothing more happens for a full
+   minute. In each case the bootloader may already have stored part of
+   the file: records are stored as they arrive (seen for the first
+   blocks). Type nothing into the bootloader.
+2. Close the connection as in step 7: quit picocom with `C-a C-q`,
+   then stop socat in terminal 1 with `Ctrl-C`. If picocom does not
+   react, stop socat in terminal 1 first. The firmware then starts on what is
+   stored. It may show factory defaults if the stored image is mixed
+   (firmware manual p. 234). That is expected here: do not change
+   settings by hand.
+3. Do not reclaim the machine. Open a new session (step 4). Press
+   RETURN and wait for the menu (step 5). Then type `e` and send the
+   unedited file (step 6): at picocom's `*** file:` prompt type
+   `orig.hex` if you edited, otherwise `restore.hex`.
+4. Then go on with steps 7 and 8. If this transfer fails too, repeat
+   from point 2 of this list. If the controller does not come back
+   after closing, see the sections below.
+
+What was seen: after a refused file (`BAD FORMAT`) the bootloader was
+silent and took no keys. A sender that stopped with the connection held
+made the bootloader wait in silence (30 s seen). Closing the connection
+after a cut transfer brought the firmware back. What is not known: what
+the bootloader does after `sx` sends a cancel. Do not try other files
+or other tools.
 
 ### The settings are gone
 
@@ -361,7 +381,7 @@ defaults (firmware manual p. 234). The machine may then ask for its
 license key.
 
 1. Run the whole procedure again from step 3, with the unedited
-   image (`orig.hex` after an edit, else the same `restore.hex`). The
+   file: `orig.hex` if you edited, otherwise `restore.hex`. The
    bootloader does not live in the EEPROM, so it is still there.
 2. If the second restore also ends in defaults: stop. Enter the license
    key at the machine, then the settings by hand, reading them from the
@@ -374,7 +394,8 @@ Wait a minute. Then switch the machine off at its power switch, wait
 ten seconds, switch it on. The encoder is no help: it did nothing in
 the bootloader, pressed short or long.
 
-If it starts normally, go to step 8. If the display stays dark,
+If it starts normally, go to step 8. After a failed transfer, go to
+point 3 of "The transfer fails" instead. If the display stays dark,
 connect again (step 4), press RETURN, and
 note what the terminal shows.
 
@@ -394,8 +415,11 @@ note what the terminal shows.
 
 ### The connection drops mid-session
 
-socat ends, picocom reports the lost tty. Start again at step 4. If the
-bootloader was already running, RETURN may only print the menu again.
+socat ends, picocom reports the lost tty. If it dropped while a file
+was sent, the transfer has failed: go to "The transfer fails", point 2
+(socat has ended already).
+Otherwise start again at step 4. If the bootloader was already
+running, RETURN may only print the menu again.
 
 ## Afterwards
 
