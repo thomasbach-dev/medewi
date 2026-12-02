@@ -116,7 +116,9 @@ without an end record or with other line ends.
   first byte the port shows the firmware's line. A banner means the
   firmware runs and no stream is on. A report line or a display frame
   means another client holds the machine: the client stops without
-  having sent a byte.
+  having sent a byte. It takes every line that holds one of `{`, `}`,
+  `<` or `>` for one: that also covers the cut-off tail of a record and
+  records glued together, and the banner holds none of them.
 - **Step 2** sends CR LF because that is what the sessions sent. The
   client waits for the whole menu line before step 3, because keys sent
   before the menu shows are lost (and an `e` as first data only resets).
@@ -134,7 +136,10 @@ without an end record or with other line ends.
   Closing is the only way out that was seen after a transfer, and it
   works from the menu too, so the client never sends `q`. `Sent` means
   the transfer was acknowledged, nothing more: the caller still reads
-  `MCm` back.
+  `MCm` back. One guess is in here: nobody has closed the connection
+  right after the last acknowledgement on the machine. The manual
+  sessions waited 30 s or more. Whether the client must wait is decided
+  with #87; the code marks the place.
 - **`ctx` done** ends the session at the next wait, with the outcome of
   the step it was in.
 
