@@ -82,7 +82,8 @@ const (
 // Options are the limits of a session and its wire log.
 type Options struct {
 	// Wire, if set, gets every chunk written (sent true) and read (sent false).
-	// The data holds the image and so the license key.
+	// The data holds the image and so the license key. p is valid only
+	// during the call; copy it to keep it.
 	Wire func(sent bool, p []byte)
 	// Zero means the default.
 	BannerWait, MenuWait, PromptWait time.Duration
@@ -91,7 +92,8 @@ type Options struct {
 }
 
 // Text returns the bytes Restore sends for img: the MCm text with the
-// firmware's end record and CR LF line ends.
+// firmware's end record and CR LF line ends. A caller can use it to
+// compare a read-back with what was sent.
 func Text(img []byte) []byte {
 	return bytes.ReplaceAll(backup.EncodeMCm(img, false), []byte("\n"), []byte("\r\n"))
 }
@@ -102,6 +104,9 @@ func Text(img []byte) []byte {
 // When ctx is done, Restore closes c at once, so a read that waits ends
 // at once too; the session then ends with the outcome of its step and
 // an error that wraps ctx.Err().
+//
+// Writes have no deadline of their own: the caller passes a ctx with a
+// deadline, and when ctx is done the close ends a write that waits.
 func Restore(ctx context.Context, c Conn, img []byte, o Options) (Outcome, error) {
 	s := &session{ctx: ctx, c: c, wire: o.Wire}
 	defer s.close()
@@ -145,6 +150,10 @@ func Restore(ctx context.Context, c Conn, img []byte, o Options) (Outcome, error
 	snd.NoCancel = true
 	err := snd.Send(ctx, s, Text(img))
 	if err == nil {
+		// Guess: the connection may be closed at once after the end of
+		// transfer's ACK; source: none (never seen on the machine: the
+		// manual sessions waited 30 s or more before they closed). Whether
+		// a wait is needed is decided with #87.
 		return Sent, nil
 	}
 	var te *xmodem.TransferError
@@ -276,8 +285,13 @@ func waitErr(base, err error) error {
 	return fmt.Errorf("%w: %w", base, err)
 }
 
-// awaitBanner reads lines until the idle banner. A report line or a
-// display frame means a stream is on.
+// streamBytes are the bytes that start or end a report line ("{" "}")
+// or a display frame ("<" ">"). The idle banner holds none of them.
+const streamBytes = "{}<>"
+
+// awaitBanner reads lines until the idle banner. A line with a byte of
+// a report line or a display frame means a stream is on; this also
+// catches the cut-off tail of one, and records glued together.
 func (s *session) awaitBanner(limit time.Duration) error {
 	deadline := time.Now().Add(limit)
 	for {
@@ -285,7 +299,7 @@ func (s *session) awaitBanner(limit time.Duration) error {
 		if err != nil {
 			return waitErr(ErrNoBanner, err)
 		}
-		if strings.Contains(l, "{") || strings.Contains(l, "<BKL") {
+		if strings.ContainsAny(l, streamBytes) {
 			return ErrBusy
 		}
 		if strings.HasPrefix(l, bannerStart) {

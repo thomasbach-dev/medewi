@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -160,7 +161,7 @@ func TestSimRestoreFaults(t *testing.T) {
 	}})
 	img := testImage()
 	out, err := restore(t, srv, img, bootloader.Options{
-		Sender: xmodem.Sender{AckTimeout: 200 * time.Millisecond},
+		Sender: xmodem.Sender{AckTimeout: time.Second},
 	})
 	checkSent(t, srv, img, out, err)
 }
@@ -184,8 +185,37 @@ func TestSimRestoreBusy(t *testing.T) {
 		t.Fatalf("Restore = %v, %v; want not started, ErrBusy", out, err)
 	}
 
-	n := reportCount(main.bytes())
-	b := main.waitFor(t, "reports after Restore", func(b []byte) bool { return reportCount(b) >= n+2 })
+	before := reportCount(main.bytes())
+	b := main.waitFor(t, "reports after Restore", func(b []byte) bool { return reportCount(b) >= before+2 })
+	if bytes.Contains(b, []byte("Connected to AVR")) {
+		t.Fatalf("port 23 saw the bootloader: %q", b)
+	}
+	if n := srv.BootloaderForbidden(); n != 0 {
+		t.Fatalf("BootloaderForbidden = %d, want 0", n)
+	}
+}
+
+// frameCount counts the display frames in b.
+func frameCount(b []byte) int { return bytes.Count(b, []byte("<102")) }
+
+func TestSimRestoreBusyDisplay(t *testing.T) {
+	frame := fmt.Sprintf("<102%-64s>\r\n", "SOAK 1.0b")
+	srv := startSim(t, sim.Config{Stream: []fixture.Event{
+		{T: 0, Dir: fixture.RX, Data: []byte(frame)},
+	}})
+	main := listen(t, srv.Addr())
+	if _, err := main.c.Write([]byte("MC@\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	main.waitFor(t, "first frame", func(b []byte) bool { return frameCount(b) > 0 })
+
+	out, err := restore(t, srv, testImage(), bootloader.Options{})
+	if out != bootloader.NotStarted || !errors.Is(err, bootloader.ErrBusy) {
+		t.Fatalf("Restore = %v, %v; want not started, ErrBusy", out, err)
+	}
+
+	before := frameCount(main.bytes())
+	b := main.waitFor(t, "frames after Restore", func(b []byte) bool { return frameCount(b) >= before+2 })
 	if bytes.Contains(b, []byte("Connected to AVR")) {
 		t.Fatalf("port 23 saw the bootloader: %q", b)
 	}

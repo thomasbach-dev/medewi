@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -30,17 +31,15 @@ const (
 	can = xmodem.CAN
 )
 
-// fast holds the limits of the failure tests.
-var fast = Options{
-	BannerWait: 50 * time.Millisecond,
-	MenuWait:   50 * time.Millisecond,
-	PromptWait: 50 * time.Millisecond,
-	Sender: xmodem.Sender{
-		StartTimeout: 20 * time.Millisecond,
-		StartTries:   2,
-		AckTimeout:   20 * time.Millisecond,
-		Retries:      1,
-	},
+// short is the limit of a wait that a test lets run out.
+const short = 50 * time.Millisecond
+
+// fastSender holds the sender's limits of the tests whose transfer fails.
+var fastSender = xmodem.Sender{
+	StartTimeout: 20 * time.Millisecond,
+	StartTries:   2,
+	AckTimeout:   20 * time.Millisecond,
+	Retries:      1,
 }
 
 // image returns 4096 bytes of a fixed pattern.
@@ -105,11 +104,14 @@ func pipe(t *testing.T) (*recConn, net.Conn) {
 	return &recConn{Conn: a}, b
 }
 
-// checkWritten fails unless the client wrote, in order, nothing, or
-// "\r\n", or "\r\ne", or "\r\ne" followed only by whole XMODEM frames
-// and EOT bytes.
+// checkWritten fails unless the client closed the connection and wrote,
+// in order, nothing, or "\r\n", or "\r\ne", or "\r\ne" followed only by
+// whole XMODEM frames and EOT bytes.
 func checkWritten(t *testing.T, rec *recConn) {
 	t.Helper()
+	if !rec.wasClosed() {
+		t.Error("not closed")
+	}
 	w := rec.written()
 	switch string(w) {
 	case "", "\r\n", "\r\ne":
@@ -354,9 +356,6 @@ func TestRestoreSent(t *testing.T) {
 	if got := bytes.TrimRight(p.payload, "\x1a"); !bytes.Equal(got, Text(img)) {
 		t.Errorf("payload: %d bytes, want Text(img), %d bytes", len(got), len(Text(img)))
 	}
-	if !rec.wasClosed() {
-		t.Error("not closed")
-	}
 	checkWritten(t, rec)
 }
 
@@ -370,16 +369,14 @@ func TestRestoreImageSize(t *testing.T) {
 		if w := rec.written(); len(w) != 0 || rec.reads != 0 {
 			t.Errorf("%d bytes: written %q, %d reads; want none", size, w, rec.reads)
 		}
-		if !rec.wasClosed() {
-			t.Errorf("%d bytes: not closed", size)
-		}
+		checkWritten(t, rec)
 	}
 }
 
 func TestRestoreNoBanner(t *testing.T) {
 	rec, end := pipe(t)
 	p := play(t, end, func(*peer) {})
-	out, err := Restore(context.Background(), rec, image(), fast)
+	out, err := Restore(context.Background(), rec, image(), Options{BannerWait: short})
 	p.wait()
 	if out != NotStarted || !errors.Is(err, ErrNoBanner) {
 		t.Errorf("Restore = %v, %v; want not started, ErrNoBanner", out, err)
@@ -387,26 +384,33 @@ func TestRestoreNoBanner(t *testing.T) {
 	if w := rec.written(); len(w) != 0 {
 		t.Errorf("written %q", w)
 	}
-	if !rec.wasClosed() {
-		t.Error("not closed")
-	}
+	checkWritten(t, rec)
 }
 
+// A display frame on the wire: "<", backlight, key, layout, the four
+// 16-character lines, ">".
+var displayFrame = fmt.Sprintf("<102%-64s>", "SOAK 1.0b")
+
 func TestRestoreBusy(t *testing.T) {
-	for _, line := range []string{
-		reportLine + strings.Repeat("?", 270) + "~ 00}\r\n",
-		"<BKL1|K0|L0|" + strings.Repeat(" ", 52) + ">\r\n",
+	report := reportLine + strings.Repeat("?", 277) + "~ 4A}"
+	for name, line := range map[string]string{
+		"report":              report + "\r\n",
+		"report tail":         "  93.0 ~ 4A}\r\n",
+		"frame":               displayFrame + "\r\n",
+		"frame tail":          "  1.0b          >\r\n",
+		"frame glued, report": displayFrame[:20] + report + "\r\n",
 	} {
 		rec, end := pipe(t)
 		p := play(t, end, func(p *peer) { p.send(line) })
-		out, err := Restore(context.Background(), rec, image(), fast)
+		out, err := Restore(context.Background(), rec, image(), Options{})
 		p.wait()
 		if out != NotStarted || !errors.Is(err, ErrBusy) {
-			t.Errorf("%.12q: Restore = %v, %v; want not started, ErrBusy", line, out, err)
+			t.Errorf("%s: Restore = %v, %v; want not started, ErrBusy", name, out, err)
 		}
 		if w := rec.written(); len(w) != 0 {
-			t.Errorf("%.12q: written %q", line, w)
+			t.Errorf("%s: written %q", name, w)
 		}
+		checkWritten(t, rec)
 	}
 }
 
@@ -436,7 +440,7 @@ func TestRestoreNoMenu(t *testing.T) {
 				after(p)
 			}
 		})
-		out, err := Restore(context.Background(), rec, image(), fast)
+		out, err := Restore(context.Background(), rec, image(), Options{MenuWait: short})
 		p.wait()
 		if out != ResetOnly || !errors.Is(err, ErrNoMenu) {
 			t.Errorf("%s: Restore = %v, %v; want reset only, ErrNoMenu", name, out, err)
@@ -444,9 +448,7 @@ func TestRestoreNoMenu(t *testing.T) {
 		if w := rec.written(); string(w) != "\r\n" {
 			t.Errorf("%s: written %q, want CR LF", name, w)
 		}
-		if !rec.wasClosed() {
-			t.Errorf("%s: not closed", name)
-		}
+		checkWritten(t, rec)
 	}
 }
 
@@ -458,7 +460,7 @@ func TestRestoreNoPrompt(t *testing.T) {
 			p.expect("e")
 		}
 	})
-	out, err := Restore(context.Background(), rec, image(), fast)
+	out, err := Restore(context.Background(), rec, image(), Options{PromptWait: short})
 	p.wait()
 	if out != ResetOnly || !errors.Is(err, ErrNoPrompt) {
 		t.Errorf("Restore = %v, %v; want reset only, ErrNoPrompt", out, err)
@@ -466,6 +468,7 @@ func TestRestoreNoPrompt(t *testing.T) {
 	if w := rec.written(); string(w) != "\r\ne" {
 		t.Errorf("written %q", w)
 	}
+	checkWritten(t, rec)
 }
 
 func TestRestoreNoRequest(t *testing.T) {
@@ -476,7 +479,7 @@ func TestRestoreNoRequest(t *testing.T) {
 			p.prompt()
 		}
 	})
-	out, err := Restore(context.Background(), rec, image(), fast)
+	out, err := Restore(context.Background(), rec, image(), Options{Sender: fastSender})
 	p.wait()
 	if out != ResetOnly || !errors.Is(err, xmodem.ErrNoStart) {
 		t.Errorf("Restore = %v, %v; want reset only, ErrNoStart", out, err)
@@ -484,6 +487,7 @@ func TestRestoreNoRequest(t *testing.T) {
 	if w := rec.written(); string(w) != "\r\ne" {
 		t.Errorf("written %q", w)
 	}
+	checkWritten(t, rec)
 }
 
 // The C of "Connected to AVR", or of any text before the prompt, must
@@ -523,7 +527,7 @@ func TestRestoreFastRequest(t *testing.T) {
 			p.blocks(-1)
 		}
 	})
-	out, err := Restore(context.Background(), rec, image(), fast)
+	out, err := Restore(context.Background(), rec, image(), Options{})
 	p.wait()
 	if out != Sent || err != nil {
 		t.Errorf("Restore = %v, %v; want sent, nil", out, err)
@@ -557,16 +561,13 @@ func TestRestorePartial(t *testing.T) {
 				after(p)
 			}
 		})
-		out, err := Restore(context.Background(), rec, image(), fast)
+		out, err := Restore(context.Background(), rec, image(), Options{Sender: fastSender})
 		p.wait()
 		var te *xmodem.TransferError
 		if out != Partial || !errors.As(err, &te) || te.Acked != 3 {
 			t.Errorf("%s: Restore = %v, %v; want partly written, 3 acknowledged", name, out, err)
 		}
 		checkWritten(t, rec)
-		if !rec.wasClosed() {
-			t.Errorf("%s: not closed", name)
-		}
 	}
 }
 
@@ -583,10 +584,38 @@ func TestRestoreFirstAckLost(t *testing.T) {
 			_ = p.c.Close()
 		}
 	})
-	out, err := Restore(context.Background(), rec, image(), fast)
+	out, err := Restore(context.Background(), rec, image(), Options{Sender: fastSender})
 	p.wait()
 	if out != Partial {
 		t.Errorf("Restore = %v, %v; want partly written", out, err)
+	}
+	checkWritten(t, rec)
+}
+
+// The one failure seen on the machine: the bootloader acknowledged every
+// block, then answered the end of transfer with CAN bytes and a message.
+func TestRestoreBadFormat(t *testing.T) {
+	rec, end := pipe(t)
+	p := play(t, end, func(p *peer) {
+		p.banner()
+		if !p.menu() || !p.prompt() {
+			return
+		}
+		p.send("C")
+		if !p.blocks(91) {
+			return
+		}
+		if kind, _, _, ok := p.frame(); !ok || kind != eot {
+			p.t.Errorf("the client wrote %#x, want EOT", kind)
+			return
+		}
+		p.send(strings.Repeat(string(can), 49) + "\r\nBAD FORMAT")
+	})
+	out, err := Restore(context.Background(), rec, image(), Options{})
+	p.wait()
+	var te *xmodem.TransferError
+	if out != Partial || !errors.Is(err, xmodem.ErrCancelled) || !errors.As(err, &te) || te.Acked != 91 {
+		t.Errorf("Restore = %v, %v; want partly written, ErrCancelled, 91 acknowledged", out, err)
 	}
 	checkWritten(t, rec)
 }
@@ -628,9 +657,6 @@ func TestRestoreContext(t *testing.T) {
 		t.Errorf("Restore = %v, %v; want partly written, context.Canceled, 3 acknowledged", out, err)
 	}
 	checkWritten(t, rec)
-	if !rec.wasClosed() {
-		t.Error("not closed")
-	}
 }
 
 func TestRestoreContextEarly(t *testing.T) {
@@ -646,9 +672,7 @@ func TestRestoreContextEarly(t *testing.T) {
 	if w := rec.written(); len(w) != 0 {
 		t.Errorf("written %q", w)
 	}
-	if !rec.wasClosed() {
-		t.Error("not closed")
-	}
+	checkWritten(t, rec)
 }
 
 func TestRestoreWire(t *testing.T) {
@@ -678,6 +702,7 @@ func TestRestoreWire(t *testing.T) {
 	if !bytes.HasPrefix(got, []byte(banner)) {
 		t.Errorf("read chunks start with %.20q, want the banner", got)
 	}
+	checkWritten(t, rec)
 }
 
 func TestOutcomeString(t *testing.T) {
