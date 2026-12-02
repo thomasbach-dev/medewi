@@ -6,7 +6,8 @@
 // to any client's command are fanned out to every connected client. The
 // banner is a connect greeting and goes only to the new client, unless
 // a stream (reports or the display mirror) is on: then, like the real
-// machine, the new client gets only the stream.
+// machine, the new client gets only the stream. While the bootloader runs
+// (or the firmware starts), a new client gets no banner either.
 package sim
 
 import (
@@ -325,7 +326,9 @@ func (s *Server) acceptLoop(ln net.Listener, boot bool) {
 			continue
 		}
 		c := &client{conn: conn, out: make(chan []byte, outQueueLen), done: make(chan struct{}), boot: boot}
-		if !s.reporting { // the real machine is silent while a stream is on
+		// The banner is firmware output: none while a stream is on (like
+		// the real machine) or while the firmware does not run.
+		if !s.reporting && s.line == lineFirmware {
 			c.out <- []byte(s.cfg.Banner + "\r\n") // empty queue: cannot block
 		}
 		s.clients[c] = struct{}{}

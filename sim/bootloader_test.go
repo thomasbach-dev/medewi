@@ -344,7 +344,10 @@ func TestBootNoHeartbeat(t *testing.T) {
 	// Drain the banners sent before the reset.
 	var got []byte
 	b := make([]byte, 256)
-	for {
+	for end := time.Now().Add(time.Second); ; {
+		if time.Now().After(end) {
+			t.Fatalf("banners keep coming after the reset: %q", got)
+		}
 		_ = boot.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
 		n, err := boot.Read(b)
 		got = append(got, b[:n]...)
@@ -356,6 +359,20 @@ func TestBootNoHeartbeat(t *testing.T) {
 		t.Fatalf("before the reset: %q", got)
 	}
 	expectSilence(t, boot)
+}
+
+func TestBootNoBannerOnConnectInBootloader(t *testing.T) {
+	h, boot, main := bootAndMain(t, Config{})
+	enterMenu(t, h, boot, boot, main)
+	main2 := dialMain(t, h)
+	boot2 := dialBoot(t, h)
+	h.waitFor(t, "new clients", func(s *Server) bool { return len(s.clients) == 4 })
+	expectSilence(t, main2)
+	expectSilence(t, boot2)
+	h.advance(t, time.Second)
+	for _, c := range []net.Conn{boot, main, main2, boot2} {
+		expectBytes(t, c, menuRepeat)
+	}
 }
 
 func TestBootStopInMenu(t *testing.T) {
