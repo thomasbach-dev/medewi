@@ -126,7 +126,7 @@ func TestHexStreamRubbish(t *testing.T) {
 
 func TestImageFromFixture(t *testing.T) {
 	a := testImage(0x5A)
-	lines := strings.Split(strings.TrimSuffix(string(backup.EncodeMCm(a, false)), "\n"), "\n")
+	lines := mcmLines(a)
 	s := New(Config{Responses: map[string][]string{"MCm": lines}})
 	if !bytes.Equal(s.Image(), a) {
 		t.Error("image differs")
@@ -179,7 +179,7 @@ func TestMCmAfterWrite(t *testing.T) {
 	if _, err := c.Write([]byte("MCm\r\n")); err != nil {
 		t.Fatal(err)
 	}
-	want := strings.Split(strings.TrimSuffix(string(backup.EncodeMCm(a, false)), "\n"), "\n")
+	want := mcmLines(a)
 	if len(want) != 257 {
 		t.Fatalf("want has %d lines", len(want))
 	}

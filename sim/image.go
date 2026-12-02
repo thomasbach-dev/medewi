@@ -25,8 +25,8 @@ type hexStream struct {
 // feed takes the next piece. It reports whether any byte of img was written.
 func (h *hexStream) feed(p []byte, img []byte) (wrote bool) {
 	for len(p) > 0 {
-		// Guess: lines end in LF (the sender's CR LF or a bare LF); a CR before
-		// it is stripped. Source: spec, "The bootloader's stream".
+		// Guess: a bare LF ends a line too, not only CR LF; source: none (only
+		// CR LF was seen on the machine). A CR before the LF is stripped.
 		i := bytes.IndexByte(p, '\n')
 		if i < 0 {
 			if h.skip {
@@ -56,14 +56,13 @@ func (h *hexStream) feed(p []byte, img []byte) (wrote bool) {
 func (h *hexStream) line(l string, img []byte) bool {
 	// 0x1A is the XMODEM padding of the last block.
 	l = strings.TrimRight(strings.ReplaceAll(l, "\x1a", ""), "\r")
-	// Guess: the standard end record ends the stream. Source: spec, "The
-	// bootloader's stream".
+	// Guess: the standard end record is taken too; source: none (only the
+	// firmware's short end record was seen on the machine).
 	if backup.IsEndRecord(l) {
 		h.end = true
 		return false
 	}
-	// Guess: a bad or unknown record is skipped, the rest still counts.
-	// Source: spec, "The bootloader's stream".
+	// Guess: a bad record is skipped and the transfer goes on; source: none.
 	addr, data, ok := backup.DataRecord(l)
 	if !ok || addr+len(data) > len(img) {
 		return false
