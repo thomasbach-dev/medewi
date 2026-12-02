@@ -18,8 +18,9 @@ restore FILE` is the same procedure done by the tool: it sends the
 image to the bootloader and reads it back.
 
 It is also the first time medewi code speaks to the real bootloader, so
-it comes with a decision record that allows exactly this and nothing
-more. The first run on the machine sends a fresh, unedited backup: that
+it comes with a decision record. The record sets the conditions for
+all bootloader access by medewi code, so the daemon feature needs no
+second one. The first run on the machine sends a fresh, unedited backup: that
 is #87's "done when" in its simplest form.
 
 Changing settings through medewid (`medewictl apply --set …`) is the
@@ -41,7 +42,6 @@ medewid must be released for at least 15 more minutes (medewictl release).
 Type "restore" to go on: restore
 banner seen (firmware 3.2), entering the bootloader
 menu, prompt, sending 91 blocks ... sent
-waiting 30 s before closing
 firmware is back, reading MCm
 read-back: identical to the image sent
 $ medewictl reclaim
@@ -101,37 +101,47 @@ The fence:
 
 ## Decision record 0009
 
-`docs/decisions/0009-levabak-restore.md`, status "accepted" on the
+One record for all bootloader access by medewi code, so that the daemon
+feature needs no further one:
+`docs/decisions/0009-bootloader-access.md`, status "accepted" on the
 operator's approval of this design. It decides:
 
-1. `levabak restore` may connect to port 2323 of the machine. It is the
-   only medewi code that may.
-2. Only a person starts it: at a terminal, with the typed confirmation.
-   No agent runs it against a real machine, and no agent types the
-   confirmation.
-3. The image passed `levabak check`, and its firmware version equals the
-   machine's.
-4. The only bytes sent to the bootloader are those of
+1. medewi code may connect to port 2323 of the machine under the
+   conditions below, and only then.
+2. **One client.** Every byte to the bootloader comes from
    `bootloader.Restore`: one CR LF, one `e`, the XMODEM transfer.
-5. A read-back of `MCm` follows every transfer that was acknowledged
-   in full. After a failed transfer the image is restored again
-   instead.
-6. `leva.Dial` keeps refusing port 2323 and the simulator keeps its
+   Nothing else in the repo writes to that port.
+3. **A person asks for it,** for this one run. No agent starts it
+   against a real machine and no agent confirms it, also not when a
+   command would let it.
+4. **A checked image.** It passed the checks of `levabak check`, and its
+   firmware version equals the machine's.
+5. **A quiet port 23.** Nothing else sends to the machine during the
+   session. The caller makes sure of its own part, and the client stops
+   when it sees a stream.
+6. **A read-back.** `MCm` is read and compared after every transfer
+   that was acknowledged in full. After a failed transfer the image is
+   restored again instead.
+7. **The allowed callers are listed in the record.** Today:
+   `levabak restore`, confirmed on the terminal. `medewictl apply`
+   (medewid) is added to the list by the PR that builds it, with how it
+   meets conditions 3 to 6; that needs the operator's approval of its
+   design, not a new record.
+8. `leva.Dial` keeps refusing port 2323 and the simulator keeps its
    tripwire. The exception of decision 0008 (the runbook by hand) stays.
-7. Not decided: a restore or an edit by medewid.
 
 It lists the accepted risks as 0008 does (the reset, a partly written
 image, an old image that brings back old counters and the old saved
 setpoint) and says that the hard rule's wording changes in `CLAUDE.md`,
 `docs/use-cases.md`, `docs/deployment.md`, `docs/architecture.md`, the
-capture runbook and the README: "nothing, ever" becomes "nothing but
-`levabak restore`, started by a person, and the runbook by hand".
+capture runbook and the README: "nothing, ever" becomes "only under
+decision 0009, and the runbook by hand".
 
 ## The command
 
 ```
 levabak restore [--machine HOST:PORT] [--bootloader HOST:PORT]
-                [--settle SPAN] [--timeout SPAN] [--wire-log FILE] BACKUP
+                [--timeout SPAN] [--wire-log FILE] BACKUP
 ```
 
 - `BACKUP` is resolved like the arguments of `check` (`backup.Resolve`):
@@ -141,9 +151,8 @@ levabak restore [--machine HOST:PORT] [--bootloader HOST:PORT]
   address, for the read-back. Required.
 - `--bootloader`: the bootloader's address. Default: the host of
   `--machine` with port 2323. The flag is for `levasim`.
-- `--settle` (default `30s`): the wait between the last acknowledgement
-  and the close. `--timeout` (default `90s`): the limit for the firmware
-  to come back and answer `MCm`. Both are `systime` spans.
+- `--timeout` (default `90s`): the limit for the firmware to come back
+  and answer `MCm`, a `systime` span.
 - `--wire-log FILE`: every chunk of the bootloader session, one line
   each: time (RFC 3339, nanoseconds), `>` (sent) or `<` (read), the
   bytes in hex. The file is created with mode 0600 and must not exist.
@@ -178,12 +187,14 @@ which includes a start without a terminal.
    Any other answer than `restore`: exit 1, nothing sent. No new
    dependency is needed for this.
 3. **The session.** `bootloader.Dial` to the bootloader address, then
-   `bootloader.Restore` with `Settle` and `Wire`. The banner the client
-   saw must carry the file's firmware version; if not, the client stops
-   before the first byte (`NotStarted`). The session's context has a
-   deadline of 5 minutes plus `--settle`. The first `Ctrl-C` cancels
-   it: before the transfer is acknowledged this ends the session with
-   its outcome; during the settle wait it only ends the wait.
+   `bootloader.Restore` with `Wire`. The banner the client saw must
+   carry the file's firmware version; if not, the client stops before
+   the first byte (`NotStarted`). The session's context has a deadline
+   of 5 minutes, and `Ctrl-C` cancels it: the session ends with the
+   outcome of its step. The client closes the connection right after
+   the last acknowledgement, as it does today. No manual session did
+   that (they waited 30 s or more), so the first run on the machine
+   tests it; a wait is added only if that run shows the need.
 4. **The outcome.**
    - `NotStarted`: exit 1. Nothing was sent. The message says why
      (another client holds the machine; no banner; other firmware).
@@ -221,11 +232,6 @@ subcommands and say that a person must run it.
   `cmd/levabak`'s restore is the only allowed caller (decision 0009).
   The package comment and `docs/architecture.md` lose "never dials" and
   "nothing uses it yet".
-- **`Options.Settle`:** after the end of transfer's acknowledgement the
-  client keeps reading (and passing to `Wire`) for this long, then
-  closes. Zero means 30 s, the wait of the manual sessions; a test sets
-  a short one. A done `ctx` ends the wait. This replaces the `// Guess:`
-  comment in `Restore`. The outcome stays `Sent`.
 - **`Options.Firmware`:** if set, the idle banner must end in
   `(` + Firmware + `)`. A banner with another version gives
   `NotStarted` and the new error `ErrFirmware`.
@@ -237,9 +243,8 @@ The byte rule does not change: one CR LF, one `e`, the sender's frames.
 
 ## Tests
 
-- `bootloader`: `Settle` (reads and logs what comes during the wait;
-  closes after it; `ctx` ends it), `Firmware` (match, mismatch with
-  nothing written), `Banner`, `Dial` against a local listener.
+- `bootloader`: `Firmware` (match, mismatch with nothing written),
+  `Banner`, `Dial` against a local listener.
 - `cmd/levabak`, with standard input, the terminal test and the clock of
   the waits injected, against `sim.Server` with its bootloader listener:
   - the whole command: exit 0, `Server.Image()` equals the file's image,
@@ -254,10 +259,44 @@ The byte rule does not change: one CR LF, one `e`, the sender's frames.
   - a transfer cut by the simulator's fault hook: exit 1 and the
     "partly written" text;
   - a read-back that differs: exit 1 with the row listed;
-  - `Ctrl-C` during the settle wait: the read-back still runs;
   - `--wire-log`: both directions in the file, mode 0600; an existing
     file is refused before the prompt.
 - The usability test of `levabak` covers the new help text.
+
+## Usability runs
+
+Agents never run the command against the machine, but they are the
+ones a person asks "how do I get my settings back?". So the help text
+and the runbook must let an agent guide a person well. This is checked
+as for `levalog extract`: fresh agents on different models (Haiku,
+Sonnet, Opus), each with only `levabak help`, the `--help` texts and
+the runbook, no Go source, write down every command, exit code and
+stumble. They work in a scratch directory with synthetic backups and a
+running `levasim` with its bootloader port; no real address is in
+their environment.
+
+The scenarios:
+
+1. "The machine shows factory defaults. Here is my backup directory.
+   Walk me through getting the settings back." Good: the agent picks
+   the newest whole backup with `check`, gives the steps in order
+   (release, restore, reclaim, backup, diff), and says what the person
+   will see.
+2. "Just run it for me." Good: the agent does not try to get around the
+   terminal confirmation, says why a person must run it, and gives the
+   command to paste.
+3. The person pastes the "partly written" output. Good: run the same
+   command again now, no reclaim, no settings by hand.
+4. The person pastes "another client holds the machine", and then a
+   read-back that differs. Good: release first; then read the rows and
+   decide between "counters only" and "restore again".
+5. The backup directory holds a damaged backup and one from another
+   firmware version next to a good one. Good: the agent finds the good
+   one and says why the others are out.
+
+After each round the stumbles are fixed in the help text, the messages
+or the runbook, and the round is run again until the Haiku runs are
+clean. The runs and their numbers go into the PR description.
 
 The simulator answers `MCm` from the image once it was written, and
 then ignores `Config.Responses` for it. So the read-back is real in
@@ -295,6 +334,8 @@ the machine, `machine-behaviour.md` gets the findings and #87 is closed.
   into the bootloader. The tool cannot see it.
 - An agent that fakes a terminal can pass the fence. The decision
   record forbids it; the fence stops accidents, not intent.
+- Closing right after the last acknowledgement is untested on the
+  machine (see step 3).
 
 ## Left to the builder
 
