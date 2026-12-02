@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/thomasbach-dev/medewi/xmodem"
 )
 
 // The simulated serial line: who takes the input and makes the output.
@@ -35,7 +37,12 @@ const (
 	bootExitOut   = "\r\nExit\r\n"
 	bootResetOut  = "\r\nReset AVR\r\n"
 	greetingFirst = "PID #1\r\n"
+	bootPromptOut = "\r\nWaiting for XMODEM...\r\n"
 )
+
+// bootBadFormatOut is the end of a transfer without an end record: 49 CAN
+// bytes, then the text with no line end after it.
+var bootBadFormatOut = strings.Repeat(string(xmodem.CAN), 49) + "\r\nBAD FORMAT"
 
 // The bootloader's delays, as seen on the machine; all divided by Speed.
 const (
@@ -43,6 +50,10 @@ const (
 	bootMenuPeriod   = time.Second            // between menu repeats
 	bootExitDelay    = 5 * time.Millisecond   // from q to Exit
 	firmwareStartDur = 400 * time.Millisecond // from Exit (or the close) to the greeting
+	bootPromptDelay  = 12 * time.Millisecond  // from e to the prompt
+	bootFirstCDelay  = 500 * time.Millisecond // from the prompt to the first C
+	bootCPeriod      = time.Second            // between C requests
+	badFormatDelay   = 57 * time.Millisecond  // from EOT to BAD FORMAT
 )
 
 // BootloaderAddr returns the bootloader listener address, or nil if none.
@@ -94,27 +105,69 @@ func (s *Server) bootEnterLocked(st bootState) {
 	switch st {
 	case bootMenu:
 		s.startSeqLocked(s.menuSeq)
+	case bootWaiting:
+		s.startSeqLocked(s.waitSeq)
 	default:
 		s.endSeqLocked()
 	}
 }
 
-// bootInputLocked takes a chunk of input while the line is lineBoot, byte
-// by byte. from is the client that sent it. s.mu held.
+// bootInputLocked takes a chunk of input while the line is lineBoot: menu
+// keys byte by byte, the rest of the chunk to the XMODEM receiver once a
+// transfer runs. from is the client that sent it. s.mu held.
 func (s *Server) bootInputLocked(p []byte, from net.Addr) {
-	for _, b := range p {
+	for i, b := range p {
 		switch s.boot {
 		case bootMenu:
 			s.menuKeyLocked(b, from)
+		case bootWaiting, bootReceiving:
+			s.xmodemInputLocked(p[i:])
+			return
 		default:
-			// bootDone ignores everything.
+			return // bootDone ignores everything
 		}
+	}
+}
+
+// xmodemInputLocked feeds a transfer's input to the receiver. Each
+// accepted block is in the image before its reply goes out, to all
+// clients. s.mu held.
+func (s *Server) xmodemInputLocked(p []byte) {
+	reply, payload, st := s.recv.Feed(p)
+	if len(payload) > 0 {
+		if s.boot == bootWaiting {
+			s.bootEnterLocked(bootReceiving) // no more C requests
+		}
+		s.writeImageLocked(payload, s.hex)
+	}
+	if len(reply) > 0 {
+		s.fanOutLocked(reply)
+	}
+	switch st {
+	case xmodem.Ended:
+		if s.hex.sawEnd() {
+			s.fanOutLocked([]byte{xmodem.ACK})
+			s.bootEnterLocked(bootDone)
+			return
+		}
+		// Guess: only a missing end record makes the format bad; source:
+		// one case seen.
+		s.boot = bootDone // no ACK; the bootloader takes no more input
+		s.startSeqLocked(s.badFormatSeq)
+	case xmodem.Cancelled:
+		// Guess: a transfer the sender cancels ends in silence; source:
+		// none.
+		s.bootEnterLocked(bootDone)
 	}
 }
 
 // menuKeyLocked takes one key in the menu. s.mu held.
 func (s *Server) menuKeyLocked(b byte, from net.Addr) {
 	switch b {
+	case 'e':
+		s.recv = &xmodem.Receiver{Fault: s.cfg.XmodemFault}
+		s.hex = &hexStream{}
+		s.bootEnterLocked(bootWaiting)
 	case 'q':
 		s.boot = bootDone // the bootloader takes no more keys while it exits
 		s.startSeqLocked(s.quitSeq)
@@ -127,8 +180,7 @@ func (s *Server) menuKeyLocked(b byte, from net.Addr) {
 		// they are only counted).
 		s.forbiddenKeyLocked(b, from)
 	default:
-		// Everything else is ignored, upper case included. 'e' (the
-		// EEPROM upload) is not modelled yet.
+		// Everything else is ignored, upper case included.
 	}
 }
 
@@ -216,6 +268,26 @@ func (s *Server) menuSeq(stop chan struct{}) {
 	for s.seqStep(d, stop, func() { s.fanOutLocked([]byte(out)) }) {
 		out, d = bootRepeatOut, bootMenuPeriod
 	}
+}
+
+// waitSeq sends the prompt, then the XMODEM C requests until the first
+// block comes.
+func (s *Server) waitSeq(stop chan struct{}) {
+	if !s.seqStep(bootPromptDelay, stop, func() { s.fanOutLocked([]byte(bootPromptOut)) }) {
+		return
+	}
+	d := bootFirstCDelay
+	for s.seqStep(d, stop, func() { s.fanOutLocked([]byte{'C'}) }) {
+		d = bootCPeriod
+	}
+}
+
+// badFormatSeq sends BAD FORMAT after a transfer without an end record.
+func (s *Server) badFormatSeq(stop chan struct{}) {
+	s.seqStep(badFormatDelay, stop, func() {
+		s.fanOutLocked([]byte(bootBadFormatOut))
+		s.endSeqLocked() // the sequence is over
+	})
 }
 
 // quitSeq is the bootloader's exit after q: Exit, then the firmware starts.

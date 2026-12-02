@@ -1,6 +1,8 @@
 package sim
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thomasbach-dev/medewi/fixture"
+	"github.com/thomasbach-dev/medewi/xmodem"
 )
 
 const (
@@ -375,20 +378,22 @@ func TestBootNoBannerOnConnectInBootloader(t *testing.T) {
 	}
 }
 
-func TestBootStopInMenu(t *testing.T) {
-	stopWithin := func(t *testing.T, h *fakeSim) {
-		t.Helper()
-		done := make(chan struct{})
-		go func() {
-			_ = h.Stop()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("Stop hangs")
-		}
+// stopWithin asserts that Stop returns within 2 s.
+func stopWithin(t *testing.T, h *fakeSim) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		_ = h.Stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop hangs")
 	}
+}
+
+func TestBootStopInMenu(t *testing.T) {
 	t.Run("menu", func(t *testing.T) {
 		h, boot, main := bootAndMain(t, Config{})
 		enterMenu(t, h, boot, boot, main)
@@ -415,4 +420,316 @@ func TestNoBootloaderByDefault(t *testing.T) {
 	if a := s.BootloaderAddr(); a != nil {
 		t.Fatalf("BootloaderAddr = %v", a)
 	}
+}
+
+const (
+	promptText = "\r\nWaiting for XMODEM...\r\n"
+	ackByte    = "\x06"
+)
+
+var badFormatText = strings.Repeat("\x18", 49) + "\r\nBAD FORMAT"
+
+func bootIs(want bootState) func(*Server) bool {
+	return func(s *Server) bool { return s.boot == want }
+}
+
+func acks(n int) string { return strings.Repeat(ackByte, n) }
+
+// enterWaiting sends a first byte on boot, moves the clock to the menu
+// (which boot and readers read), sends e and waits for the waiting state.
+// The prompt is due 12 ms later.
+func enterWaiting(t *testing.T, h *fakeSim, boot net.Conn, readers ...net.Conn) {
+	t.Helper()
+	enterMenu(t, h, boot, append([]net.Conn{boot}, readers...)...)
+	sendBytes(t, boot, "e")
+	h.waitFor(t, "waiting", bootIs(bootWaiting))
+}
+
+// startSend runs snd over conn in a goroutine and, right after
+// enterWaiting, moves the clock to the first C (prompt +12 ms, C +500 ms).
+// From then on every reply comes at once, so the clock stays still.
+func startSend(t *testing.T, h *fakeSim, conn net.Conn, snd xmodem.Sender, data []byte) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- snd.Send(context.Background(), xmodem.NewPort(conn), data) }()
+	h.advance(t, 512*time.Millisecond)
+	return done
+}
+
+func waitSend(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("sender hangs")
+		return nil
+	}
+}
+
+// sendImage sends data with a default xmodem.Sender, right after
+// enterWaiting.
+func sendImage(t *testing.T, h *fakeSim, conn net.Conn, data []byte) error {
+	t.Helper()
+	return waitSend(t, startSend(t, h, conn, xmodem.Sender{}, data))
+}
+
+// xmCRC is the CRC-16 of XMODEM.
+func xmCRC(data []byte) uint16 {
+	var c uint16
+	for _, b := range data {
+		c ^= uint16(b) << 8
+		for range 8 {
+			if c&0x8000 != 0 {
+				c = c<<1 ^ 0x1021
+			} else {
+				c <<= 1
+			}
+		}
+	}
+	return c
+}
+
+// xmFrame is block n (from 1) of text as a frame, padded with 0x1A.
+func xmFrame(n int, text []byte) []byte {
+	body := bytes.Repeat([]byte{xmodem.Pad}, xmodem.BlockSize)
+	copy(body, text[(n-1)*xmodem.BlockSize:])
+	c := xmCRC(body)
+	f := append([]byte{0x01, byte(n), ^byte(n)}, body...)
+	return append(f, byte(c>>8), byte(c))
+}
+
+// sendFrames, right after enterWaiting, moves the clock to the first C,
+// reads the prompt and the C on boot, then writes blocks 1..n of text,
+// each after the ACK of the one before.
+func sendFrames(t *testing.T, h *fakeSim, boot net.Conn, text []byte, n int) {
+	t.Helper()
+	h.advance(t, 512*time.Millisecond)
+	expectBytes(t, boot, promptText+"C")
+	for i := 1; i <= n; i++ {
+		sendBytes(t, boot, string(xmFrame(i, text)))
+		expectBytes(t, boot, ackByte)
+	}
+}
+
+// mixed is the image after the bytes sent of b's hex text reached an
+// image that held a: the records wholly inside sent are b's, the rest a's.
+func mixed(a, b, sent []byte) []byte {
+	border := bytes.Count(sent, []byte("\n")) * 16
+	return append(append([]byte(nil), b[:border]...), a[border:]...)
+}
+
+func imageResp(a []byte) map[string][]string {
+	return map[string][]string{"MCh": pongResp["MCh"], "MCm": mcmLines(a)}
+}
+
+func expectImage(t *testing.T, h *fakeSim, want []byte) {
+	t.Helper()
+	if got := h.Image(); !bytes.Equal(got, want) {
+		i := 0
+		for i < len(got) && got[i] == want[i] {
+			i++
+		}
+		t.Fatalf("image differs from byte %d on", i)
+	}
+}
+
+func TestBootPromptTiming(t *testing.T) {
+	h := startBoot(t, Config{})
+	boot := dialBoot(t, h)
+	expectBytes(t, boot, bannerLine)
+	enterWaiting(t, h, boot)
+	h.advance(t, 11*time.Millisecond)
+	expectSilence(t, boot)
+	h.advance(t, time.Millisecond)
+	expectBytes(t, boot, promptText)
+	h.advance(t, 499*time.Millisecond)
+	expectSilence(t, boot)
+	h.advance(t, time.Millisecond)
+	expectBytes(t, boot, "C")
+	h.advance(t, time.Second)
+	expectBytes(t, boot, "C")
+	h.advance(t, time.Second)
+	expectBytes(t, boot, "C")
+	expectSilence(t, boot)
+}
+
+// restoreImage restores testImage(0x33) into a sim that holds
+// testImage(0x5A), with a port-23 client listening.
+func restoreImage(t *testing.T) (h *fakeSim, boot, main net.Conn, b []byte) {
+	t.Helper()
+	a := testImage(0x5A)
+	b = testImage(0x33)
+	h, boot, main = bootAndMain(t, Config{Responses: imageResp(a)})
+	expectImage(t, h, a)
+	text := hexText(b)
+	if len(text) != 11532 || (len(text)+xmodem.BlockSize-1)/xmodem.BlockSize != 91 {
+		t.Fatalf("hex text is %d bytes", len(text))
+	}
+	enterWaiting(t, h, boot, main)
+	if err := sendImage(t, h, boot, text); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	return h, boot, main, b
+}
+
+func TestBootRestore(t *testing.T) {
+	h, boot, main, b := restoreImage(t)
+	expectImage(t, h, b)
+	expectBytes(t, main, promptText+"C"+acks(92))
+	_ = boot.Close()
+	h.waitFor(t, "firmware starting", lineIs(lineStarting))
+	h.advance(t, 399*time.Millisecond)
+	expectSilence(t, main)
+	h.advance(t, time.Millisecond)
+	expectBytes(t, main, pongGreeting)
+	sendBytes(t, main, "MCm\r\n")
+	expectBytes(t, main, string(hexText(b)))
+	expectSilence(t, main)
+}
+
+func TestBootRestoreSeenOnPort23(t *testing.T) {
+	_, _, main, _ := restoreImage(t)
+	expectBytes(t, main, promptText+"C"+acks(92)) // 91 blocks and the EOT
+	expectSilence(t, main)
+}
+
+func TestBootDoneIsSilent(t *testing.T) {
+	h, boot, main, _ := restoreImage(t)
+	expectBytes(t, main, promptText+"C"+acks(92))
+	h.waitFor(t, "done", bootIs(bootDone))
+	for _, k := range []string{"q", "\r\n", "e"} {
+		sendBytes(t, boot, k)
+		expectSilence(t, boot) // also gives the sim time to take the key
+	}
+	h.advance(t, 5*time.Second)
+	expectSilence(t, boot)
+	expectSilence(t, main)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.line != lineBoot || h.boot != bootDone || h.forbidden != 0 {
+		t.Fatalf("line %v, boot %v, forbidden %d", h.line, h.boot, h.forbidden)
+	}
+}
+
+func TestBootBadFormat(t *testing.T) {
+	a, b := testImage(0x5A), testImage(0x33)
+	h, boot, main := bootAndMain(t, Config{Responses: imageResp(a)})
+	lines := bytes.SplitAfter(hexText(b), []byte("\n"))
+	text := bytes.Join(lines[:30], nil)
+	if len(text) != 1350 {
+		t.Fatalf("text is %d bytes", len(text))
+	}
+	enterWaiting(t, h, boot, main)
+	done := startSend(t, h, boot, xmodem.Sender{}, text)
+	expectBytes(t, main, promptText+"C"+acks(11))
+	h.waitFor(t, "EOT", bootIs(bootDone))
+	h.advance(t, 56*time.Millisecond)
+	expectSilence(t, main)
+	h.advance(t, time.Millisecond)
+	expectBytes(t, main, badFormatText)
+	if err := waitSend(t, done); !errors.Is(err, xmodem.ErrCancelled) {
+		t.Fatalf("Send = %v, want cancelled", err)
+	}
+	expectImage(t, h, append(append([]byte(nil), b[:480]...), a[480:]...))
+	h.advance(t, 5*time.Second)
+	expectSilence(t, main)
+}
+
+func TestBootCutTransfer(t *testing.T) {
+	a, b := testImage(0x5A), testImage(0x33)
+	h, boot, main := bootAndMain(t, Config{Responses: imageResp(a)})
+	text := hexText(b)
+	enterWaiting(t, h, boot, main)
+	sendFrames(t, h, boot, text, 41)
+	expectBytes(t, main, promptText+"C"+acks(41))
+	want := mixed(a, b, text[:41*xmodem.BlockSize])
+	expectImage(t, h, want)
+	_ = boot.Close()
+	h.waitFor(t, "firmware starting", lineIs(lineStarting))
+	h.advance(t, 400*time.Millisecond)
+	expectBytes(t, main, pongGreeting)
+	sendBytes(t, main, "MCm\r\n")
+	expectBytes(t, main, string(hexText(want)))
+}
+
+func TestBootQuietSender(t *testing.T) {
+	h, boot, main := bootAndMain(t, Config{})
+	enterWaiting(t, h, boot, main)
+	sendFrames(t, h, boot, hexText(testImage(0x33)), 5)
+	expectBytes(t, main, promptText+"C"+acks(5))
+	h.advance(t, 60*time.Second)
+	expectSilence(t, boot)
+	expectSilence(t, main)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.boot != bootReceiving {
+		t.Fatalf("boot state = %v, want receiving", h.boot)
+	}
+}
+
+func TestBootSenderCancels(t *testing.T) {
+	a, b := testImage(0x5A), testImage(0x33)
+	h, boot, main := bootAndMain(t, Config{Responses: imageResp(a)})
+	text := hexText(b)
+	enterWaiting(t, h, boot, main)
+	sendFrames(t, h, boot, text, 5)
+	expectBytes(t, main, promptText+"C"+acks(5))
+	sendBytes(t, boot, "\x18\x18")
+	h.waitFor(t, "cancelled", bootIs(bootDone))
+	h.advance(t, 5*time.Second)
+	expectSilence(t, boot)
+	expectSilence(t, main)
+	expectImage(t, h, mixed(a, b, text[:5*xmodem.BlockSize]))
+}
+
+func TestBootFaultHook(t *testing.T) {
+	b := testImage(0x33)
+	h, boot, main := bootAndMain(t, Config{XmodemFault: func(block, try int) xmodem.Fault {
+		if block == 3 && try == 1 {
+			return xmodem.FaultNAK
+		}
+		return xmodem.FaultNone
+	}})
+	enterWaiting(t, h, boot, main)
+	if err := sendImage(t, h, boot, hexText(b)); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	expectImage(t, h, b)
+	expectBytes(t, main, promptText+"C"+acks(2)+"\x15"+acks(90))
+}
+
+func TestBootSecondConnection(t *testing.T) {
+	a, b := testImage(0x5A), testImage(0x33)
+	h, boot, main := bootAndMain(t, Config{Responses: imageResp(a)})
+	text := hexText(b)
+	enterWaiting(t, h, boot, main)
+	sendFrames(t, h, boot, text, 5)
+	expectBytes(t, main, promptText+"C"+acks(5))
+	boot2 := dialBoot(t, h)
+	h.waitFor(t, "second client", func(s *Server) bool { return len(s.clients) == 3 })
+	sendBytes(t, boot2, "x")
+	h.waitFor(t, "menu", bootIs(bootMenu))
+	h.advance(t, 249*time.Millisecond)
+	expectSilence(t, main)
+	h.advance(t, time.Millisecond)
+	for _, c := range []net.Conn{boot, main, boot2} {
+		expectBytes(t, c, menuFirst)
+	}
+	expectImage(t, h, mixed(a, b, text[:5*xmodem.BlockSize]))
+}
+
+func TestBootStopInTransfer(t *testing.T) {
+	t.Run("waiting", func(t *testing.T) {
+		h, boot, main := bootAndMain(t, Config{})
+		enterWaiting(t, h, boot, main)
+		h.advance(t, 512*time.Millisecond)
+		stopWithin(t, h)
+	})
+	t.Run("receiving", func(t *testing.T) {
+		h, boot, main := bootAndMain(t, Config{})
+		enterWaiting(t, h, boot, main)
+		sendFrames(t, h, boot, hexText(testImage(0x33)), 2)
+		stopWithin(t, h)
+	})
 }

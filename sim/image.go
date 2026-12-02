@@ -85,6 +85,11 @@ func (s *Server) Image() []byte {
 func (s *Server) writeImage(p []byte, h *hexStream) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.writeImageLocked(p, h)
+}
+
+// writeImageLocked is writeImage with s.mu held.
+func (s *Server) writeImageLocked(p []byte, h *hexStream) {
 	if h.feed(p, s.image) {
 		s.imageWritten = true
 	}

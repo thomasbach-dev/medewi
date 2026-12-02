@@ -23,6 +23,7 @@ import (
 
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/xmodem"
 )
 
 const (
@@ -104,6 +105,9 @@ type Config struct {
 	// and the display mirror keeps showing the last frame. A later MCr or
 	// MC@ starts the replay again from t=0, with the first frame on the LCD.
 	Once bool
+	// XmodemFault, if set, is the fault hook of the bootloader's XMODEM
+	// receiver (see xmodem.Receiver.Fault), for tests of a sender's retries.
+	XmodemFault func(block, try int) xmodem.Fault
 }
 
 // Server is a fake leva! controller.
@@ -119,12 +123,15 @@ type Server struct {
 	// The shared serial line: line says who runs (firmware or
 	// bootloader), boot is the bootloader's state. seqStop is non-nil
 	// exactly while a timed sequence (the menu, the exit, the firmware
-	// start) runs; closing it (under mu) tells it to exit. forbidden
-	// counts forbidden menu keys.
+	// start, the prompt and its C requests, BAD FORMAT) runs; closing it (under mu) tells it to exit. forbidden
+	// counts forbidden menu keys. recv and hex take the transfer that e
+	// starts.
 	line      lineState
 	boot      bootState
 	seqStop   chan struct{}
 	forbidden int
+	recv      *xmodem.Receiver
+	hex       *hexStream
 
 	// Global reporting state, like the real machine's single UART toggle.
 	// reporting means a stream is on; display says which one (MC@ frames,
