@@ -34,9 +34,16 @@ type dashPanel struct {
 	Panels      []dashPanel     `json:"panels"` // a collapsed row's panels
 	FieldConfig struct {
 		Defaults struct {
-			Unit string `json:"unit"`
+			Unit  string `json:"unit"`
+			Color struct {
+				Mode string `json:"mode"`
+			} `json:"color"`
+			Mappings []json.RawMessage `json:"mappings"`
 		} `json:"defaults"`
 	} `json:"fieldConfig"`
+	Options struct {
+		MergeValues *bool `json:"mergeValues"`
+	} `json:"options"`
 }
 
 type dashboard struct {
@@ -137,6 +144,18 @@ func TestDashboardShape(t *testing.T) {
 				t.Errorf("panel %q has no unit", p.Title)
 			}
 		case "state-timeline":
+			// With merged values (the default), Grafana's state timeline
+			// shows a number field whose color mode is thresholds (also
+			// the default) as threshold ranges such as "-∞+" and never
+			// applies its value mappings (Grafana 13.3,
+			// prepareTimelineFields).
+			merge := p.Options.MergeValues == nil || *p.Options.MergeValues
+			if mode := p.FieldConfig.Defaults.Color.Mode; merge && (mode == "" || mode == "thresholds") {
+				t.Errorf("panel %q: color mode %q with merged values hides the value mappings; use fixed", p.Title, mode)
+			}
+			if len(p.FieldConfig.Defaults.Mappings) == 0 {
+				t.Errorf("panel %q: a state timeline without value mappings", p.Title)
+			}
 		default:
 			t.Errorf("panel %q: type %q; want timeseries, stat or state-timeline", p.Title, p.Type)
 		}

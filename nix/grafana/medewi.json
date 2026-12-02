@@ -120,7 +120,8 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "text"
           },
           "mappings": [
             {
@@ -139,15 +140,6 @@
               }
             }
           ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          },
           "custom": {
             "fillOpacity": 80,
             "lineWidth": 0
@@ -287,7 +279,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "cpm",
+          "unit": "suffix:per min",
           "color": {
             "mode": "palette-classic"
           },
@@ -296,8 +288,7 @@
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0
+            "spanNulls": false
           },
           "thresholds": {
             "mode": "absolute",
@@ -356,7 +347,8 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "text"
           },
           "mappings": [
             {
@@ -390,15 +382,6 @@
               }
             }
           ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          },
           "custom": {
             "fillOpacity": 80,
             "lineWidth": 0
@@ -465,7 +448,8 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "text"
           },
           "mappings": [
             {
@@ -484,15 +468,6 @@
               }
             }
           ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          },
           "custom": {
             "fillOpacity": 80,
             "lineWidth": 0
@@ -567,8 +542,7 @@
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0
+            "spanNulls": false
           },
           "thresholds": {
             "mode": "absolute",
@@ -635,8 +609,7 @@
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0
+            "spanNulls": false
           },
           "thresholds": {
             "mode": "absolute",
@@ -739,8 +712,7 @@
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0
+            "spanNulls": false
           },
           "thresholds": {
             "mode": "absolute",
@@ -1014,8 +986,7 @@
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0
+            "spanNulls": false
           },
           "thresholds": {
             "mode": "absolute",
@@ -1093,8 +1064,7 @@
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0
+            "spanNulls": false
           },
           "thresholds": {
             "mode": "absolute",
@@ -1166,7 +1136,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "cps",
+          "unit": "suffix:lines/s",
           "color": {
             "mode": "palette-classic"
           },
@@ -1175,8 +1145,7 @@
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0
+            "spanNulls": false
           },
           "thresholds": {
             "mode": "absolute",
@@ -1245,7 +1214,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "cpm",
+          "unit": "suffix:per min",
           "color": {
             "mode": "palette-classic"
           },
@@ -1254,8 +1223,7 @@
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0
+            "spanNulls": false
           },
           "thresholds": {
             "mode": "absolute",
@@ -1341,7 +1309,7 @@
         },
         "colorMode": "none",
         "graphMode": "none",
-        "textMode": "value_and_name",
+        "textMode": "value",
         "orientation": "auto",
         "justifyMode": "auto",
         "wideLayout": true,
@@ -1400,7 +1368,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "cpm",
+          "unit": "suffix:per min",
           "color": {
             "mode": "palette-classic"
           },
@@ -1409,8 +1377,7 @@
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0
+            "spanNulls": false
           },
           "thresholds": {
             "mode": "absolute",
@@ -1477,8 +1444,7 @@
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0
+            "spanNulls": false
           },
           "thresholds": {
             "mode": "absolute",
