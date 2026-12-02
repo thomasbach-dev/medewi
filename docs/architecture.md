@@ -151,7 +151,13 @@ a truncated kind naming the cause (`truncated-lost`, `truncated-released`,
 - `xmodem/` — XMODEM-CRC sender (blocks, CRC-16, retries, timeouts, end
   of transfer) for the restore of write path B
   ([decision 0007](decisions/0007-settings-write-mechanisms.md)). It
-  knows the protocol only and opens no connection; nothing uses it yet.
+  knows the protocol only and opens no connection; `bootloader/` uses it.
+- `bootloader/` — one restore session on a connection the caller hands
+  in: wait for the idle banner, open the menu, start the EEPROM transfer
+  and send the image with `xmodem/`, then close. It never dials. The
+  outcome says what the controller holds: not started, reset only,
+  partly written or sent. Tested against `sim` only; nothing uses it
+  yet, the door to the machine comes with #87.
 - `cmd/levalog` — `levalog fields`, `runs`, `events` (with `--every`) and
   `summary` over `logview`, installed on brewhost by the module.
 - `nix/module.nix` — the `nixosModules.medewid` service.
