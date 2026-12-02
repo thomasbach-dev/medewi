@@ -534,6 +534,21 @@ The dialogue and the timing were the same in both; the numbers below
 are from the first. The rule stands: no medewi code and no agent
 connects to this port.
 
+Five more sessions on 2026-12-01, by the barista with the same tools,
+on the operator's word (decision 0008, amended). In order: (1) a silent
+listener on port 23 beside the bootloader connection, then `q` from the
+menu; (2) a `q` sent from port 23 into the menu, then the bootloader
+connection closed while port 23 listened; (3) an unedited image whose
+transfer stopped after 41 blocks, with the connection held open (the
+terminal program died without a cancel); (4) the first 30 lines of an
+edited image, sent as a complete XMODEM transfer; (5) a full edited
+image, with the connection cut after 41 acknowledged blocks. In (4) and
+(5) the edit was one setting. Its bytes and the checksum byte all lie in
+the first 8 blocks. One more bootloader session was opened by accident
+while medewid still held the machine (see "The line is shared"). The
+numbers of the first list are from 2026-11-30, the new ones from
+2026-12-01.
+
 - **The restore writes, and an edited image is accepted** (second
   session). The image was a fresh backup with `Eco/Eco` set from 45 to
   46 min, which changes one settings byte and the checksum byte 0x0087.
@@ -558,7 +573,12 @@ connects to this port.
 
   as one line, without the "or" of the manual. Line ends are CR LF, and
   an empty line precedes each text. The menu line then repeats about
-  once a second for as long as no command comes (20 times in 20 s).
+  once a second for as long as no command comes (20 times in 20 s). The
+  menu came 213 ms after the first data in one session and 270 ms in
+  another. A first `e` typed without a RETURN before it is the first
+  data on the connection: it only resets the controller and never
+  reaches the menu. The terminal program then waits for a `C` that does
+  not come (seen 2026-12-01).
 - **`e`** needs no RETURN: 12 ms after the letter the bootloader prints
   `Waiting for XMODEM...` (shorter than the manual's text). The first
   `C` follows 0.5 s later, then one `C` a second. 19 of them passed
@@ -568,17 +588,61 @@ connects to this port.
   with CR LF line ends and the short end record `:00000001F`, 11532
   bytes: 91 blocks, the last padded with 0x1A. No block was repeated.
   A block took 0.2 s on average (0.13 to 0.30 s), 18 s in all.
-- **After the transfer** the bootloader was silent: no text, no menu.
+- **After the transfer** the bootloader was silent: no text, no menu
+  (the done state; it also follows a refused file, see "The end of a
+  transfer").
   `q` sent 34 s after the EOT got no answer, and neither did a CR LF 6 s
   later. Pressing the encoder did nothing either, short or for five
   seconds (the manual says it leaves the bootloader). The controller
   did not restart by itself.
-- **The display** stayed black the whole time the bootloader ran, and
-  the machine gave no beep or other sign (operator).
+- **The display** stayed black the whole time the bootloader ran
+  (operator).
+- **The beeper:** the machine beeps twice, pauses, and repeats this from
+  the start of the menu until `e` is typed (operator, 2026-12-01). The
+  note of 2026-11-30 that there was no beep was wrong. The double beep is
+  normal.
 - **Leaving:** closing the TCP connection brought the firmware back, as
   the stock esp-link source says (it resets the controller when a
   programming connection closes). The machine started as after a
   power-on, with the display back at once (operator).
+- **The line is shared** (2026-12-01). The bootloader connection and a
+  connection on port 23 get the same bytes at the same times, in both
+  directions: a `q` sent from port 23 made the bootloader answer `Exit`.
+  This matches the esp-link source, which sends the serial output to
+  every connection and passes the input of any connection on. Menu keys
+  are single lower-case bytes, from either port. By accident one session
+  was opened while medewid still held the machine and streamed reports.
+  When its stream stopped, medewid sent `MCr`, and the bootloader took
+  the `r`: it printed `Reset AVR` and was silent from then on (`q` and
+  RETURN got no answer). The upper-case `C` did nothing. The settings
+  were intact afterwards. `MCb` and `MCf`, which a backup sends, hold the
+  menu keys `b` and `f`. Release the machine before any bootloader
+  session.
+- **`q` from the menu** (2026-12-01): `Exit` 5 ms after the key, and the
+  firmware's greeting 0.4 s after that. After a `q` the bootloader
+  connection stays open. Closing it resets the controller once more,
+  and the greeting came within 1.2 s. Input on the bootloader
+  connection after `q` reaches the firmware, as the esp-link source
+  says (read, not seen).
+- **The firmware's greeting** (2026-12-01), on every start: the line
+  `PID #1` and then the help text that `MCh` prints. The first banner
+  follows 1 s later.
+- **The end of a transfer** (2026-12-01). Records are stored as they
+  arrive, not at the end of the transfer.
+  - A complete XMODEM transfer of the first 30 lines of an edited image
+    ended without an end record. The bootloader did not answer the EOT
+    with an ACK. 57 ms later it sent 49 CAN bytes, CR LF and `BAD
+    FORMAT` (no line end after it), and was silent from then on. The
+    records that had arrived were stored all the same: the edited
+    setting changed.
+  - A transfer cut after 41 acknowledged blocks (connection closed): the
+    machine came back with the new value and a matching checksum. The
+    edit and the checksum byte lie in the first 8 blocks, so this shows
+    that those blocks were stored. It cannot show what happens to a cut
+    before block 8, nor what is stored after the last block.
+  - A sender that stopped after 41 blocks with the connection held
+    (unedited image): the bootloader waited in silence for about 30 s.
+    No timeout was seen.
 - **Afterwards** the machine heated to its setpoint: the restart
   dropped cold mode, as every restart does. The backup taken six minutes later has an `MCm`
   image identical to the one sent, byte for byte, the state block and
@@ -587,18 +651,20 @@ connects to this port.
 Open:
 
 - Whether the bootloader or the firmware rejects an image with a wrong
-  checksum, and what an interrupted transfer leaves behind. Neither was
-  tried. The manual says a bad checksum resets all settings.
-- Whether the bootloader writes each block as it arrives or the whole
-  image at the end. A block took 0.2 s in both sessions.
-- Whether `q` or the encoder works from the menu, before a transfer.
-  After one they did not.
+  checksum. Not tried. The manual says a bad checksum resets all
+  settings.
+- What `c f p b s` print or do in the menu. Never tested: they are
+  destructive or leave the bootloader.
+- What else makes a format bad, and what the bootloader does with a bad
+  record in the middle of a transfer. Only a missing end record was
+  seen.
+- What the bootloader does when the sender cancels (CAN CAN). The
+  terminal program died without sending it.
+- Whether the encoder works from the menu. After a transfer it did not.
 - What the heater outputs do while the bootloader runs. Nothing was
   noticed from outside.
 - Whether LF line ends and the standard end record `:00000001FF` are
   taken as well.
-- Timing of the way back: from the closing of the connection to the
-  first banner on port 23.
 
 ## Autotune
 

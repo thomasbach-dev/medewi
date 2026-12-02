@@ -55,6 +55,11 @@ flowchart LR
   fixtures recorded from a real machine. It is what makes development and
   CI possible without a hot espresso machine, and it carries a tripwire
   port that fails loudly if any tooling ever tries to reach a bootloader.
+  It can also serve a bootloader port, if asked (`--bootloader`): it
+  shares the serial line with the main port, shows the menu, and takes
+  an `e` transfer by XMODEM into an image that `MCm` then returns. This
+  lets the restore client be developed without the machine. It is off by
+  default, and the tripwire stays on its own port.
 - **Daemon** — exactly one daemon owns machine and data. It captures every
   shot into the database (the firmware itself stores no curves), executes
   recipes ("make the machine ready for coffee X / drink Y" = select

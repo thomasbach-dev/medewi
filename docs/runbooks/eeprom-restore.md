@@ -31,7 +31,13 @@ included.
    builds pressure in a way you do not like, switch it off at its power
    switch. That is always allowed and loses nothing: the image is on
    the laptop.
-5. **Everything this session writes is private.** The backup and the
+5. **No connection to port 2323 before `medewictl release` has
+   succeeded.** The Wifi chip passes what medewid sends on port 23 on to
+   the controller, and the bootloader reads it as menu keys: `MCr`
+   typed an `r` (reset) in a session by accident, and `MCb` and `MCf`
+   hold the keys `b` and `f`. Release the machine first (step 3), then
+   open the session (step 4).
+6. **Everything this session writes is private.** The backup and the
    wire log hold the license key. They stay in the gitignored
    `private/` directory.
 
@@ -95,13 +101,25 @@ outputs, and whether it checks the image.
 - `e` needs no RETURN and answers `Waiting for XMODEM...`, then one `C`
   a second.
 - The transfer of a backup takes 18 s.
-- The display is black while the bootloader runs.
+- The display is black while the bootloader runs. The machine beeps
+  twice, pauses and repeats this from the start of the menu until `e` is
+  typed.
 - After the transfer the bootloader is silent and does not react to
   `q`, RETURN or the encoder, pressed short or long. Closing the
   connection brings the firmware back at once, like a power-on.
 - The image read back afterwards was identical to the one sent. A
   second session the same day sent an image with one edited setting;
   it was stored and accepted.
+
+**Seen on the machine** in the sessions of 2026-12-01:
+
+- The serial line is shared between port 23 and port 2323, in both
+  directions. A `q` sent from port 23 reached the bootloader menu.
+- `q` from the menu prints `Exit` after 5 ms, and the firmware starts
+  0.4 s later. Closing the connection afterwards resets it once more.
+- A refused file (`BAD FORMAT`) and a cut transfer both leave the
+  records that arrived stored. The bootloader waits in silence for a
+  sender that stops.
 
 Tried on a laptop against a local stand-in, not on the machine:
 
@@ -116,7 +134,8 @@ Tried on a laptop against a local stand-in, not on the machine:
 - Machine on, idle, warmed up or not; nobody brewing, no program
   running. Do not start from cold mode if you want to keep it.
 - The machine's Wifi mode is AP or STA, not STA+AP.
-- Status Monitor and phone apps closed; no other client on port 23.
+- Status Monitor and phone apps closed; no other client on port 23
+  except medewid, which step 3 releases.
 - The license key at hand on paper or in the vendor's mail, in case the
   settings have to be entered again.
 - The laptop on mains power and on the same network as the machine,
@@ -190,7 +209,9 @@ medewictl release --until=+1h
 ```
 
 From here on medewid is off the machine. The ops panel shows the
-release.
+release. Go on only if the command succeeded. Do not open the session
+(step 4) before: see safety rule 5.
+
 
 ## 4. Open the session
 
@@ -200,9 +221,13 @@ prints:
 
 ```sh
 W=$(ls -d private/restore-probe/*/ | tail -1); W=${W%/}; echo "$W"
-HOST=${MEDEWI_MACHINE_ADDR%:*}
-socat -x -v PTY,link="$PWD/$W/tty",rawer TCP:"$HOST":2323 2> "$W/wire.log"
+MACHINE=${MEDEWI_MACHINE_ADDR%:*}
+socat -x -v PTY,link="$PWD/$W/tty",rawer TCP:"$MACHINE":2323 2> "$W/wire.log"
 ```
+
+The variable is called `MACHINE` and not `HOST`, because zsh sets `HOST`
+to the name of the laptop. A session once dialled the laptop itself that
+way.
 
 It prints nothing and stays in the foreground. It has sent nothing: the
 controller still runs, the display is as before.
@@ -231,14 +256,19 @@ Press RETURN once.
 Expected: the display goes black, and terminal 2 shows
 `Connected to AVR` and the menu line `(q)uit (c)lear (f)lash
 (e)eprom (r)eset (p)ass-through (b)ootloader (s)ignal`. The menu line
-repeats every second; that is normal.
+repeats every second, and the machine beeps twice, pauses and beeps
+again until you type `e`. Both are normal.
 
 If nothing appears within 10 s: press nothing more. Go to "No answer
 after RETURN" below.
 
 ## 6. Send the image
 
-1. Check Caps Lock. Type a lower-case `e`.
+1. Check Caps Lock. Type a lower-case `e`. Do this only after the menu
+   has appeared (step 5). An `e` typed first, without a RETURN before
+   it, is the first data on the connection: it only resets the
+   controller and never reaches the menu. Then no `C` comes and the
+   terminal program waits.
 2. Expected, at once and without RETURN: `Waiting for XMODEM...`, then
    a row of `C` that grows by one a second.
 3. Within 60 s, press `C-a C-s`. picocom asks `*** file:`. Type
@@ -263,9 +293,11 @@ After a transfer the bootloader prints nothing and does not react to
 Expected: the Wifi chip resets the controller, and the display shows
 the normal start-up. Note how long that takes.
 
-If you leave without a transfer, from the menu: type a lower-case `q`
-and note whether the controller starts again; then close the connection
-the same way.
+If you leave without a transfer, from the menu: type a lower-case `q`.
+The bootloader prints `Exit`, and the firmware starts about 0.4 s later
+with its greeting (`PID #1` and the help text). Closing the connection
+afterwards restarts the controller once more; the greeting comes within
+about 1.2 s. Close the connection the same way as above.
 
 ## 8. Read back
 
@@ -309,8 +341,11 @@ If the display shows the bootloader but the terminal shows nothing, type
 
 ### The transfer fails
 
-The bootloader should be back at its menu. Type `e` and send the file
-once more. If it fails a second time, leave by step 7 and go to step 8: the
+The bootloader should be back at its menu. A refused file (`BAD
+FORMAT`, after an EOT without an ACK) or a cut transfer has already
+stored the records that arrived: the machine may hold a mixed image.
+Restore the unedited image again: type `e` and send the file once more.
+If it fails a second time, leave by step 7 and go to step 8: the
 read-back shows what the machine holds now. Do not try other files or
 other tools in the same session.
 
@@ -341,7 +376,10 @@ note what the terminal shows.
 ### A wrong key was typed
 
 - `E`: the EEPROM is empty. Send the image again: `e`, then step 6.
-- `r` or `R`: a reset. Wait, then start again at step 4.
+- `r`: the bootloader prints `Reset AVR` and is silent from then on
+  (seen). Close the connection, wait for the firmware, then start again
+  at step 4. An upper-case key did nothing where it was tried (`C`);
+  `R` was not tried.
 - `c` or `f`: the firmware is gone. Do not improvise. The way back is
   the vendor's firmware update (ito manual p. 31–34) with the 3.2
   firmware file, then this restore. Stop the session and plan that

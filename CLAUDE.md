@@ -112,7 +112,9 @@ asserts the protocol model against sim (CI) or machine (gated) — it is also
 the firmware-flash gate. `cmd/levacap` records fixtures atomically;
 `cmd/levasim` serves them, replaying reports after `MCr` and holding the
 current LCD (latest recorded frame passed), mirrored every 100 ms after
-`MC@` (the last one sent wins).
+`MC@` (the last one sent wins). `sim` can also serve the bootloader
+port: shared line, menu, `e` with XMODEM into a 4 KiB image that `MCm`
+reads back. It is off by default, and the tripwire stays.
 
 ## Empirical machine facts (from real captures; keep code consistent)
 
@@ -164,5 +166,12 @@ Details and evidence: [docs/machine-behaviour.md](docs/machine-behaviour.md).
 - Dumps pause mid-reply (524 ms seen): fetch them with `CommandOpts` and
   `leva.DumpIdleGap`, never send into a running dump — it restarted the
   controller once, and a restart drops cold mode.
+- The bootloader port (2323) shares the controller's serial line with
+  port 23, in both directions. Its menu keys are single lower-case
+  bytes from either port: the `MCr` that medewid sent into the menu
+  typed `r` (`Reset AVR`, then silence). Release the machine first.
+- The bootloader stores Intel HEX records as they arrive. A refused file
+  (`BAD FORMAT`) or a cut transfer leaves the records that arrived, so
+  a restore can leave a mixed image. Restore the unedited image again.
 - `MCm` ends with `:00000001F`, one digit short of the Intel HEX EOF
   `:00000001FF`; 256 contiguous 16-byte data records precede it.
