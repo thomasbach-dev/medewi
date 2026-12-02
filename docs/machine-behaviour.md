@@ -589,8 +589,8 @@ numbers of the first list are from 2026-11-30, the new ones from
   bytes: 91 blocks, the last padded with 0x1A. No block was repeated.
   A block took 0.2 s on average (0.13 to 0.30 s), 18 s in all.
 - **After the transfer** the bootloader was silent: no text, no menu
-  (the done state; it also follows a refused file, see "The end of a
-  transfer").
+  (silent, as after a complete transfer; it also follows a refused
+  file, see "The end of a transfer").
   `q` sent 34 s after the EOT got no answer, and neither did a CR LF 6 s
   later. Pressing the encoder did nothing either, short or for five
   seconds (the manual says it leaves the bootloader). The controller
@@ -634,12 +634,15 @@ numbers of the first list are from 2026-11-30, the new ones from
     with an ACK. 57 ms later it sent 49 CAN bytes, CR LF and `BAD
     FORMAT` (no line end after it), and was silent from then on. The
     records that had arrived were stored all the same: the edited
-    setting changed.
+    setting changed (its bytes lie in the first 8 blocks).
   - A transfer cut after 41 acknowledged blocks (connection closed): the
     machine came back with the new value and a matching checksum. The
     edit and the checksum byte lie in the first 8 blocks, so this shows
-    that those blocks were stored. It cannot show what happens to a cut
-    before block 8, nor what is stored after the last block.
+    that those blocks were stored. The later blocks equalled what the
+    machine already held, so the session cannot show whether they were
+    written. A cut between the block of the checksum and the block of
+    the setting was not tried. It would leave a new checksum with an old
+    value.
   - A sender that stopped after 41 blocks with the connection held
     (unedited image): the bootloader waited in silence for about 30 s.
     No timeout was seen.

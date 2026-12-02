@@ -6,8 +6,9 @@ decided so after two sessions that day: an unedited image, then one
 with a single setting changed, both stored and accepted
 (`docs/machine-behaviour.md`, "Bootloader port"). Amended 2026-12-01 on
 the operator's word, for that day's sessions: a silent listener on port
-23, one `q` sent from port 23, and a truncated and a cut transfer of an
-image edited with `levabak write --set`. Those sessions are done. The
+23, one `q` sent from port 23, a transfer that stopped (unedited image),
+and a truncated and a cut transfer of an image edited with
+`levabak write --set`. Those sessions are done. The
 standing exception stays the runbook as written. The context below is
 as written before those sessions.
 

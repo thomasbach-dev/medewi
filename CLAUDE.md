@@ -170,8 +170,9 @@ Details and evidence: [docs/machine-behaviour.md](docs/machine-behaviour.md).
   port 23, in both directions. Its menu keys are single lower-case
   bytes from either port: the `MCr` that medewid sent into the menu
   typed `r` (`Reset AVR`, then silence). Release the machine first.
-- The bootloader stores Intel HEX records as they arrive. A refused file
-  (`BAD FORMAT`) or a cut transfer leaves the records that arrived, so
-  a restore can leave a mixed image. Restore the unedited image again.
+- The bootloader stores Intel HEX records as they arrive (seen for the
+  first blocks of a refused and of a cut transfer). Treat every refused
+  or cut transfer as a partly written image: restore the unedited image
+  again.
 - `MCm` ends with `:00000001F`, one digit short of the Intel HEX EOF
   `:00000001FF`; 256 contiguous 16-byte data records precede it.

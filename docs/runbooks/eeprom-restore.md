@@ -90,7 +90,8 @@ came from (p. 58), and a bad settings checksum resets all settings to
 factory defaults (p. 234).
 
 Not known from any source: what the bootloader does with the heater
-outputs, and whether it checks the image.
+outputs. Seen since: it refuses a file without an end record (see
+below), and nothing is known about other checks.
 
 **Seen on the machine** in the first session (2026-11-30; details in
 [machine-behaviour.md](../machine-behaviour.md), "Bootloader port"):
@@ -101,9 +102,7 @@ outputs, and whether it checks the image.
 - `e` needs no RETURN and answers `Waiting for XMODEM...`, then one `C`
   a second.
 - The transfer of a backup takes 18 s.
-- The display is black while the bootloader runs. The machine beeps
-  twice, pauses and repeats this from the start of the menu until `e` is
-  typed.
+- The display is black while the bootloader runs.
 - After the transfer the bootloader is silent and does not react to
   `q`, RETURN or the encoder, pressed short or long. Closing the
   connection brings the firmware back at once, like a power-on.
@@ -117,9 +116,14 @@ outputs, and whether it checks the image.
   directions. A `q` sent from port 23 reached the bootloader menu.
 - `q` from the menu prints `Exit` after 5 ms, and the firmware starts
   0.4 s later. Closing the connection afterwards resets it once more.
-- A refused file (`BAD FORMAT`) and a cut transfer both leave the
-  records that arrived stored. The bootloader waits in silence for a
-  sender that stops.
+- The machine beeps twice, pauses and repeats this from the start of
+  the menu until `e` is typed (operator).
+- Records are stored before the transfer ends. In both a refused file
+  (`BAD FORMAT`) and a cut transfer, the changed bytes were stored.
+  They lie in the first 8 blocks. All later blocks equalled what the
+  machine already held, so these sessions cannot show whether those
+  were written.
+- The bootloader waits in silence for a sender that stops (30 s seen).
 
 Tried on a laptop against a local stand-in, not on the machine:
 
@@ -209,9 +213,8 @@ medewictl release --until=+1h
 ```
 
 From here on medewid is off the machine. The ops panel shows the
-release. Go on only if the command succeeded. Do not open the session
-(step 4) before: see safety rule 5.
-
+release. Open the session (step 4) only after the release has succeeded
+(safety rule 5).
 
 ## 4. Open the session
 
@@ -341,10 +344,12 @@ If the display shows the bootloader but the terminal shows nothing, type
 
 ### The transfer fails
 
-The bootloader should be back at its menu. A refused file (`BAD
-FORMAT`, after an EOT without an ACK) or a cut transfer has already
-stored the records that arrived: the machine may hold a mixed image.
-Restore the unedited image again: type `e` and send the file once more.
+After a cut transfer the bootloader waits for the sender. After a
+refused file (`BAD FORMAT`, after an EOT without an ACK) it is silent:
+close the connection and start again at step 4. Treat every refused or
+cut transfer as a partly written image: records are stored before the
+transfer ends (seen for the first blocks). Restore the unedited image
+again: type `e` and send the file once more.
 If it fails a second time, leave by step 7 and go to step 8: the
 read-back shows what the machine holds now. Do not try other files or
 other tools in the same session.
