@@ -4,7 +4,12 @@ Date: 2026-11-27. Status: accepted. Amended 2026-11-30: points 1 and 2
 also allow an image edited with `levabak write --set`. The operator
 decided so after two sessions that day: an unedited image, then one
 with a single setting changed, both stored and accepted
-(`docs/machine-behaviour.md`, "Bootloader port"). The context below is
+(`docs/machine-behaviour.md`, "Bootloader port"). Amended 2026-12-01 on
+the operator's word, for that day's sessions: a silent listener on port
+23, one `q` sent from port 23, a transfer that stopped (unedited image),
+and a truncated and a cut transfer of an image edited with
+`levabak write --set`. Those sessions are done. The
+standing exception stays the runbook as written. The context below is
 as written before those sessions.
 
 ## Context
@@ -48,7 +53,8 @@ changes.
    backup.
 3. The only keys sent to the bootloader are RETURN, `e` and `q`, plus
    the XMODEM transfer. The other bootloader commands erase the EEPROM
-   or the firmware and are never typed.
+   or the firmware and are never typed. From port 23 nothing is sent
+   during a session.
 4. The exception covers the runbook as written, including a repeat of
    the transfer when it fails, and a later repeat of the whole session
    if the first one leaves questions of #83 open.

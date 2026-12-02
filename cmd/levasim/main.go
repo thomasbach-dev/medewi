@@ -43,7 +43,7 @@ func main() {
 // run parses args, starts the simulator and serves until done is closed, then
 // stops it cleanly and returns the exit code (0 ok, 1 runtime error, 2 usage).
 //
-// Once listening, run prints "levasim listening on <addr> (tripwire <addr|off>)"
+// Once listening, run prints "levasim listening on <addr> (tripwire <addr|off>, bootloader <addr|off>)"
 // to stdout and sends the main listen address on ready, if ready is non-nil.
 // ready must be buffered or read promptly. done must be non-nil; close it to
 // request shutdown. Tests drive run with a ready channel and their own done
@@ -53,6 +53,7 @@ func run(args []string, stdout, stderr io.Writer, ready chan<- string, done <-ch
 	fset.SetOutput(stderr)
 	addr := fset.String("addr", "127.0.0.1:2300", "main listen address")
 	tripwire := fset.String("tripwire", "127.0.0.1:2323", `tripwire listen address ("" disables it)`)
+	bootloader := fset.String("bootloader", "", "bootloader listen address (off by default; the first byte resets the simulated controller)")
 	speed := fset.Float64("speed", 1.0, "stream replay speed factor")
 	fixtures := fset.String("fixtures", "", "fixture directory with "+logFile+" and/or "+responsesFile)
 	if err := fset.Parse(args); err != nil {
@@ -67,18 +68,24 @@ func run(args []string, stdout, stderr io.Writer, ready chan<- string, done <-ch
 		return 2
 	}
 
+	if *bootloader != "" && *bootloader == *tripwire {
+		_, _ = fmt.Fprintf(stderr, "levasim: --bootloader and --tripwire are both %s: move the tripwire or turn it off with --tripwire \"\"\n", *bootloader)
+		return 2
+	}
+
 	responses, stream, err := loadFixtures(*fixtures)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "levasim: %v\n", err)
 		return 1
 	}
 	s := sim.New(sim.Config{
-		Addr:         *addr,
-		TripwireAddr: *tripwire,
-		Speed:        *speed,
-		Banner:       banner,
-		Responses:    responses,
-		Stream:       stream,
+		Addr:           *addr,
+		TripwireAddr:   *tripwire,
+		BootloaderAddr: *bootloader,
+		Speed:          *speed,
+		Banner:         banner,
+		Responses:      responses,
+		Stream:         stream,
 	})
 	if err := s.Start(); err != nil {
 		_, _ = fmt.Fprintf(stderr, "levasim: %v\n", err)
@@ -88,7 +95,11 @@ func run(args []string, stdout, stderr io.Writer, ready chan<- string, done <-ch
 	if a := s.TripwireAddr(); a != nil {
 		trip = a.String()
 	}
-	_, _ = fmt.Fprintf(stdout, "levasim listening on %s (tripwire %s)\n", s.Addr(), trip)
+	boot := "off"
+	if a := s.BootloaderAddr(); a != nil {
+		boot = a.String()
+	}
+	_, _ = fmt.Fprintf(stdout, "levasim listening on %s (tripwire %s, bootloader %s)\n", s.Addr(), trip, boot)
 	if ready != nil {
 		ready <- s.Addr().String()
 	}

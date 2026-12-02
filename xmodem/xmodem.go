@@ -28,9 +28,9 @@ const (
 const (
 	soh = 0x01
 	eot = 0x04
-	ack = 0x06
+	ack = ACK
 	nak = 0x15
-	can = 0x18
+	can = CAN
 	crc = 'C' // the receiver's request for CRC mode
 
 	// maxNoise is how many bytes that mean nothing are skipped while
@@ -38,6 +38,13 @@ const (
 	maxNoise = 64
 	// maxStartNoise bounds the bytes skipped before the receiver asks.
 	maxStartNoise = 4096
+)
+
+// ACK and CAN are the bytes a receiver answers with: acknowledge, and
+// (twice in a row) cancel.
+const (
+	ACK byte = 0x06
+	CAN byte = 0x18
 )
 
 // Defaults of a zero Sender.

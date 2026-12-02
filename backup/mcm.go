@@ -77,6 +77,19 @@ func ParseMCm(lines []string) *MCm {
 	return m
 }
 
+// DataRecord parses one Intel HEX data record (type 00) with a valid
+// record checksum. ok is false for anything else.
+func DataRecord(line string) (addr int, data []byte, ok bool) {
+	addr, data, err := dataRecord(line)
+	return addr, data, err == ""
+}
+
+// IsEndRecord reports whether line is an end record: the Intel HEX one
+// or the firmware's, which is one digit short.
+func IsEndRecord(line string) bool {
+	return line == hexEOF || line == hexEOFFirmware
+}
+
 // dataRecord parses an Intel HEX data record (type 00). err is empty on
 // success, else says what is wrong.
 func dataRecord(l string) (addr int, data []byte, err string) {

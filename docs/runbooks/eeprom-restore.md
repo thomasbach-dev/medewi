@@ -31,7 +31,14 @@ included.
    builds pressure in a way you do not like, switch it off at its power
    switch. That is always allowed and loses nothing: the image is on
    the laptop.
-5. **Everything this session writes is private.** The backup and the
+5. **No connection to port 2323 before `medewictl release` has
+   succeeded.** The Wifi chip passes what medewid sends on port 23 on to
+   the controller, and the bootloader reads it as menu keys: `MCr`
+   typed an `r` (reset) in a session by accident. `MCb` and `MCf` hold
+   the keys `b` and `f`, and medewid's power commands `MCe` and `MCE`
+   hold `e` and `E`. Release the machine first (step 3), then open the
+   session (step 4).
+6. **Everything this session writes is private.** The backup and the
    wire log hold the license key. They stay in the gitignored
    `private/` directory.
 
@@ -84,7 +91,8 @@ came from (p. 58), and a bad settings checksum resets all settings to
 factory defaults (p. 234).
 
 Not known from any source: what the bootloader does with the heater
-outputs, and whether it checks the image.
+outputs. Seen since: it refuses a file without an end record (see
+below), and nothing is known about other checks.
 
 **Seen on the machine** in the first session (2026-11-30; details in
 [machine-behaviour.md](../machine-behaviour.md), "Bootloader port"):
@@ -103,6 +111,21 @@ outputs, and whether it checks the image.
   second session the same day sent an image with one edited setting;
   it was stored and accepted.
 
+**Seen on the machine** in the sessions of 2026-12-01:
+
+- The serial line is shared between port 23 and port 2323, in both
+  directions. A `q` sent from port 23 reached the bootloader menu.
+- `q` from the menu prints `Exit` after 5 ms, and the firmware starts
+  0.4 s later. Closing the connection afterwards resets it once more.
+- The machine beeps twice, pauses and repeats this from the start of
+  the menu until `e` is typed (operator).
+- Records are stored before the transfer ends. In both a refused file
+  (`BAD FORMAT`) and a cut transfer, the changed bytes were stored.
+  They lie in the first 8 blocks. All later blocks equalled what the
+  machine already held, so these sessions cannot show whether those
+  were written.
+- The bootloader waits in silence for a sender that stops (30 s seen).
+
 Tried on a laptop against a local stand-in, not on the machine:
 
 - `socat` and `picocom` send nothing when they connect; with the
@@ -116,7 +139,8 @@ Tried on a laptop against a local stand-in, not on the machine:
 - Machine on, idle, warmed up or not; nobody brewing, no program
   running. Do not start from cold mode if you want to keep it.
 - The machine's Wifi mode is AP or STA, not STA+AP.
-- Status Monitor and phone apps closed; no other client on port 23.
+- Status Monitor and phone apps closed; no other client on port 23
+  except medewid, which step 3 releases.
 - The license key at hand on paper or in the vendor's mail, in case the
   settings have to be entered again.
 - The laptop on mains power and on the same network as the machine,
@@ -190,7 +214,14 @@ medewictl release --until=+1h
 ```
 
 From here on medewid is off the machine. The ops panel shows the
-release.
+release. Open the session (step 4) only after the release has succeeded
+(safety rule 5).
+
+The release ends by itself after the hour. If medewid takes the machine
+back while a session is open, its commands reach the bootloader (safety
+rule 5). So before every return to step 4, check on the ops panel that
+the release still holds for at least 30 minutes. If it does not, run
+this step again first.
 
 ## 4. Open the session
 
@@ -200,9 +231,13 @@ prints:
 
 ```sh
 W=$(ls -d private/restore-probe/*/ | tail -1); W=${W%/}; echo "$W"
-HOST=${MEDEWI_MACHINE_ADDR%:*}
-socat -x -v PTY,link="$PWD/$W/tty",rawer TCP:"$HOST":2323 2> "$W/wire.log"
+MACHINE=${MEDEWI_MACHINE_ADDR%:*}
+socat -x -v PTY,link="$PWD/$W/tty",rawer TCP:"$MACHINE":2323 2> "$W/wire.log"
 ```
+
+The variable is called `MACHINE` and not `HOST`, because zsh sets `HOST`
+to the name of the laptop. A session once dialled the laptop itself that
+way.
 
 It prints nothing and stays in the foreground. It has sent nothing: the
 controller still runs, the display is as before.
@@ -231,14 +266,19 @@ Press RETURN once.
 Expected: the display goes black, and terminal 2 shows
 `Connected to AVR` and the menu line `(q)uit (c)lear (f)lash
 (e)eprom (r)eset (p)ass-through (b)ootloader (s)ignal`. The menu line
-repeats every second; that is normal.
+repeats every second, and the machine beeps twice, pauses and beeps
+again until you type `e`. Both are normal.
 
 If nothing appears within 10 s: press nothing more. Go to "No answer
 after RETURN" below.
 
 ## 6. Send the image
 
-1. Check Caps Lock. Type a lower-case `e`.
+1. Check Caps Lock. Type a lower-case `e`. Do this only after the menu
+   has appeared (step 5). An `e` typed first, without a RETURN before
+   it, is the first data on the connection: it only resets the
+   controller and never reaches the menu. Then no `C` comes and the
+   terminal program waits.
 2. Expected, at once and without RETURN: `Waiting for XMODEM...`, then
    a row of `C` that grows by one a second.
 3. Within 60 s, press `C-a C-s`. picocom asks `*** file:`. Type
@@ -248,8 +288,8 @@ after RETURN" below.
 
 Do not type while the transfer runs.
 
-If `sx` ends with `Transfer incomplete`, or no `C` ever appears: go to
-"The transfer fails" below.
+If `sx` ends with `Transfer incomplete`, the terminal shows `BAD
+FORMAT`, or no `C` ever appears: go to "The transfer fails" below.
 
 ## 7. Leave the bootloader
 
@@ -263,9 +303,11 @@ After a transfer the bootloader prints nothing and does not react to
 Expected: the Wifi chip resets the controller, and the display shows
 the normal start-up. Note how long that takes.
 
-If you leave without a transfer, from the menu: type a lower-case `q`
-and note whether the controller starts again; then close the connection
-the same way.
+If you leave without a transfer, from the menu: type a lower-case `q`.
+The bootloader prints `Exit`, and the firmware starts about 0.4 s later
+with its greeting (`PID #1` and the help text). Closing the connection
+afterwards restarts the controller once more; the greeting comes within
+about 1.2 s. Close the connection the same way as above.
 
 ## 8. Read back
 
@@ -309,10 +351,36 @@ If the display shows the bootloader but the terminal shows nothing, type
 
 ### The transfer fails
 
-The bootloader should be back at its menu. Type `e` and send the file
-once more. If it fails a second time, leave by step 7 and go to step 8: the
-read-back shows what the machine holds now. Do not try other files or
-other tools in the same session.
+Follow these points for every transfer that does not end with
+`Transfer complete`:
+
+1. What you may see: `sx` gives up (`Transfer incomplete`), or the
+   terminal shows `BAD FORMAT`, or nothing more happens for a full
+   minute. In each case the bootloader may already have stored part of
+   the file: records are stored as they arrive (seen for the first
+   blocks). Type nothing into the bootloader.
+2. Close the connection as in step 7: quit picocom with `C-a C-q`,
+   then stop socat in terminal 1 with `Ctrl-C`. If picocom does not
+   react, stop socat in terminal 1 first; picocom then ends by itself
+   or with `C-a C-q`. The firmware then starts on what is stored. It
+   may show factory defaults if the stored image is mixed
+   (firmware manual p. 234). That is expected here: do not change
+   settings by hand.
+3. Do not reclaim the machine. Check that the release still holds
+   (step 3). Open a new session (step 4). Press
+   RETURN and wait for the menu (step 5). Then type `e` and send the
+   unedited file (step 6): at picocom's `*** file:` prompt type
+   `orig.hex` if you edited, otherwise `restore.hex`.
+4. Then go on with steps 7 and 8. If this transfer fails too, repeat
+   from point 2 of this list. If the controller does not come back
+   after closing, see the sections below.
+
+What was seen: after a refused file (`BAD FORMAT`) the bootloader was
+silent and took no keys. A sender that stopped with the connection held
+made the bootloader wait in silence (30 s seen). Closing the connection
+after a cut transfer brought the firmware back. What is not known: what
+the bootloader does after `sx` sends a cancel. Do not try other files
+or other tools.
 
 ### The settings are gone
 
@@ -321,7 +389,7 @@ defaults (firmware manual p. 234). The machine may then ask for its
 license key.
 
 1. Run the whole procedure again from step 3, with the unedited
-   image (`orig.hex` after an edit, else the same `restore.hex`). The
+   file: `orig.hex` if you edited, otherwise `restore.hex`. The
    bootloader does not live in the EEPROM, so it is still there.
 2. If the second restore also ends in defaults: stop. Enter the license
    key at the machine, then the settings by hand, reading them from the
@@ -334,14 +402,19 @@ Wait a minute. Then switch the machine off at its power switch, wait
 ten seconds, switch it on. The encoder is no help: it did nothing in
 the bootloader, pressed short or long.
 
-If it starts normally, go to step 8. If the display stays dark,
+If it starts normally, go to step 8. After a failed transfer, go to
+point 3 of "The transfer fails" instead. If the display stays dark,
 connect again (step 4), press RETURN, and
 note what the terminal shows.
 
 ### A wrong key was typed
 
-- `E`: the EEPROM is empty. Send the image again: `e`, then step 6.
-- `r` or `R`: a reset. Wait, then start again at step 4.
+- `E`: the EEPROM is empty. Send the unedited image: `e`, then step 6
+  with `orig.hex` if you edited, otherwise `restore.hex`.
+- `r`: the bootloader prints `Reset AVR` and is silent from then on
+  (seen). Close the connection, wait for the firmware, then start again
+  at step 4. An upper-case key did nothing where it was tried (`C`);
+  `R` was not tried.
 - `c` or `f`: the firmware is gone. Do not improvise. The way back is
   the vendor's firmware update (ito manual p. 31–34) with the 3.2
   firmware file, then this restore. Stop the session and plan that
@@ -351,8 +424,11 @@ note what the terminal shows.
 
 ### The connection drops mid-session
 
-socat ends, picocom reports the lost tty. Start again at step 4. If the
-bootloader was already running, RETURN may only print the menu again.
+socat ends, picocom reports the lost tty. If it dropped while a file
+was sent, the transfer has failed: go to "The transfer fails", point 2
+(socat has ended already).
+Otherwise start again at step 4. If the bootloader was already
+running, RETURN may only print the menu again.
 
 ## Afterwards
 

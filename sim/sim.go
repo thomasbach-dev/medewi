@@ -6,11 +6,11 @@
 // to any client's command are fanned out to every connected client. The
 // banner is a connect greeting and goes only to the new client, unless
 // a stream (reports or the display mirror) is on: then, like the real
-// machine, the new client gets only the stream.
+// machine, the new client gets only the stream. While the bootloader runs
+// (or the firmware starts), a new client gets no banner either.
 package sim
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -23,6 +23,7 @@ import (
 
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/xmodem"
 )
 
 const (
@@ -42,6 +43,12 @@ type Config struct {
 	// TripwireAddr, if non-empty, is a second listener that only counts and
 	// closes connections; it catches tooling dialling a bootloader-like port.
 	TripwireAddr string
+	// BootloaderAddr, if non-empty, is a listener that behaves like the
+	// machine's bootloader port: the first data on a connection resets the
+	// simulated controller into its bootloader. Off by default.
+	// IdleTimeout applies to its connections too; when it closes a
+	// programming connection, the firmware starts.
+	BootloaderAddr string
 	// MaxClients is the maximum number of simultaneous clients (default 4).
 	MaxClients int
 	// IdleTimeout closes a connection that sends nothing for this long
@@ -100,17 +107,38 @@ type Config struct {
 	// and the display mirror keeps showing the last frame. A later MCr or
 	// MC@ starts the replay again from t=0, with the first frame on the LCD.
 	Once bool
+	// XmodemFault, if set, is the fault hook of the bootloader's XMODEM
+	// receiver (see xmodem.Receiver.Fault), for tests of a sender's retries.
+	// It runs with the server's lock held, so it must not call methods of
+	// the Server.
+	XmodemFault func(block, try int) xmodem.Fault
 }
 
 // Server is a fake leva! controller.
 type Server struct {
 	cfg Config
 
-	mu       sync.Mutex
-	ln, trip net.Listener
-	clients  map[*client]struct{}
-	started  bool
-	stopped  bool
+	mu               sync.Mutex
+	ln, trip, bootLn net.Listener
+	clients          map[*client]struct{}
+	started          bool
+	stopped          bool
+
+	// The shared serial line: line says who runs (firmware or
+	// bootloader), boot is the bootloader's state. bootShown says the
+	// menu's first output has gone out since the last reset into the
+	// bootloader. seqStop is non-nil exactly while a timed sequence (the
+	// menu, the exit, the firmware start, the prompt and its C requests,
+	// BAD FORMAT) runs; closing it (under mu) tells it to exit. forbidden
+	// counts forbidden menu keys. recv and hex take the transfer that e
+	// starts.
+	line      lineState
+	boot      bootState
+	bootShown bool
+	seqStop   chan struct{}
+	forbidden int
+	recv      *xmodem.Receiver
+	hex       *hexStream
 
 	// Global reporting state, like the real machine's single UART toggle.
 	// reporting means a stream is on; display says which one (MC@ frames,
@@ -132,6 +160,10 @@ type Server struct {
 	clockUsers atomic.Int32
 
 	received []string // every command line from any client, in order
+
+	// image is the EEPROM image; MCm answers from it once imageWritten.
+	image        []byte
+	imageWritten bool
 
 	quit chan struct{} // closed by Stop; ends the heartbeat goroutine
 
@@ -159,6 +191,7 @@ func New(cfg Config) *Server {
 	return &Server{
 		cfg: cfg, clients: make(map[*client]struct{}), quit: make(chan struct{}),
 		stream: cfg.Stream, lcd: firstFrame(cfg.Stream), clk: realClock{},
+		image: initialImage(cfg.Responses["MCm"]),
 	}
 }
 
@@ -181,7 +214,7 @@ func (s *Server) Start() error {
 	if err != nil {
 		return fmt.Errorf("sim: listen: %w", err)
 	}
-	var trip net.Listener
+	var trip, bootLn net.Listener
 	if s.cfg.TripwireAddr != "" {
 		trip, err = net.Listen("tcp", s.cfg.TripwireAddr)
 		if err != nil {
@@ -189,12 +222,26 @@ func (s *Server) Start() error {
 			return fmt.Errorf("sim: tripwire listen: %w", err)
 		}
 	}
-	s.started, s.ln, s.trip = true, ln, trip
+	if s.cfg.BootloaderAddr != "" {
+		bootLn, err = net.Listen("tcp", s.cfg.BootloaderAddr)
+		if err != nil {
+			_ = ln.Close()
+			if trip != nil {
+				_ = trip.Close()
+			}
+			return fmt.Errorf("sim: bootloader listen: %w", err)
+		}
+	}
+	s.started, s.ln, s.trip, s.bootLn = true, ln, trip, bootLn
 	s.wg.Add(1)
-	go s.acceptLoop(ln)
+	go s.acceptLoop(ln, false)
 	if trip != nil {
 		s.wg.Add(1)
 		go s.tripwireLoop(trip)
+	}
+	if bootLn != nil {
+		s.wg.Add(1)
+		go s.acceptLoop(bootLn, true)
 	}
 	if s.cfg.BannerInterval > 0 {
 		s.wg.Add(1)
@@ -204,8 +251,8 @@ func (s *Server) Start() error {
 }
 
 // heartbeat re-sends the banner to every client each BannerInterval unless
-// a stream (reports or display) is on. The banner is one whole queue item,
-// like any other output.
+// a stream (reports or display) is on or the firmware does not run. The
+// banner is one whole queue item, like any other output.
 func (s *Server) heartbeat() {
 	defer s.wg.Done()
 	t := time.NewTicker(s.cfg.BannerInterval)
@@ -217,7 +264,7 @@ func (s *Server) heartbeat() {
 			return
 		case <-t.C:
 			s.mu.Lock()
-			if !s.reporting && !s.stopped {
+			if !s.reporting && !s.stopped && s.line == lineFirmware {
 				s.fanOutLocked(msg)
 			}
 			s.mu.Unlock()
@@ -260,8 +307,9 @@ func (s *Server) Stop() error {
 	close(s.quit)
 	s.stopReplayLocked()
 	s.stopMirrorLocked()
+	s.endSeqLocked()
 	var errs []error
-	for _, l := range []net.Listener{s.ln, s.trip} {
+	for _, l := range []net.Listener{s.ln, s.trip, s.bootLn} {
 		if l != nil {
 			if err := l.Close(); err != nil {
 				errs = append(errs, err)
@@ -276,7 +324,9 @@ func (s *Server) Stop() error {
 	return errors.Join(errs...)
 }
 
-func (s *Server) acceptLoop(ln net.Listener) {
+// acceptLoop serves the main port, or the bootloader port (boot): clients
+// of both share the line, the client limit and the banner rules.
+func (s *Server) acceptLoop(ln net.Listener, boot bool) {
 	defer s.wg.Done()
 	for {
 		conn, err := ln.Accept()
@@ -289,8 +339,10 @@ func (s *Server) acceptLoop(ln net.Listener) {
 			_ = conn.Close()
 			continue
 		}
-		c := &client{conn: conn, out: make(chan []byte, outQueueLen), done: make(chan struct{})}
-		if !s.reporting { // the real machine is silent while a stream is on
+		c := &client{conn: conn, out: make(chan []byte, outQueueLen), done: make(chan struct{}), boot: boot}
+		// The banner is firmware output: none while a stream is on (like
+		// the real machine) or while the firmware does not run.
+		if !s.reporting && s.line == lineFirmware {
 			c.out <- []byte(s.cfg.Banner + "\r\n") // empty queue: cannot block
 		}
 		s.clients[c] = struct{}{}
@@ -315,48 +367,108 @@ func (s *Server) tripwireLoop(ln net.Listener) {
 	}
 }
 
+// readLoop reads raw bytes and hands each chunk to inputLocked.
 func (s *Server) readLoop(c *client) {
 	defer s.wg.Done()
 	defer s.remove(c)
-	r := bufio.NewReaderSize(c.conn, maxLineBytes)
+	buf := make([]byte, maxLineBytes)
 	for {
 		_ = c.conn.SetReadDeadline(time.Now().Add(s.cfg.IdleTimeout))
-		line, err := r.ReadSlice('\n')
+		n, err := c.conn.Read(buf)
+		if n > 0 {
+			s.mu.Lock()
+			ok := s.inputLocked(c, buf[:n])
+			s.mu.Unlock()
+			if !ok {
+				return // over-long line
+			}
+		}
 		if err != nil {
-			return // EOF, idle timeout, closed, or over-long line
-		}
-		cmd := strings.TrimRight(string(line), "\r\n")
-		s.mu.Lock()
-		s.received = append(s.received, cmd)
-		s.mu.Unlock()
-		if events, ok := s.cfg.Switch[cmd]; ok {
-			s.switchStream(events)
-		}
-		switch cmd {
-		case "MCr":
-			s.startReplay(false)
-			continue
-		case "MC@":
-			s.startReplay(true)
-			continue
-		case "MC ":
-			s.stopReporting()
-			continue
-		case "MCR":
-			s.resendLast()
-			continue
-		}
-		if resp, ok := s.cfg.Responses[cmd]; ok {
-			s.broadcast(resp)
+			return // EOF, idle timeout or closed
 		}
 	}
 }
 
-// broadcast queues one response, CRLF-joined, as a single queue item for every
-// client, so a response is never cut off mid-way. It never blocks: a client
-// whose queue is full (outQueueLen whole responses behind) is too slow and
-// gets disconnected, so one stalled reader cannot hold up the others.
-func (s *Server) broadcast(lines []string) {
+// inputLocked takes a chunk from c and routes it by the line's state. It
+// returns false when c sent a line over maxLineBytes and must be closed.
+// s.mu held.
+func (s *Server) inputLocked(c *client, p []byte) bool {
+	if _, ok := s.clients[c]; !ok || s.stopped {
+		return true // closing anyway
+	}
+	if c.boot && !c.sent {
+		// The first data on the bootloader port, whatever it is, resets
+		// the controller into its bootloader and is dropped.
+		// Guess: the first data is the first TCP chunk read; source:
+		// esp-link source (the first received packet).
+		// Guess: a second programming connection's first data resets the
+		// controller again; source: esp-link source.
+		c.sent, c.programming = true, true
+		s.resetToBootLocked()
+		return true
+	}
+	c.sent = true
+	switch s.line {
+	case lineBoot:
+		s.bootInputLocked(p, c.conn.RemoteAddr())
+		return true
+	case lineStarting:
+		// Guess: input is dropped while the firmware starts; source: none.
+		return true
+	}
+	// Guess: after q, input on the bootloader connection reaches the
+	// firmware (esp-link source).
+	c.pending = append(c.pending, p...)
+	for {
+		i := bytes.IndexByte(c.pending, '\n')
+		if i < 0 {
+			break
+		}
+		if i+1 > maxLineBytes {
+			return false
+		}
+		cmd := strings.TrimRight(string(c.pending[:i+1]), "\r\n")
+		c.pending = c.pending[i+1:]
+		s.commandLocked(cmd)
+	}
+	return len(c.pending) < maxLineBytes
+}
+
+// commandLocked is the firmware's handling of one command line. s.mu held.
+func (s *Server) commandLocked(cmd string) {
+	s.received = append(s.received, cmd)
+	if events, ok := s.cfg.Switch[cmd]; ok {
+		s.switchStreamLocked(events)
+	}
+	switch cmd {
+	case "MCr":
+		s.startReplayLocked(false)
+		return
+	case "MC@":
+		s.startReplayLocked(true)
+		return
+	case "MC ":
+		s.stopReportingLocked()
+		return
+	case "MCR":
+		s.resendLastLocked()
+		return
+	}
+	if cmd == "MCm" && s.imageWritten {
+		s.broadcastLocked(mcmLines(s.image))
+		return
+	}
+	if resp, ok := s.cfg.Responses[cmd]; ok {
+		s.broadcastLocked(resp)
+	}
+}
+
+// broadcastLocked queues one response, CRLF-joined, as a single queue item
+// for every client, so a response is never cut off mid-way. It never
+// blocks: a client whose queue is full (outQueueLen whole responses behind)
+// is too slow and gets disconnected, so one stalled reader cannot hold up
+// the others. s.mu held.
+func (s *Server) broadcastLocked(lines []string) {
 	if len(lines) == 0 {
 		return
 	}
@@ -365,8 +477,6 @@ func (s *Server) broadcast(lines []string) {
 		sb.WriteString(l)
 		sb.WriteString("\r\n")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.fanOutLocked([]byte(sb.String()))
 }
 
@@ -401,6 +511,10 @@ func (s *Server) remove(c *client) {
 	c.close()
 	s.mu.Lock()
 	delete(s.clients, c)
+	if c.programming {
+		c.programming = false
+		s.programmerGoneLocked()
+	}
 	s.mu.Unlock()
 }
 
@@ -409,6 +523,12 @@ type client struct {
 	out  chan []byte
 	done chan struct{}
 	once sync.Once
+
+	// Under Server.mu: boot says the client came in on the bootloader
+	// port, sent that it has sent data, programming that its first data
+	// started the bootloader. pending is its half-typed command line.
+	boot, sent, programming bool
+	pending                 []byte
 }
 
 // close is idempotent and safe from any goroutine; out is never closed, so
@@ -438,14 +558,12 @@ func (s *Server) displayPeriod() time.Duration {
 	return max(time.Duration(float64(lcdFramePeriod)/s.cfg.Speed), minFramePeriod)
 }
 
-// startReplay handles MCr (display false) and MC@ (display true): set the
-// global flags and, if no replayer runs yet and there is something to
-// replay, start exactly one. A running replayer keeps its timeline and
+// startReplayLocked handles MCr (display false) and MC@ (display true):
+// set the global flags and, if no replayer runs yet and there is something
+// to replay, start exactly one. A running replayer keeps its timeline and
 // only switches which events it emits. MC@ (re)starts the display mirror,
-// which sends the current LCD at once; MCr stops it.
-func (s *Server) startReplay(display bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// which sends the current LCD at once; MCr stops it. s.mu held.
+func (s *Server) startReplayLocked(display bool) {
 	if s.stopped {
 		return
 	}
@@ -681,11 +799,10 @@ func (s *Server) mirror(start time.Time, period time.Duration, stop chan struct{
 	}
 }
 
-// switchStream handles a Switch command: replace the stream, put its first
-// whole frame on the LCD and, while reporting, restart replay on it.
-func (s *Server) switchStream(events []fixture.Event) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// switchStreamLocked handles a Switch command: replace the stream, put its
+// first whole frame on the LCD and, while reporting, restart replay on it.
+// s.mu held.
+func (s *Server) switchStreamLocked(events []fixture.Event) {
 	s.stream = events
 	s.lcd = firstFrame(events)
 	if !s.reporting || s.stopped {
@@ -695,11 +812,10 @@ func (s *Server) switchStream(events []fixture.Event) {
 	s.startReplayerLocked()
 }
 
-// stopReporting handles MC<space>: clear the flags and stop the replayer
-// and the display mirror, for every client regardless of who started them.
-func (s *Server) stopReporting() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// stopReportingLocked handles MC<space>: clear the flags and stop the
+// replayer and the display mirror, for every client regardless of who
+// started them. s.mu held.
+func (s *Server) stopReportingLocked() {
 	s.reporting, s.display = false, false
 	s.stopReplayLocked()
 	s.stopMirrorLocked()
@@ -713,11 +829,10 @@ func (s *Server) stopReplayLocked() {
 	}
 }
 
-// resendLast handles MCR: resend the current LCD in display mode, the last
-// replayed report item in report mode, nothing when no stream is on.
-func (s *Server) resendLast() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// resendLastLocked handles MCR: resend the current LCD in display mode,
+// the last replayed report item in report mode, nothing when no stream is
+// on. s.mu held.
+func (s *Server) resendLastLocked() {
 	item := s.lastItem
 	if s.display {
 		item = s.lcd
