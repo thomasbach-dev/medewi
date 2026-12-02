@@ -82,7 +82,9 @@ const (
 )
 
 type Options struct {
-	Wire io.Writer // optional: every byte read and written (holds the license key)
+	// Wire, if set, gets every chunk written (sent true) and read (sent
+	// false). The data holds the image and so the license key.
+	Wire func(sent bool, p []byte)
 	// the time limits below; zero means the default
 	BannerWait, MenuWait, PromptWait time.Duration
 	Sender                           xmodem.Sender
