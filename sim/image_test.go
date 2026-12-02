@@ -89,6 +89,27 @@ func TestHexStreamLF(t *testing.T) {
 	}
 }
 
+// A last line without a line end is never taken: an end record followed
+// only by the 0x1A padding is not seen.
+func TestHexStreamNoFinalLineEnd(t *testing.T) {
+	a, img := testImage(0x5A), erased()
+	text := bytes.TrimSuffix(hexText(a), []byte("\r\n"))
+	if !bytes.HasSuffix(text, []byte(":00000001F")) {
+		t.Fatal("test text does not end in the end record")
+	}
+	for len(text)%128 != 0 {
+		text = append(text, 0x1A)
+	}
+	var h hexStream
+	h.feed(text, img)
+	if !bytes.Equal(img, a) {
+		t.Error("image differs")
+	}
+	if h.sawEnd() {
+		t.Error("end record seen")
+	}
+}
+
 func TestHexStreamRubbish(t *testing.T) {
 	a := testImage(0x5A)
 	good := strings.SplitAfter(string(backup.EncodeMCm(a, false)), "\n")[0]

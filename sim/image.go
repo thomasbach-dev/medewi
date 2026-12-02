@@ -29,6 +29,9 @@ func (h *hexStream) feed(p []byte, img []byte) (wrote bool) {
 		// CR LF was seen on the machine). A CR before the LF is stripped.
 		i := bytes.IndexByte(p, '\n')
 		if i < 0 {
+			// Guess: a last line without a line end is never taken, so an
+			// end record followed only by the 0x1A padding gives BAD
+			// FORMAT; source: none.
 			if h.skip {
 				return wrote
 			}

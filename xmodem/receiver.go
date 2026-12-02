@@ -26,6 +26,8 @@ const (
 
 // Receiver is the receiving half of XMODEM-CRC. It has no clock and no
 // goroutine: the caller sends the 'C' requests and feeds what arrives.
+// A frame cut short desynchronises it: it takes the bytes that follow as
+// the rest of the frame.
 type Receiver struct {
 	// Fault, if set, is asked for every good new block: block counts
 	// from 1 over the transfer, try from 1 per block.

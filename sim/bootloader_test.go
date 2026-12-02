@@ -296,18 +296,121 @@ func TestBootForbiddenKeys(t *testing.T) {
 		expectBytes(t, boot, menuRepeat)
 		expectBytes(t, main, menuRepeat)
 	}
+	// E clears the EEPROM on the machine: forbidden, counted.
+	sendBytes(t, main, "E")
+	h.waitFor(t, "key E", func(s *Server) bool { return s.forbidden == 6 })
+	h.advance(t, time.Second)
+	expectBytes(t, boot, menuRepeat)
+	expectBytes(t, main, menuRepeat)
 	// Ignored keys; the "c" after them shows they were taken.
 	sendBytes(t, main, "C")
 	sendBytes(t, main, "M")
 	sendBytes(t, main, "x")
 	sendBytes(t, main, "\r\n")
 	sendBytes(t, main, "c")
-	h.waitFor(t, "last key", func(s *Server) bool { return s.forbidden >= 6 })
-	if n := h.BootloaderForbidden(); n != 6 {
-		t.Fatalf("forbidden = %d, want 6", n)
+	h.waitFor(t, "last key", func(s *Server) bool { return s.forbidden >= 7 })
+	if n := h.BootloaderForbidden(); n != 7 {
+		t.Fatalf("forbidden = %d, want 7", n)
 	}
 	h.advance(t, time.Second)
 	expectBytes(t, main, menuRepeat)
+}
+
+func TestBootKeysBeforeMenuDropped(t *testing.T) {
+	h := startBoot(t, Config{})
+	boot := dialBoot(t, h)
+	expectBytes(t, boot, bannerLine)
+	sendBytes(t, boot, "\r\n")
+	h.waitFor(t, "bootloader", lineIs(lineBoot))
+	for _, k := range []string{"e", "q", "r"} {
+		sendBytes(t, boot, k)
+		expectSilence(t, boot) // also gives the sim time to take the key
+	}
+	h.advance(t, 250*time.Millisecond)
+	expectBytes(t, boot, menuFirst)
+	h.mu.Lock()
+	st, n := h.boot, h.forbidden
+	h.mu.Unlock()
+	if st != bootMenu || n != 0 {
+		t.Fatalf("boot state %v, forbidden %d; want menu, 0", st, n)
+	}
+	h.advance(t, time.Second)
+	expectBytes(t, boot, menuRepeat)
+	sendBytes(t, boot, "e")
+	h.waitFor(t, "waiting", bootIs(bootWaiting))
+	h.advance(t, 12*time.Millisecond)
+	expectBytes(t, boot, promptText)
+}
+
+func TestBootDelaysDivideBySpeed(t *testing.T) {
+	t.Run("speed 10", func(t *testing.T) {
+		h := startBoot(t, Config{Speed: 10})
+		boot := dialBoot(t, h)
+		expectBytes(t, boot, bannerLine)
+		sendBytes(t, boot, "\r\n")
+		h.waitFor(t, "bootloader", lineIs(lineBoot))
+		h.advance(t, 24*time.Millisecond)
+		expectSilence(t, boot)
+		h.advance(t, time.Millisecond)
+		expectBytes(t, boot, menuFirst)
+		h.advance(t, 99*time.Millisecond)
+		expectSilence(t, boot)
+		h.advance(t, time.Millisecond)
+		expectBytes(t, boot, menuRepeat)
+	})
+	t.Run("floor of 1 ms", func(t *testing.T) {
+		h := startBoot(t, Config{Speed: 1e12})
+		boot := dialBoot(t, h)
+		expectBytes(t, boot, bannerLine)
+		sendBytes(t, boot, "\r\n")
+		h.waitFor(t, "bootloader", lineIs(lineBoot))
+		h.advance(t, 999*time.Microsecond)
+		expectSilence(t, boot)
+		h.advance(t, time.Microsecond)
+		expectBytes(t, boot, menuFirst)
+		h.advance(t, 999*time.Microsecond)
+		expectSilence(t, boot)
+		h.advance(t, time.Microsecond)
+		expectBytes(t, boot, menuRepeat)
+	})
+}
+
+func TestBootOnlyLastProgrammerCloseStartsFirmware(t *testing.T) {
+	h, boot, main := bootAndMain(t, Config{Responses: pongResp})
+	enterMenu(t, h, boot, boot, main)
+	boot2 := dialBoot(t, h)
+	h.waitFor(t, "second client", func(s *Server) bool { return len(s.clients) == 3 })
+	sendBytes(t, boot2, "x")
+	h.waitFor(t, "second programmer", func(s *Server) bool {
+		n := 0
+		for c := range s.clients {
+			if c.programming {
+				n++
+			}
+		}
+		return n == 2
+	})
+	h.advance(t, 250*time.Millisecond)
+	for _, c := range []net.Conn{boot, main, boot2} {
+		expectBytes(t, c, menuFirst)
+	}
+	_ = boot.Close()
+	h.waitFor(t, "first programmer gone", func(s *Server) bool { return len(s.clients) == 2 })
+	h.mu.Lock()
+	line, st := h.line, h.boot
+	h.mu.Unlock()
+	if line != lineBoot || st != bootMenu {
+		t.Fatalf("line %v, boot %v; want bootloader, menu", line, st)
+	}
+	h.advance(t, time.Second)
+	expectBytes(t, main, menuRepeat)
+	expectBytes(t, boot2, menuRepeat)
+	_ = boot2.Close()
+	h.waitFor(t, "firmware starting", lineIs(lineStarting))
+	h.advance(t, 399*time.Millisecond)
+	expectSilence(t, main)
+	h.advance(t, time.Millisecond)
+	expectBytes(t, main, pongGreeting)
 }
 
 func TestBootStopsReporting(t *testing.T) {

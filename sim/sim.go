@@ -46,6 +46,8 @@ type Config struct {
 	// BootloaderAddr, if non-empty, is a listener that behaves like the
 	// machine's bootloader port: the first data on a connection resets the
 	// simulated controller into its bootloader. Off by default.
+	// IdleTimeout applies to its connections too; when it closes a
+	// programming connection, the firmware starts.
 	BootloaderAddr string
 	// MaxClients is the maximum number of simultaneous clients (default 4).
 	MaxClients int
@@ -107,6 +109,8 @@ type Config struct {
 	Once bool
 	// XmodemFault, if set, is the fault hook of the bootloader's XMODEM
 	// receiver (see xmodem.Receiver.Fault), for tests of a sender's retries.
+	// It runs with the server's lock held, so it must not call methods of
+	// the Server.
 	XmodemFault func(block, try int) xmodem.Fault
 }
 
@@ -121,13 +125,16 @@ type Server struct {
 	stopped          bool
 
 	// The shared serial line: line says who runs (firmware or
-	// bootloader), boot is the bootloader's state. seqStop is non-nil
-	// exactly while a timed sequence (the menu, the exit, the firmware
-	// start, the prompt and its C requests, BAD FORMAT) runs; closing it (under mu) tells it to exit. forbidden
+	// bootloader), boot is the bootloader's state. bootShown says the
+	// menu's first output has gone out since the last reset into the
+	// bootloader. seqStop is non-nil exactly while a timed sequence (the
+	// menu, the exit, the firmware start, the prompt and its C requests,
+	// BAD FORMAT) runs; closing it (under mu) tells it to exit. forbidden
 	// counts forbidden menu keys. recv and hex take the transfer that e
 	// starts.
 	line      lineState
 	boot      bootState
+	bootShown bool
 	seqStop   chan struct{}
 	forbidden int
 	recv      *xmodem.Receiver
@@ -392,6 +399,10 @@ func (s *Server) inputLocked(c *client, p []byte) bool {
 	if c.boot && !c.sent {
 		// The first data on the bootloader port, whatever it is, resets
 		// the controller into its bootloader and is dropped.
+		// Guess: the first data is the first TCP chunk read; source:
+		// esp-link source (the first received packet).
+		// Guess: a second programming connection's first data resets the
+		// controller again; source: esp-link source.
 		c.sent, c.programming = true, true
 		s.resetToBootLocked()
 		return true
@@ -402,24 +413,25 @@ func (s *Server) inputLocked(c *client, p []byte) bool {
 		s.bootInputLocked(p, c.conn.RemoteAddr())
 		return true
 	case lineStarting:
+		// Guess: input is dropped while the firmware starts; source: none.
 		return true
 	}
 	// Guess: after q, input on the bootloader connection reaches the
 	// firmware (esp-link source).
-	c.line = append(c.line, p...)
+	c.pending = append(c.pending, p...)
 	for {
-		i := bytes.IndexByte(c.line, '\n')
+		i := bytes.IndexByte(c.pending, '\n')
 		if i < 0 {
 			break
 		}
 		if i+1 > maxLineBytes {
 			return false
 		}
-		cmd := strings.TrimRight(string(c.line[:i+1]), "\r\n")
-		c.line = c.line[i+1:]
+		cmd := strings.TrimRight(string(c.pending[:i+1]), "\r\n")
+		c.pending = c.pending[i+1:]
 		s.commandLocked(cmd)
 	}
-	return len(c.line) < maxLineBytes
+	return len(c.pending) < maxLineBytes
 }
 
 // commandLocked is the firmware's handling of one command line. s.mu held.
@@ -514,9 +526,9 @@ type client struct {
 
 	// Under Server.mu: boot says the client came in on the bootloader
 	// port, sent that it has sent data, programming that its first data
-	// started the bootloader. line is its half-typed command line.
+	// started the bootloader. pending is its half-typed command line.
 	boot, sent, programming bool
-	line                    []byte
+	pending                 []byte
 }
 
 // close is idempotent and safe from any goroutine; out is never closed, so

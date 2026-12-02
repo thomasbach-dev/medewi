@@ -29,7 +29,9 @@ const (
 	bootDone                       // silent, ignores all input
 )
 
-// The bootloader's texts, as seen on the machine on 2026-12-01.
+// The bootloader's texts, as seen on the machine: the menu and the prompt
+// on 2026-11-30, Exit, Reset AVR, BAD FORMAT and the greeting on
+// 2026-12-01.
 const (
 	bootMenuText  = "(q)uit (c)lear (f)lash (e)eprom (r)eset (p)ass-through (b)ootloader (s)ignal"
 	bootFirstOut  = "\r\nConnected to AVR\r\n" + "\r\n" + bootMenuText + "\r\n"
@@ -56,6 +58,10 @@ const (
 	badFormatDelay   = 57 * time.Millisecond  // from EOT to BAD FORMAT
 )
 
+// minBootDelay is the floor of the bootloader's delays at high Speed, like
+// minFramePeriod of the display mirror: a sequence must not spin.
+const minBootDelay = time.Millisecond
+
 // BootloaderAddr returns the bootloader listener address, or nil if none.
 func (s *Server) BootloaderAddr() net.Addr {
 	s.mu.Lock()
@@ -74,9 +80,9 @@ func (s *Server) BootloaderForbidden() int {
 	return s.forbidden
 }
 
-// bootDelay is d divided by Speed.
+// bootDelay is d divided by Speed, at least minBootDelay.
 func (s *Server) bootDelay(d time.Duration) time.Duration {
-	return time.Duration(float64(d) / s.cfg.Speed)
+	return max(time.Duration(float64(d)/s.cfg.Speed), minBootDelay)
 }
 
 // resetLocked resets the controller: streams off, half-typed input lost,
@@ -86,15 +92,16 @@ func (s *Server) resetLocked(to lineState) {
 	s.stopMirrorLocked()
 	s.reporting, s.display = false, false
 	for c := range s.clients {
-		c.line = nil
+		c.pending = nil
 	}
 	s.line = to
 }
 
-// resetToBootLocked resets the controller into its bootloader menu. s.mu
-// held.
+// resetToBootLocked resets the controller into its bootloader menu. Input
+// is dropped until the menu's first output has gone out. s.mu held.
 func (s *Server) resetToBootLocked() {
 	s.resetLocked(lineBoot)
+	s.bootShown = false
 	s.bootEnterLocked(bootMenu)
 }
 
@@ -116,6 +123,11 @@ func (s *Server) bootEnterLocked(st bootState) {
 // keys byte by byte, the rest of the chunk to the XMODEM receiver once a
 // transfer runs. from is the client that sent it. s.mu held.
 func (s *Server) bootInputLocked(p []byte, from net.Addr) {
+	if !s.bootShown {
+		// Guess: input that arrives before the menu's first output is
+		// dropped; source: none; a client must wait for the menu.
+		return
+	}
 	for i, b := range p {
 		switch s.boot {
 		case bootMenu:
@@ -179,8 +191,13 @@ func (s *Server) menuKeyLocked(b byte, from net.Addr) {
 		// Guess: c f p b s have no effect in the simulator (never tested;
 		// they are only counted).
 		s.forbiddenKeyLocked(b, from)
+	case 'E':
+		// Guess: E clears the EEPROM; the simulator only counts it; source:
+		// ito manual p. 34; not seen, only the upper-case C was seen to do
+		// nothing.
+		s.forbiddenKeyLocked(b, from)
 	default:
-		// Everything else is ignored, upper case included.
+		// Everything else is ignored, the other upper-case keys included.
 	}
 }
 
@@ -262,10 +279,14 @@ func (s *Server) seqStep(d time.Duration, stop chan struct{}, step func()) bool 
 	return true
 }
 
-// menuSeq sends the first output, then the menu every second.
+// menuSeq sends the first output, then the menu every second. From the
+// first output on, the bootloader takes input.
 func (s *Server) menuSeq(stop chan struct{}) {
 	out, d := bootFirstOut, bootMenuDelay
-	for s.seqStep(d, stop, func() { s.fanOutLocked([]byte(out)) }) {
+	for s.seqStep(d, stop, func() {
+		s.fanOutLocked([]byte(out))
+		s.bootShown = true
+	}) {
 		out, d = bootRepeatOut, bootMenuPeriod
 	}
 }
@@ -301,9 +322,10 @@ func (s *Server) quitSeq(stop chan struct{}) {
 	}
 }
 
-// startingSeq starts the firmware after its start-up time. How long the
-// firmware needs after a reset by closing is not known; the time seen
-// after q is used.
+// startingSeq starts the firmware after its start-up time.
 func (s *Server) startingSeq(stop chan struct{}) {
+	// Guess: the firmware also starts 400 ms after a reset by closing;
+	// source: the 400 ms seen after q; after a close only "within 1.2 s"
+	// was seen.
 	s.seqStep(firmwareStartDur, stop, s.firmwareStartLocked)
 }
