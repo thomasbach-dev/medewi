@@ -110,7 +110,8 @@ a truncated kind naming the cause (`truncated-lost`, `truncated-released`,
 - `watch/` — machine-state detector over the decoded report stream
   (READY, steam, eco events).
 - `brew/` — brew recorder: pump runs as episodes, classification, curves.
-- `store/` — SQLite persistence of brews and their curves. Settings
+- `store/` — SQLite persistence of brews, their curves and an optional
+  free-text note per brew (`notes`, set via `POST /api/brews/{id}/note`). Settings
   backups are files that `medewictl backup` writes, not database rows.
 - `rawlog/` — raw traffic log: gzip'd per-session JSON lines, allowlist
   that keeps license-key replies out, retention, marks as notes, the
@@ -119,7 +120,7 @@ a truncated kind naming the cause (`truncated-lost`, `truncated-released`,
   (`panel.html`, embedded), power control, machine READY (`[READY]`),
   display sampling and marks.
 - `cmd/medewid` — the daemon binary (mTLS API, plaintext health listener).
-- `cmd/medewictl` — client for status, power, release/reclaim, marks and backups.
+- `cmd/medewictl` — client for status, power, release/reclaim, marks, brew notes and backups.
 - `program/` — finds machine program runs (warm-up, autotune, pressure and
   flow test, backflush, descale, purge) in report samples and LCD frames;
   pure, no I/O. `logview` feeds it for `levalog programs`.

@@ -201,6 +201,21 @@ func (s *Store) FinishBrew(ctx context.Context, id int64, sum brew.Summary) erro
 	return nil
 }
 
+// SetNotes replaces a brew's notes; "" clears them. It returns ErrNotFound
+// for an unknown id. Checking the text is the caller's job.
+func (s *Store) SetNotes(ctx context.Context, id int64, notes string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE brews SET notes = ? WHERE id = ?`, notes, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // CloseDangling marks brews left open by a crash as truncated-crash and returns
 // how many it changed.
 func (s *Store) CloseDangling(ctx context.Context) (int64, error) {

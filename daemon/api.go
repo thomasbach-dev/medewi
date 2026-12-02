@@ -41,6 +41,7 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/mark", a.mark)
 	mux.HandleFunc("GET /api/brews", a.brews)
 	mux.HandleFunc("GET /api/brews/{id}/points", a.points)
+	mux.HandleFunc("POST /api/brews/{id}/note", a.note)
 	mux.HandleFunc("GET /api/backup/mcu", func(w http.ResponseWriter, r *http.Request) { a.backup(w, r, d.DumpMCu) })
 	mux.HandleFunc("GET /api/backup/mcm", func(w http.ResponseWriter, r *http.Request) { a.backup(w, r, d.DumpMCm) })
 	if metrics != nil {
@@ -300,6 +301,38 @@ func (a *api) points(w http.ResponseWriter, r *http.Request) {
 		out[i] = pointJSON{p.TMs, p.Temp, p.Setpoint, p.Pressure, p.Flow, p.Heat}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// note sets (or with "" clears) the notes of one brew. The text key is
+// required, so an empty body never clears a note by accident.
+func (a *api) note(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, errors.New("no such brew"))
+		return
+	}
+	var body struct {
+		Text *string `json:"text"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.Text == nil {
+		writeErr(w, http.StatusBadRequest, errors.New("text is required (\"\" clears the note)"))
+		return
+	}
+	err = a.d.SetBrewNote(r.Context(), id, *body.Text)
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "notes": *body.Text})
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, errors.New("no such brew"))
+	case errors.Is(err, ErrInvalidNote):
+		writeErr(w, http.StatusBadRequest, err)
+	default:
+		slog.Warn("api: brew note", "err", err)
+		writeErr(w, http.StatusInternalServerError, errors.New("store error"))
+	}
 }
 
 // cell renders a nullable value for CSV; null is an empty cell.

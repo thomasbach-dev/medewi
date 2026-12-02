@@ -201,6 +201,57 @@ func TestBrewsLimitNewestFirst(t *testing.T) {
 	}
 }
 
+// TestSetNotes: a note is stored, survives a reopen, can be changed and
+// cleared, and leaves the rest of the brew alone.
+func TestSetNotes(t *testing.T) {
+	ctx := context.Background()
+	s, path := openTemp(t)
+	start := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	id, err := s.BeginBrew(ctx, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishBrew(ctx, id, brew.Summary{
+		StartedAt: start, EndedAt: start.Add(28 * time.Second), Kind: brew.Shot,
+		Duration: 28 * time.Second, PeakBar: 9.1, VolumeML: 36,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNotes(ctx, id, "a bit sour, grind finer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s2.Close() }()
+	bs, err := s2.Brews(ctx, 1)
+	if err != nil || len(bs) != 1 {
+		t.Fatalf("brews = %v, err = %v", bs, err)
+	}
+	if b := bs[0]; b.Notes != "a bit sour, grind finer" || b.Kind != "shot" || b.DurationS != 28 || b.VolumeML == nil || *b.VolumeML != 36 {
+		t.Errorf("brew = %+v", b)
+	}
+	for _, n := range []string{"balanced", ""} {
+		if err := s2.SetNotes(ctx, id, n); err != nil {
+			t.Fatal(err)
+		}
+		if bs, err := s2.Brews(ctx, 1); err != nil || bs[0].Notes != n {
+			t.Errorf("after SetNotes(%q): brews = %+v, err = %v", n, bs, err)
+		}
+	}
+}
+
+func TestSetNotesUnknownBrew(t *testing.T) {
+	s, _ := openTemp(t)
+	if err := s.SetNotes(context.Background(), 42, "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
 func TestPointsUnknownBrew(t *testing.T) {
 	s, _ := openTemp(t)
 	if _, err := s.Points(context.Background(), 42); !errors.Is(err, ErrNotFound) {

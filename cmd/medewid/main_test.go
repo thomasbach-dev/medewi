@@ -613,6 +613,7 @@ func TestMetricsCAOnlyScrapes(t *testing.T) {
 		{"POST", "/api/power"},
 		{"POST", "/api/mark"},
 		{"GET", "/api/brews"},
+		{"POST", "/api/brews/1/note"},
 		{"GET", "/api/backup/mcu"},
 		{"GET", "/api/backup/mcm"},
 		{"GET", "/"},

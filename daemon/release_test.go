@@ -211,6 +211,14 @@ func TestReleaseRefusals(t *testing.T) {
 	if err := d.Mark("x"); !errors.Is(err, ErrReleased) {
 		t.Errorf("Mark while released = %v, want ErrReleased", err)
 	}
+	// A brew note only touches the database: allowed while released.
+	id, err := d.Store().BeginBrew(reqCtx(t), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetBrewNote(reqCtx(t), id, "fine"); err != nil {
+		t.Errorf("SetBrewNote while released = %v, want nil", err)
+	}
 	assertOnlyAllowed(t, s)
 }
 
