@@ -40,8 +40,8 @@ type env struct {
 	session func(ctx context.Context, e env, j job) int
 	// dialMachine and dialBootloader open the two connections; nil means
 	// leva.Dial and bootloader.Dial.
-	dialMachine    func(ctx context.Context, addr string) (*leva.Conn, error) //nolint:unused // for the session, which is not built yet
-	dialBootloader func(ctx context.Context, addr string) (net.Conn, error)   //nolint:unused // for the session, which is not built yet
+	dialMachine    func(ctx context.Context, addr string) (*leva.Conn, error)
+	dialBootloader func(ctx context.Context, addr string) (net.Conn, error)
 }
 
 // job is a restore that passed the checks and has the barista's yes.
@@ -120,14 +120,9 @@ func run(ctx context.Context, args []string, e env) int {
 	}
 	session := e.session
 	if session == nil {
-		session = stubSession
+		session = restoreSession
 	}
 	return session(ctx, e, j)
-}
-
-// stubSession stands in for the session until it is built.
-func stubSession(_ context.Context, e env, _ job) int {
-	return fail(e.stderr, 1, "the session is not built yet")
 }
 
 // parseArgs parses the command line. done is true when run returns code.

@@ -395,16 +395,6 @@ func TestSessionExitCode(t *testing.T) {
 	}
 }
 
-func TestSessionStub(t *testing.T) {
-	h := newHarness()
-	e := h.env()
-	e.session = nil
-	code := run(context.Background(), []string{"--yes", "--machine", addr, mcmFile(t, stem+".mcm.hex", image())}, e)
-	if code != 1 || !strings.Contains(h.stderr.String(), "levarestore: the session is not built yet") {
-		t.Errorf("exit %d, stderr %q", code, h.stderr.String())
-	}
-}
-
 func TestFirmwareFlag(t *testing.T) {
 	h := newHarness()
 	code := h.run("--yes", "--machine", addr, "--firmware", "3.2", mcmFile(t, "image.mcm.hex", image()))

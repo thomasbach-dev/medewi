@@ -1,0 +1,464 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/thomasbach-dev/medewi/bootloader"
+	"github.com/thomasbach-dev/medewi/fixture"
+	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/sim"
+	"github.com/thomasbach-dev/medewi/xmodem"
+)
+
+// These tests run the whole command against the simulator on 127.0.0.1,
+// on the real clock. They assert outcomes and bytes, never durations.
+
+// waitLimit is how long a test waits for bytes it expects.
+const waitLimit = 10 * time.Second
+
+// startSim starts a simulator with its bootloader port and a tripwire. A
+// config without a banner gets firmware 3.2's.
+func startSim(t *testing.T, cfg sim.Config) *sim.Server {
+	t.Helper()
+	cfg.BootloaderAddr = "127.0.0.1:0"
+	cfg.TripwireAddr = "127.0.0.1:0"
+	cfg.Speed = 50
+	cfg.IdleTimeout = time.Minute
+	if cfg.Banner == "" {
+		cfg.Banner = "$id: leva! (3.2)"
+	}
+	cfg.BannerInterval = 20 * time.Millisecond
+	srv := sim.New(cfg)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start sim: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Stop() })
+	return srv
+}
+
+// shortPause makes the read-back's pause between tries short for one test.
+func shortPause(t *testing.T) {
+	t.Helper()
+	old := retryPause
+	retryPause = 10 * time.Millisecond
+	t.Cleanup(func() { retryPause = old })
+}
+
+// simRun is a run of the command against a simulator.
+type simRun struct {
+	stdout, stderr bytes.Buffer
+	dials          atomic.Int32 // dials to port 23
+	// dialMachine, if set, replaces leva.Dial (after the count).
+	dialMachine func(ctx context.Context, addr string) (*leva.Conn, error)
+}
+
+// env returns the command's env with the real session.
+func (r *simRun) env() env {
+	return env{
+		stdout: &r.stdout,
+		stderr: &r.stderr,
+		getenv: func(string) string { return "" },
+		tty: func() (io.ReadWriteCloser, error) {
+			return nil, errors.New("no terminal in tests")
+		},
+		dialMachine: func(ctx context.Context, addr string) (*leva.Conn, error) {
+			r.dials.Add(1)
+			if r.dialMachine != nil {
+				return r.dialMachine(ctx, addr)
+			}
+			return leva.Dial(ctx, addr)
+		},
+	}
+}
+
+// run runs levarestore --yes on srv with the backup at path.
+func (r *simRun) run(ctx context.Context, srv *sim.Server, path string, args ...string) int {
+	a := append([]string{"--yes", "--machine", srv.Addr().String(), "--bootloader", srv.BootloaderAddr().String()}, args...)
+	return run(ctx, append(a, path), r.env())
+}
+
+// backupFile writes image() as a synthetic 3.2 backup and returns its path.
+func backupFile(t *testing.T) string {
+	t.Helper()
+	return mcmFile(t, stem+".mcm.hex", image())
+}
+
+// checkClean checks that no forbidden byte reached the simulator.
+func checkClean(t *testing.T, srv *sim.Server) {
+	t.Helper()
+	if n := srv.BootloaderForbidden(); n != 0 {
+		t.Errorf("BootloaderForbidden = %d, want 0", n)
+	}
+	if n := srv.TripwireHits(); n != 0 {
+		t.Errorf("TripwireHits = %d, want 0", n)
+	}
+}
+
+// inOrder checks that s holds each of want, in this order.
+func inOrder(t *testing.T, s string, want ...string) {
+	t.Helper()
+	rest := s
+	for _, w := range want {
+		i := strings.Index(rest, w)
+		if i < 0 {
+			t.Fatalf("output lacks %q (in this order):\n%s", w, s)
+		}
+		rest = rest[i+len(w):]
+	}
+}
+
+func TestRestoreCommand(t *testing.T) {
+	srv := startSim(t, sim.Config{})
+	r := &simRun{}
+	if code := r.run(t.Context(), srv, backupFile(t)); code != 0 {
+		t.Fatalf("exit %d; stdout %s; stderr %s", code, r.stdout.String(), r.stderr.String())
+	}
+	if !bytes.Equal(srv.Image(), image()) {
+		t.Error("the simulator's image is not the file's")
+	}
+	blocks := (len(bootloader.Text(image())) + xmodem.BlockSize - 1) / xmodem.BlockSize
+	inOrder(t, r.stdout.String(),
+		"banner seen (firmware 3.2), entering the bootloader\n",
+		"sending "+strconv.Itoa(blocks)+" blocks\n",
+		"sent\n",
+		"firmware is back, reading MCm\n",
+		"read-back: identical to the image sent\n")
+	if r.stderr.Len() != len("levarestore: no MCu file next to it: the settings were not cross-checked\n") {
+		t.Errorf("stderr %q", r.stderr.String())
+	}
+	checkClean(t, srv)
+}
+
+// reader collects every byte a port-23 connection gets.
+type reader struct {
+	c    net.Conn
+	mu   sync.Mutex
+	buf  []byte
+	done chan struct{}
+}
+
+// listen dials srv's port 23 and reads it until the end of the test.
+func listen(t *testing.T, srv *sim.Server) *reader {
+	t.Helper()
+	c, err := net.Dial("tcp", srv.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &reader{c: c, done: make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		p := make([]byte, 4096)
+		for {
+			n, err := c.Read(p)
+			r.mu.Lock()
+			r.buf = append(r.buf, p[:n]...)
+			r.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		_ = c.Close()
+		<-r.done
+	})
+	return r
+}
+
+// bytes returns a copy of what r has read so far.
+func (r *reader) bytes() []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return bytes.Clone(r.buf)
+}
+
+// waitFor waits until ok holds for what r has read, and returns it.
+func (r *reader) waitFor(t *testing.T, what string, ok func([]byte) bool) []byte {
+	t.Helper()
+	deadline := time.Now().Add(waitLimit)
+	for {
+		b := r.bytes()
+		if ok(b) {
+			return b
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s; read %q", what, b)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func reportCount(b []byte) int { return bytes.Count(b, []byte("{")) }
+
+func TestRestoreBusy(t *testing.T) {
+	srv := startSim(t, sim.Config{Stream: []fixture.Event{
+		{T: 0, Dir: fixture.RX, Data: []byte("{r0*CLD}\r\n")},
+		{T: 250, Dir: fixture.RX, Data: []byte("{r1*CLD}\r\n")},
+	}})
+	other := listen(t, srv)
+	if _, err := other.c.Write([]byte("MCr\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	other.waitFor(t, "first report", func(b []byte) bool { return reportCount(b) > 0 })
+	before := srv.Image()
+
+	r := &simRun{}
+	if code := r.run(t.Context(), srv, backupFile(t)); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
+	}
+	want := "levarestore: not started: nothing was sent. Another client holds the machine: release medewid (medewictl release) and close other apps, then run this again.\n"
+	if !strings.Contains(r.stderr.String(), want) {
+		t.Errorf("stderr %q, want %q", r.stderr.String(), want)
+	}
+	n := reportCount(other.bytes())
+	b := other.waitFor(t, "reports after the run", func(b []byte) bool { return reportCount(b) >= n+2 })
+	if bytes.Contains(b, []byte("Connected to AVR")) {
+		t.Errorf("the line was reset: %q", b)
+	}
+	if !bytes.Equal(srv.Image(), before) {
+		t.Error("the image changed")
+	}
+	if r.dials.Load() != 0 {
+		t.Errorf("%d dials to port 23", r.dials.Load())
+	}
+	checkClean(t, srv)
+}
+
+func TestRestoreOtherFirmware(t *testing.T) {
+	srv := startSim(t, sim.Config{Banner: "$id: leva! (3.1)"})
+	before := srv.Image()
+	r := &simRun{}
+	if code := r.run(t.Context(), srv, backupFile(t)); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
+	}
+	s := r.stderr.String()
+	if !strings.Contains(s, "not started: nothing was sent.") || !strings.Contains(s, "3.1") || !strings.Contains(s, "3.2") {
+		t.Errorf("stderr %q", s)
+	}
+	if strings.Contains(r.stdout.String(), "entering the bootloader") {
+		t.Errorf("stdout %q", r.stdout.String())
+	}
+	if !bytes.Equal(srv.Image(), before) || r.dials.Load() != 0 {
+		t.Errorf("image changed %v, %d dials to port 23", !bytes.Equal(srv.Image(), before), r.dials.Load())
+	}
+	checkClean(t, srv)
+}
+
+func TestRestoreDialFails(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := ln.Addr().String()
+	_ = ln.Close()
+	r := &simRun{}
+	code := run(t.Context(), []string{"--yes", "--machine", "127.0.0.1:1", "--bootloader", closed, backupFile(t)}, r.env())
+	if code != 1 || !strings.Contains(r.stderr.String(), "nothing was sent") {
+		t.Errorf("exit %d, stderr %q", code, r.stderr.String())
+	}
+	if r.dials.Load() != 0 {
+		t.Errorf("%d dials to port 23", r.dials.Load())
+	}
+}
+
+func TestRestorePartial(t *testing.T) {
+	old := senderLimits
+	senderLimits = xmodem.Sender{AckTimeout: time.Second, Retries: 2}
+	t.Cleanup(func() { senderLimits = old })
+	srv := startSim(t, sim.Config{XmodemFault: func(block, _ int) xmodem.Fault {
+		if block == 5 {
+			return xmodem.FaultNAK
+		}
+		return xmodem.FaultNone
+	}})
+	r := &simRun{}
+	if code := r.run(t.Context(), srv, backupFile(t)); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
+	}
+	want := "levarestore: partly written: the image may be stored in part. Run the same command again now. Do not reclaim, and do not change settings by hand. See docs/runbooks/eeprom-restore.md, \"The transfer fails\".\n"
+	if !strings.Contains(r.stderr.String(), want) {
+		t.Errorf("stderr %q, want %q", r.stderr.String(), want)
+	}
+	if strings.Contains(r.stdout.String()+r.stderr.String(), "reading MCm") {
+		t.Errorf("a read-back ran: %q", r.stdout.String())
+	}
+	if r.dials.Load() != 0 {
+		t.Errorf("%d dials to port 23", r.dials.Load())
+	}
+	checkClean(t, srv)
+}
+
+func TestReadBackDiffers(t *testing.T) {
+	srv := startSim(t, sim.Config{MCmImage: func(img []byte) []byte {
+		img[0x0800] ^= 0xFF
+		return img
+	}})
+	r := &simRun{}
+	if code := r.run(t.Context(), srv, backupFile(t)); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
+	}
+	inOrder(t, r.stderr.String(),
+		"levarestore: read-back: differs from the image sent\n",
+		"0x0800",
+		"If more than counters differ, run the same command again.\n")
+	if strings.Contains(r.stdout.String(), "identical") {
+		t.Errorf("stdout %q", r.stdout.String())
+	}
+	checkClean(t, srv)
+}
+
+func TestReadBackRetries(t *testing.T) {
+	shortPause(t)
+	srv := startSim(t, sim.Config{})
+	r := &simRun{}
+	var fails atomic.Int32
+	r.dialMachine = func(ctx context.Context, addr string) (*leva.Conn, error) {
+		if fails.Add(1) <= 2 {
+			return nil, errors.New("connection refused")
+		}
+		return leva.Dial(ctx, addr)
+	}
+	if code := r.run(t.Context(), srv, backupFile(t)); code != 0 {
+		t.Fatalf("exit %d; stderr %s", code, r.stderr.String())
+	}
+	if n := r.dials.Load(); n != 3 {
+		t.Errorf("%d dials, want 3", n)
+	}
+	if c := strings.Count(r.stdout.String(), "firmware is back, reading MCm\n"); c != 1 {
+		t.Errorf("progress line %d times: %q", c, r.stdout.String())
+	}
+	if !strings.Contains(r.stdout.String(), "read-back: identical to the image sent\n") {
+		t.Errorf("stdout %q", r.stdout.String())
+	}
+}
+
+const notVerified = ". Take a backup (medewictl backup) and compare it with levabak diff.\n"
+
+func TestReadBackTimeout(t *testing.T) {
+	shortPause(t)
+	srv := startSim(t, sim.Config{})
+	r := &simRun{}
+	r.dialMachine = func(context.Context, string) (*leva.Conn, error) {
+		return nil, errors.New("connection refused")
+	}
+	if code := r.run(t.Context(), srv, backupFile(t), "--timeout", "200ms"); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
+	}
+	s := r.stderr.String()
+	if !strings.Contains(s, "levarestore: sent, but not verified: ") || !strings.HasSuffix(s, notVerified) ||
+		!strings.Contains(s, "connection refused") {
+		t.Errorf("stderr %q", s)
+	}
+	if r.dials.Load() < 2 {
+		t.Errorf("%d dials, want tries until the timeout", r.dials.Load())
+	}
+	if !bytes.Equal(srv.Image(), image()) {
+		t.Error("the image was not written")
+	}
+}
+
+func TestInterruptDuringReadBack(t *testing.T) {
+	srv := startSim(t, sim.Config{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &simRun{}
+	r.dialMachine = func(dctx context.Context, _ string) (*leva.Conn, error) {
+		cancel() // Ctrl-C while the read-back waits for its dial
+		<-dctx.Done()
+		return nil, dctx.Err()
+	}
+	if code := r.run(ctx, srv, backupFile(t)); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
+	}
+	want := "levarestore: sent, but not verified: interrupted" + notVerified
+	if !strings.HasSuffix(r.stderr.String(), want) {
+		t.Errorf("stderr %q, want %q", r.stderr.String(), want)
+	}
+	if r.dials.Load() != 1 {
+		t.Errorf("%d dials, want 1", r.dials.Load())
+	}
+}
+
+func TestWireLog(t *testing.T) {
+	srv := startSim(t, sim.Config{})
+	p := filepath.Join(t.TempDir(), "wire.log")
+	r := &simRun{}
+	if code := r.run(t.Context(), srv, backupFile(t), "--wire-log", p); code != 0 {
+		t.Fatalf("exit %d; stderr %s", code, r.stderr.String())
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %o", st.Mode().Perm())
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	var firstSent string
+	n := map[string]int{}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) != 3 {
+			t.Fatalf("line %q", sc.Text())
+		}
+		if _, err := time.Parse(time.RFC3339Nano, fields[0]); err != nil {
+			t.Errorf("time %q: %v", fields[0], err)
+		}
+		n[fields[1]]++
+		if fields[1] == ">" && firstSent == "" {
+			firstSent = fields[2]
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if n[">"] == 0 || n["<"] == 0 || len(n) != 2 {
+		t.Errorf("directions %v", n)
+	}
+	if firstSent != "0d0a" {
+		t.Errorf("first sent chunk %q, want 0d0a", firstSent)
+	}
+}
+
+// failWriter fails every write.
+type failWriter struct{ n int }
+
+func (w *failWriter) Write([]byte) (int, error) { w.n++; return 0, errors.New("disk full") }
+
+func TestWireLogWriteError(t *testing.T) {
+	srv := startSim(t, sim.Config{})
+	r := &simRun{}
+	w := &failWriter{}
+	j := job{
+		img: image(), firmware: "3.2", timeout: waitLimit, wire: w,
+		machine: srv.Addr().String(), bootloader: srv.BootloaderAddr().String(),
+	}
+	if code := restoreSession(t.Context(), r.env(), j); code != 0 {
+		t.Fatalf("exit %d; stderr %s", code, r.stderr.String())
+	}
+	if w.n != 1 {
+		t.Errorf("%d writes after the first error, want none", w.n-1)
+	}
+	if c := strings.Count(r.stderr.String(), "disk full"); c != 1 {
+		t.Errorf("stderr %q", r.stderr.String())
+	}
+}
