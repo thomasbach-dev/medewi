@@ -1,0 +1,266 @@
+// Command levarestore sends the EEPROM image of a stored backup to the
+// machine's bootloader and reads it back with MCm (decision 0009). It
+// checks the backup first, as levabak check does, and asks the barista
+// for her yes before it touches the controller.
+package main
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/pflag"
+
+	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/bootloader"
+	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/systime"
+)
+
+const (
+	envMachine     = "MEDEWI_MACHINE_ADDR"
+	bootloaderPort = "2323"
+	imageSize      = bootloader.ImageSize
+	confirmWord    = "restore"
+)
+
+// env is what the command takes from outside, so tests can replace it.
+type env struct {
+	stdout, stderr io.Writer
+	getenv         func(string) string
+	tty            func() (io.ReadWriteCloser, error) // opens /dev/tty
+	// session runs the restore; nil means the real one.
+	session func(ctx context.Context, e env, j job) int
+	// dialMachine and dialBootloader open the two connections; nil means
+	// leva.Dial and bootloader.Dial.
+	dialMachine    func(ctx context.Context, addr string) (*leva.Conn, error) //nolint:unused // for the session, which is not built yet
+	dialBootloader func(ctx context.Context, addr string) (net.Conn, error)   //nolint:unused // for the session, which is not built yet
+}
+
+// job is a restore that passed the checks and has the barista's yes.
+type job struct {
+	img        []byte // 4096 bytes
+	firmware   string
+	machine    string // port-23 address
+	bootloader string // bootloader address
+	timeout    time.Duration
+	wire       io.Writer // nil without --wire-log
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	e := env{
+		stdout: os.Stdout,
+		stderr: os.Stderr,
+		getenv: os.Getenv,
+		tty: func() (io.ReadWriteCloser, error) {
+			return os.OpenFile("/dev/tty", os.O_RDWR, 0)
+		},
+	}
+	code := run(ctx, os.Args[1:], e)
+	stop()
+	os.Exit(code)
+}
+
+// fail prints "levarestore: MESSAGE" to stderr and returns code.
+func fail(stderr io.Writer, code int, format string, a ...any) int {
+	_, _ = fmt.Fprintf(stderr, "levarestore: "+format+"\n", a...)
+	return code
+}
+
+// warn prints one "levarestore: " line.
+func warn(stderr io.Writer, format string, a ...any) {
+	_, _ = fmt.Fprintf(stderr, "levarestore: "+format+"\n", a...)
+}
+
+// opts are the parsed command line.
+type opts struct {
+	backupArg  string
+	machine    string
+	bootloader string
+	timeout    time.Duration
+	wireLog    string
+	firmware   string
+	yes        bool
+}
+
+func run(ctx context.Context, args []string, e env) int {
+	o, code, done := parseArgs(args, e)
+	if done {
+		return code
+	}
+	img, fw, src, code := loadImage(o, e.stderr)
+	if code != 0 {
+		return code
+	}
+	j := job{img: img, firmware: fw, machine: o.machine, bootloader: o.bootloader, timeout: o.timeout}
+	if o.wireLog != "" {
+		f, err := os.OpenFile(o.wireLog, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return fail(e.stderr, 1, "--wire-log: %v", err)
+		}
+		defer func() { _ = f.Close() }()
+		j.wire = f
+	}
+	summary(e.stdout, filepath.Base(src), j)
+	if !o.yes {
+		if code := confirm(ctx, e); code != 0 {
+			if j.wire != nil {
+				_ = os.Remove(o.wireLog) // nothing was sent: no log to keep
+			}
+			return code
+		}
+	}
+	session := e.session
+	if session == nil {
+		session = stubSession
+	}
+	return session(ctx, e, j)
+}
+
+// stubSession stands in for the session until it is built.
+func stubSession(_ context.Context, e env, _ job) int {
+	return fail(e.stderr, 1, "the session is not built yet")
+}
+
+// parseArgs parses the command line. done is true when run returns code.
+func parseArgs(args []string, e env) (o opts, code int, done bool) {
+	fs := pflag.NewFlagSet("levarestore", pflag.ContinueOnError)
+	fs.SetOutput(e.stderr)
+	timeout := "90s"
+	fs.StringVar(&o.machine, "machine", e.getenv(envMachine), "the machine's port-23 address `HOST:PORT`, for the read-back (env "+envMachine+")")
+	fs.StringVar(&o.bootloader, "bootloader", "", "the bootloader's address `HOST:PORT` (default: the host of --machine, port "+bootloaderPort+")")
+	fs.StringVar(&timeout, "timeout", timeout, "how long the firmware may take to come back and answer MCm, a systemd.time `SPAN`")
+	fs.StringVar(&o.wireLog, "wire-log", "", "write every chunk of the bootloader session to `FILE` (must not exist; mode 0600; holds the license key)")
+	fs.StringVar(&o.firmware, "firmware", "", "firmware version `V`, overriding the one in the file name")
+	fs.BoolVar(&o.yes, "yes", false, "answer the prompt: the barista has said yes to this run (needs --machine on the command line)")
+	help := fs.Bool("help", false, "print this help and exit")
+	if err := fs.Parse(args); err != nil {
+		return o, fail(e.stderr, 2, "%v (see levarestore --help)", err), true
+	}
+	if *help {
+		usage(e.stdout, fs)
+		return o, 0, true
+	}
+	if fs.NArg() != 1 {
+		return o, fail(e.stderr, 2, "want exactly one BACKUP, got %d arguments (see levarestore --help)", fs.NArg()), true
+	}
+	o.backupArg = fs.Arg(0)
+	if o.machine == "" {
+		return o, fail(e.stderr, 2, "no machine address: pass --machine HOST:PORT or set %s", envMachine), true
+	}
+	if o.yes && !fs.Changed("machine") {
+		return o, fail(e.stderr, 2, "--yes needs --machine on the command line; the address from %s is not taken without a prompt", envMachine), true
+	}
+	host, _, err := net.SplitHostPort(o.machine)
+	if err != nil {
+		return o, fail(e.stderr, 2, "--machine %q: %v", o.machine, err), true
+	}
+	if o.bootloader == "" {
+		o.bootloader = net.JoinHostPort(host, bootloaderPort)
+	}
+	o.timeout, err = systime.ParseSpan(timeout)
+	if err != nil {
+		return o, fail(e.stderr, 2, "--timeout: %v", err), true
+	}
+	if o.timeout <= 0 {
+		return o, fail(e.stderr, 2, "--timeout must be more than 0"), true
+	}
+	return o, 0, false
+}
+
+// loadImage resolves, loads and checks the backup. It returns the image,
+// the firmware version and the MCm file's path, or a non-zero code.
+func loadImage(o opts, stderr io.Writer) (img []byte, fw, src string, code int) {
+	bks, notes, err := backup.Resolve([]string{o.backupArg})
+	if err != nil {
+		return nil, "", "", fail(stderr, 1, "%v", err)
+	}
+	for _, n := range notes {
+		warn(stderr, "%s", n)
+	}
+	if len(bks) != 1 {
+		return nil, "", "", fail(stderr, 1, "%s: found %d backups, want exactly one", o.backupArg, len(bks))
+	}
+	b := &bks[0]
+	if b.MCmPath == "" {
+		return nil, "", "", fail(stderr, 1, "%s: no MCm file: there is no image to restore", filepath.Base(b.Src))
+	}
+	if err := b.Load(); err != nil {
+		return nil, "", "", fail(stderr, 1, "%v", err)
+	}
+	fw = b.Firmware
+	if o.firmware != "" {
+		fw = o.firmware
+	}
+	if fw == "" {
+		return nil, "", "", fail(stderr, 1, "%s: no firmware version in the file name; give it with --firmware", filepath.Base(b.MCmPath))
+	}
+	l, haveLayout := backup.LayoutFor(fw)
+	if b.MCu != nil && !haveLayout {
+		warn(stderr, "no layout for firmware %s: the settings were not checked against the image", fw)
+	}
+	if probs := b.Problems(l, haveLayout); len(probs) > 0 {
+		name := filepath.Base(b.Src)
+		for _, p := range probs {
+			line := ""
+			if p.Line > 0 {
+				line = fmt.Sprintf(" line %d,", p.Line)
+			}
+			warn(stderr, "%s:%s %s: %s", name, line, p.Kind, p.Text)
+		}
+		return nil, "", "", fail(stderr, 1, "%s: damaged: not restored", name)
+	}
+	if n := len(b.MCm.Image); n != imageSize {
+		return nil, "", "", fail(stderr, 1, "%s: the image has %d bytes, want %d: not restored", filepath.Base(b.MCmPath), n, imageSize)
+	}
+	return b.MCm.Image, fw, b.MCmPath, 0
+}
+
+// summary prints what is restored where, and what it costs.
+func summary(w io.Writer, name string, j job) {
+	_, _ = fmt.Fprintf(w, "image:    %s  (check: ok, firmware %s)\n", name, j.firmware)
+	_, _ = fmt.Fprintf(w, "machine:  %s, bootloader %s\n", j.machine, j.bootloader)
+	_, _ = io.WriteString(w, costText)
+	_, _ = io.WriteString(w, "medewid must be released for at least 15 more minutes (medewictl release).\n")
+}
+
+// costText is what a restore costs; the summary and the help share it.
+const costText = `This resets the controller. The machine is away for about a minute
+and comes back as after a power-on: it heats, and cold mode is lost.
+All settings are overwritten with the image.
+`
+
+// confirm asks for the word "restore" on the controlling terminal. It
+// returns 0 for a yes.
+func confirm(ctx context.Context, e env) int {
+	t, err := e.tty()
+	if err != nil {
+		return fail(e.stderr, 2, "no terminal to ask on; a person runs this at a terminal, or pass --yes once the barista has said yes to this run")
+	}
+	defer func() { _ = t.Close() }()
+	if _, err := fmt.Fprintf(t, "Type %q to go on: ", confirmWord); err != nil {
+		return fail(e.stderr, 1, "write to the terminal: %v: nothing was sent", err)
+	}
+	answer := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(t).ReadString('\n')
+		answer <- line
+	}()
+	select {
+	case <-ctx.Done():
+		return fail(e.stderr, 1, "interrupted: nothing was sent")
+	case line := <-answer:
+		if strings.TrimSpace(line) != confirmWord {
+			return fail(e.stderr, 1, "not confirmed: nothing was sent")
+		}
+	}
+	return 0
+}

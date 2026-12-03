@@ -1,0 +1,441 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/backup/backuptest"
+)
+
+// fakeTTY is a scripted terminal: it reads from in and records what is
+// written to it.
+type fakeTTY struct {
+	in     io.Reader
+	out    bytes.Buffer
+	closed bool
+}
+
+func (f *fakeTTY) Read(p []byte) (int, error)  { return f.in.Read(p) }
+func (f *fakeTTY) Write(p []byte) (int, error) { return f.out.Write(p) }
+func (f *fakeTTY) Close() error                { f.closed = true; return nil }
+
+// harness is a fake env with a recording session.
+type harness struct {
+	stdout, stderr bytes.Buffer
+	vars           map[string]string
+	tty            *fakeTTY
+	ttyErr         error
+	ttyOpened      bool
+	jobs           []job
+	wireMode       os.FileMode // mode of the --wire-log file, seen in the session
+}
+
+func newHarness() *harness {
+	return &harness{vars: map[string]string{}}
+}
+
+func (h *harness) env() env {
+	return env{
+		stdout: &h.stdout,
+		stderr: &h.stderr,
+		getenv: func(k string) string { return h.vars[k] },
+		tty: func() (io.ReadWriteCloser, error) {
+			h.ttyOpened = true
+			if h.ttyErr != nil {
+				return nil, h.ttyErr
+			}
+			if h.tty == nil {
+				return nil, errors.New("no tty scripted")
+			}
+			return h.tty, nil
+		},
+		session: func(_ context.Context, _ env, j job) int {
+			h.jobs = append(h.jobs, j)
+			if f, ok := j.wire.(*os.File); ok {
+				if st, err := f.Stat(); err == nil {
+					h.wireMode = st.Mode().Perm()
+				}
+			}
+			return 0
+		},
+	}
+}
+
+func (h *harness) run(args ...string) int {
+	return run(context.Background(), args, h.env())
+}
+
+// answer scripts the terminal to read s.
+func (h *harness) answer(s string) { h.tty = &fakeTTY{in: strings.NewReader(s)} }
+
+// image is a synthetic 4096-byte EEPROM image.
+func image() []byte {
+	img := make([]byte, imageSize)
+	for i := range img {
+		img[i] = byte(i*7 + i>>8)
+	}
+	return img
+}
+
+const stem = "2026-01-02T030405Z_3.2_test"
+
+// writeFile writes data to dir/name and returns the path.
+func writeFile(t *testing.T, dir, name string, data []byte) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// mcmFile writes img as an MCm backup file named name in a new temporary
+// directory and returns its path.
+func mcmFile(t *testing.T, name string, img []byte) string {
+	t.Helper()
+	return writeFile(t, t.TempDir(), name, backup.EncodeMCm(img, false))
+}
+
+// lines joins dump lines with CR LF, as the machine sends them.
+func lines(l []string) []byte { return []byte(strings.Join(l, "\r\n") + "\r\n") }
+
+const addr = "127.0.0.1:2300"
+
+func TestUsage(t *testing.T) {
+	p := mcmFile(t, stem+".mcm.hex", image())
+	cases := []struct {
+		name string
+		env  map[string]string
+		args []string
+	}{
+		{"unknown flag", nil, []string{"--machine", addr, "--frobnicate", p}},
+		{"no argument", nil, []string{"--machine", addr}},
+		{"two arguments", nil, []string{"--machine", addr, p, p}},
+		{"no machine address", nil, []string{p}},
+		{"machine without port", nil, []string{"--machine", "127.0.0.1", p}},
+		{"bad span", nil, []string{"--machine", addr, "--timeout", "soon", p}},
+		{"zero span", nil, []string{"--machine", addr, "--timeout", "0", p}},
+		{"bad span with env address", map[string]string{"MEDEWI_MACHINE_ADDR": addr}, []string{"--timeout", "5y", p}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness()
+			h.answer("restore\n")
+			for k, v := range c.env {
+				h.vars[k] = v
+			}
+			if code := h.run(c.args...); code != 2 {
+				t.Errorf("exit %d, want 2; stderr %q", code, h.stderr.String())
+			}
+			if len(h.jobs) != 0 || h.ttyOpened {
+				t.Errorf("session called %d times, tty opened %v", len(h.jobs), h.ttyOpened)
+			}
+			if !strings.HasPrefix(h.stderr.String(), "levarestore: ") {
+				t.Errorf("stderr %q", h.stderr.String())
+			}
+			if h.stdout.Len() != 0 {
+				t.Errorf("stdout %q", h.stdout.String())
+			}
+		})
+	}
+}
+
+func TestYesNeedsMachineFlag(t *testing.T) {
+	h := newHarness()
+	h.vars["MEDEWI_MACHINE_ADDR"] = addr
+	code := h.run("--yes", mcmFile(t, stem+".mcm.hex", image()))
+	if code != 2 || len(h.jobs) != 0 {
+		t.Errorf("exit %d, session called %d times", code, len(h.jobs))
+	}
+	if !strings.Contains(h.stderr.String(), "--machine") {
+		t.Errorf("stderr %q", h.stderr.String())
+	}
+}
+
+func TestBackupRefused(t *testing.T) {
+	two := t.TempDir()
+	writeFile(t, two, "2026-01-02T030405Z_3.2_a.mcm.hex", backup.EncodeMCm(image(), false))
+	writeFile(t, two, "2026-01-03T030405Z_3.2_b.mcm.hex", backup.EncodeMCm(image(), false))
+
+	onlyMCu := writeFile(t, t.TempDir(), stem+".mcu.txt", lines(backuptest.ValidMCu()))
+
+	enc := backup.EncodeMCm(image(), false)
+	damaged := slices.Clone(enc)
+	i := bytes.IndexByte(damaged, '\n') - 1 // the last checksum digit of the first record
+	if damaged[i] == '0' {                  // a wrong checksum
+		damaged[i] = '1'
+	} else {
+		damaged[i] = '0'
+	}
+	damagedPath := writeFile(t, t.TempDir(), stem+".mcm.hex", damaged)
+
+	pair := t.TempDir()
+	kc := image()
+	kc[0x173], kc[0x174] = 88, 0 // Kc 8.8 in the EEPROM
+	u := append([]string{backuptest.Cell(0, "PID 1..."), backuptest.Cell(1, "Kc    9.9 %/\xb0")},
+		backuptest.ValidMCu()...)
+	writeFile(t, pair, stem+".mcu.txt", lines(u))
+	writeFile(t, pair, stem+".mcm.hex", backup.EncodeMCm(kc, false))
+
+	noVersion := mcmFile(t, "image.mcm.hex", image())
+	short := mcmFile(t, stem+".mcm.hex", image()[:2048])
+
+	cases := []struct {
+		name, arg, want string
+	}{
+		{"two backups", two, "found 2 backups"},
+		{"only MCu", onlyMCu, "no MCm file"},
+		{"damaged MCm", damagedPath, "damaged: not restored"},
+		{"cross-check", pair, "MCu says 9.9"},
+		{"no firmware version", noVersion, "--firmware"},
+		{"short image", short, "2048 bytes"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness()
+			h.answer("restore\n")
+			code := h.run("--machine", addr, c.arg)
+			if code != 1 {
+				t.Errorf("exit %d, want 1; stderr %q", code, h.stderr.String())
+			}
+			if h.stdout.Len() != 0 {
+				t.Errorf("summary printed: %q", h.stdout.String())
+			}
+			if h.ttyOpened || len(h.jobs) != 0 {
+				t.Errorf("tty opened %v, session called %d times", h.ttyOpened, len(h.jobs))
+			}
+			if !strings.Contains(h.stderr.String(), c.want) {
+				t.Errorf("stderr %q, want %q", h.stderr.String(), c.want)
+			}
+		})
+	}
+	t.Run("cross-check worded like levabak check", func(t *testing.T) {
+		h := newHarness()
+		h.run("--machine", addr, pair)
+		want := "levarestore: " + stem + ".mcu.txt: line 2, pair: PID 1/Kc: MCu says 9.9 %/°, EEPROM 0x0173 says 8.8\n" +
+			"levarestore: " + stem + ".mcu.txt: damaged: not restored\n"
+		if h.stderr.String() != want {
+			t.Errorf("stderr\n%q\nwant\n%q", h.stderr.String(), want)
+		}
+	})
+}
+
+func TestSummary(t *testing.T) {
+	p := mcmFile(t, stem+".mcm.hex", image())
+	want := func(boot string) string {
+		return "image:    " + stem + ".mcm.hex  (check: ok, firmware 3.2)\n" +
+			"machine:  " + addr + ", bootloader " + boot + "\n" +
+			"This resets the controller. The machine is away for about a minute\n" +
+			"and comes back as after a power-on: it heats, and cold mode is lost.\n" +
+			"All settings are overwritten with the image.\n" +
+			"medewid must be released for at least 15 more minutes (medewictl release).\n"
+	}
+	h := newHarness()
+	h.answer("restore\n")
+	if code := h.run("--machine", addr, p); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.stderr.String())
+	}
+	if got := h.stdout.String(); got != want("127.0.0.1:2323") {
+		t.Errorf("summary\n%s\nwant\n%s", got, want("127.0.0.1:2323"))
+	}
+
+	h = newHarness()
+	h.answer("restore\n")
+	if code := h.run("--machine", addr, "--bootloader", "127.0.0.1:4000", p); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.stderr.String())
+	}
+	if got := h.stdout.String(); got != want("127.0.0.1:4000") {
+		t.Errorf("summary with --bootloader\n%s", got)
+	}
+	if h.jobs[0].bootloader != "127.0.0.1:4000" {
+		t.Errorf("job bootloader %q", h.jobs[0].bootloader)
+	}
+}
+
+func TestConfirm(t *testing.T) {
+	img := image()
+	p := mcmFile(t, stem+".mcm.hex", img)
+
+	h := newHarness()
+	h.vars["MEDEWI_MACHINE_ADDR"] = addr
+	h.answer("  restore \n")
+	if code := h.run("--timeout", "2min", p); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.stderr.String())
+	}
+	if len(h.jobs) != 1 {
+		t.Fatalf("session called %d times", len(h.jobs))
+	}
+	j := h.jobs[0]
+	if !bytes.Equal(j.img, img) || j.firmware != "3.2" || j.machine != addr ||
+		j.bootloader != "127.0.0.1:2323" || j.timeout != 2*time.Minute || j.wire != nil {
+		t.Errorf("job %+v", j)
+	}
+	if got := h.tty.out.String(); got != `Type "restore" to go on: ` {
+		t.Errorf("tty got %q", got)
+	}
+	if strings.Contains(h.stdout.String(), "Type") {
+		t.Errorf("question on stdout: %q", h.stdout.String())
+	}
+	if !h.tty.closed {
+		t.Error("tty not closed")
+	}
+
+	for _, in := range []string{"yes\n", "\n", "", "restore it\n"} {
+		h := newHarness()
+		h.answer(in)
+		code := h.run("--machine", addr, p)
+		if code != 1 || len(h.jobs) != 0 {
+			t.Errorf("answer %q: exit %d, session called %d times", in, code, len(h.jobs))
+		}
+		if !strings.Contains(h.stderr.String(), "not confirmed: nothing was sent") {
+			t.Errorf("answer %q: stderr %q", in, h.stderr.String())
+		}
+	}
+}
+
+// blockingTTY never answers.
+type blockingTTY struct{ fakeTTY }
+
+func (b *blockingTTY) Read([]byte) (int, error) { select {} }
+
+func TestInterruptAtPrompt(t *testing.T) {
+	p := mcmFile(t, stem+".mcm.hex", image())
+	h := newHarness()
+	e := h.env()
+	e.tty = func() (io.ReadWriteCloser, error) { return &blockingTTY{}, nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	code := run(ctx, []string{"--machine", addr, p}, e)
+	if code != 1 || len(h.jobs) != 0 {
+		t.Errorf("exit %d, session called %d times", code, len(h.jobs))
+	}
+	if !strings.Contains(h.stderr.String(), "nothing was sent") {
+		t.Errorf("stderr %q", h.stderr.String())
+	}
+}
+
+func TestNoTerminal(t *testing.T) {
+	h := newHarness()
+	h.ttyErr = errors.New("open /dev/tty: no such device or address")
+	code := h.run("--machine", addr, mcmFile(t, stem+".mcm.hex", image()))
+	if code != 2 || len(h.jobs) != 0 {
+		t.Errorf("exit %d, session called %d times", code, len(h.jobs))
+	}
+	if s := h.stderr.String(); !strings.Contains(s, "--yes") || !strings.Contains(s, "barista") {
+		t.Errorf("stderr %q", s)
+	}
+}
+
+func TestYes(t *testing.T) {
+	h := newHarness()
+	code := h.run("--yes", "--machine", addr, mcmFile(t, stem+".mcm.hex", image()))
+	if code != 0 || len(h.jobs) != 1 {
+		t.Errorf("exit %d, session called %d times; stderr %q", code, len(h.jobs), h.stderr.String())
+	}
+	if h.ttyOpened {
+		t.Error("tty opened with --yes")
+	}
+	if !strings.Contains(h.stdout.String(), "image:    ") {
+		t.Errorf("no summary: %q", h.stdout.String())
+	}
+}
+
+func TestSessionExitCode(t *testing.T) {
+	h := newHarness()
+	e := h.env()
+	e.session = func(context.Context, env, job) int { return 1 }
+	if code := run(context.Background(), []string{"--yes", "--machine", addr, mcmFile(t, stem+".mcm.hex", image())}, e); code != 1 {
+		t.Errorf("exit %d, want the session's 1", code)
+	}
+}
+
+func TestSessionStub(t *testing.T) {
+	h := newHarness()
+	e := h.env()
+	e.session = nil
+	code := run(context.Background(), []string{"--yes", "--machine", addr, mcmFile(t, stem+".mcm.hex", image())}, e)
+	if code != 1 || !strings.Contains(h.stderr.String(), "levarestore: the session is not built yet") {
+		t.Errorf("exit %d, stderr %q", code, h.stderr.String())
+	}
+}
+
+func TestFirmwareFlag(t *testing.T) {
+	h := newHarness()
+	code := h.run("--yes", "--machine", addr, "--firmware", "3.2", mcmFile(t, "image.mcm.hex", image()))
+	if code != 0 || len(h.jobs) != 1 || h.jobs[0].firmware != "3.2" {
+		t.Errorf("exit %d, jobs %d; stderr %q", code, len(h.jobs), h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "(check: ok, firmware 3.2)") {
+		t.Errorf("summary %q", h.stdout.String())
+	}
+}
+
+func TestWireLogExists(t *testing.T) {
+	p := mcmFile(t, stem+".mcm.hex", image())
+	dir := t.TempDir()
+
+	old := writeFile(t, dir, "old.log", []byte("keep me\n"))
+	h := newHarness()
+	h.answer("restore\n")
+	if code := h.run("--machine", addr, "--wire-log", old, p); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if h.stdout.Len() != 0 || len(h.jobs) != 0 || h.ttyOpened {
+		t.Errorf("went on: stdout %q, jobs %d", h.stdout.String(), len(h.jobs))
+	}
+	if b, _ := os.ReadFile(old); string(b) != "keep me\n" {
+		t.Errorf("existing file changed: %q", b)
+	}
+
+	fresh := filepath.Join(dir, "new.log")
+	h = newHarness()
+	h.answer("restore\n")
+	if code := h.run("--machine", addr, "--wire-log", fresh, p); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.stderr.String())
+	}
+	if len(h.jobs) != 1 || h.jobs[0].wire == nil {
+		t.Fatalf("session got no wire log")
+	}
+	if h.wireMode != 0o600 {
+		t.Errorf("mode %o", h.wireMode)
+	}
+
+	gone := filepath.Join(dir, "refused.log")
+	h = newHarness()
+	h.answer("no\n")
+	if code := h.run("--machine", addr, "--wire-log", gone, p); code != 1 {
+		t.Errorf("exit %d", code)
+	}
+	if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("wire log of a refused run is left: %v", err)
+	}
+}
+
+func TestHelp(t *testing.T) {
+	h := newHarness()
+	if code := h.run("--help"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	out := h.stdout.String()
+	for _, s := range []string{
+		"--yes", "medewictl release", "medewictl reclaim", "partly written", "power-on",
+		"eeprom-restore.md", "--machine", "--bootloader", "--timeout", "--wire-log",
+		"--firmware", "--help", "MEDEWI_MACHINE_ADDR", "levabak diff", "barista",
+	} {
+		if !strings.Contains(out, s) {
+			t.Errorf("help lacks %q", s)
+		}
+	}
+	if h.stderr.Len() != 0 {
+		t.Errorf("stderr %q", h.stderr.String())
+	}
+}

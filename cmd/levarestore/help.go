@@ -1,0 +1,80 @@
+package main
+
+import (
+	"io"
+	"strings"
+
+	"github.com/spf13/pflag"
+)
+
+const helpHead = `usage: levarestore [--machine HOST:PORT] [--bootloader HOST:PORT]
+                   [--timeout SPAN] [--wire-log FILE] [--firmware V]
+                   [--yes] BACKUP
+
+levarestore sends the EEPROM image of a stored backup to the machine's
+bootloader and then reads it back with MCm to prove that it arrived. It
+refuses a backup that levabak check finds damaged, and it sends nothing
+before the barista has said yes.
+
+BACKUP is resolved like levabak's arguments: a *.mcm.hex file, a pair or
+a directory. It must give exactly one backup with an MCm file. A paired
+MCu file is checked against the image too. The firmware version comes
+from the file name, or from --firmware.
+
+What a restore costs:
+`
+
+const helpBody = `
+Each run needs the barista's yes. levarestore prints a summary and then
+asks on the terminal (/dev/tty, not standard input):
+  Type "restore" to go on:
+Any other answer ends it, and nothing is sent. Without a terminal it
+stops with exit 2. --yes answers the prompt for a caller that already
+has her yes for this run (an agent asks first, every time). With --yes,
+--machine must be given on the command line: the address from
+MEDEWI_MACHINE_ADDR is not taken without a prompt. --yes skips no check.
+
+The order of a restore:
+  medewictl backup        a fresh backup of what the machine holds now
+  levabak check BACKUP    is the image whole?
+  medewictl release       medewid lets go of the machine (15 minutes or more)
+  levarestore BACKUP      send the image and read it back
+  medewictl reclaim       medewid takes the machine again
+  medewictl backup        a backup of the restored state
+  levabak diff OLD NEW    the new backup against the image
+
+If it fails, the message says how far it got:
+  not started         nothing was sent; the controller was not touched.
+                      Fix the cause and run the same command again.
+  reset only          the controller was reset, but no block was sent. It
+                      comes back with its old settings after about a
+                      minute. Run the same command again.
+  partly written      some blocks were sent: the EEPROM may hold part of
+                      the image. Run the same command again until the
+                      read-back is identical. Do not use the machine
+                      before that.
+  read-back differs   the image was sent, but MCm reads back other bytes.
+                      Run the same command again; if it differs again,
+                      follow the runbook.
+
+Flags:
+`
+
+const helpTail = `
+Exit codes: 0 restored and read back identical; 1 anything failed or was
+refused (the message says whether the controller was touched); 2 wrong
+usage, also no terminal without --yes, and --yes without --machine.
+
+The restore by hand, and what to do when this command cannot help:
+docs/runbooks/eeprom-restore.md.
+`
+
+// usage prints the help with the flags of fs.
+func usage(w io.Writer, fs *pflag.FlagSet) {
+	_, _ = io.WriteString(w, helpHead+indent(costText)+helpBody+fs.FlagUsages()+helpTail)
+}
+
+// indent puts two spaces before each line of s.
+func indent(s string) string {
+	return "  " + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n  ") + "\n"
+}
