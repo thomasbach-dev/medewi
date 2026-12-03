@@ -1,5 +1,7 @@
 // Command levasim runs a fake leva! controller (package sim) for development
 // and CI, optionally replaying recorded traffic from a fixture directory.
+// Like the machine, it repeats the idle banner about once a second while no
+// stream is on.
 package main
 
 import (
@@ -13,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -22,6 +25,10 @@ import (
 
 const (
 	banner = "$id: leva! (3.2)"
+
+	// bannerInterval: the machine's idle banner comes about once a second
+	// (docs/machine-behaviour.md). It is not scaled by --speed.
+	bannerInterval = time.Second
 
 	logFile       = "log.jsonl"
 	responsesFile = "responses.json"
@@ -84,6 +91,7 @@ func run(args []string, stdout, stderr io.Writer, ready chan<- string, done <-ch
 		BootloaderAddr: *bootloader,
 		Speed:          *speed,
 		Banner:         banner,
+		BannerInterval: bannerInterval,
 		Responses:      responses,
 		Stream:         stream,
 	})

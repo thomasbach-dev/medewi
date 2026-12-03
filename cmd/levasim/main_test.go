@@ -108,6 +108,19 @@ func TestServesOnFlagAddr(t *testing.T) {
 	}
 }
 
+func TestIdleBannerRepeats(t *testing.T) {
+	r := start(t, "--addr", "127.0.0.1:0", "--tripwire", "")
+	_, rd := dialLines(t, r.addr)
+
+	// The first line comes on connect. The second one needs the idle
+	// heartbeat; the client sends nothing.
+	for i, got := range readLines(t, rd, 2) {
+		if got != "$id: leva! (3.2)" {
+			t.Fatalf("line %d = %q, want the banner", i, got)
+		}
+	}
+}
+
 func TestBootloaderFlag(t *testing.T) {
 	r := start(t, "--addr", "127.0.0.1:0", "--tripwire", "", "--bootloader", "127.0.0.1:0")
 	m := regexp.MustCompile(`(?m)^levasim listening on \S+ \(tripwire off, bootloader (\S+)\)$`).FindStringSubmatch(r.stdout.String())
