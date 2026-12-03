@@ -89,10 +89,14 @@ func sendImage(ctx context.Context, e env, j job, wl *wireLog) int {
 		return fail(e.stderr, 1, "not started: nothing was sent. %s", why)
 	case bootloader.ResetOnly:
 		warn(e.stderr, "%s", why)
-		return fail(e.stderr, 1, "reset only: the controller was reset, nothing was written. You can run this again (it asks for the yes again).")
+		code := fail(e.stderr, 1, "reset only: the controller was reset, nothing was written. You can run this again (it asks for the yes again).")
+		rerunLine(e.stderr, j)
+		return code
 	case bootloader.Partial:
 		warn(e.stderr, "%s", why)
-		return fail(e.stderr, 1, "partly written: the image may be stored in part. Run the same command again now (it asks for the yes again). Do not reclaim, and do not change settings by hand. See docs/runbooks/eeprom-restore.md, \"The transfer fails\".")
+		code := fail(e.stderr, 1, "partly written: the image may be stored in part. Run the same command again now (it asks for the yes again). Do not reclaim, and do not change settings by hand. See docs/runbooks/eeprom-restore.md, \"The transfer fails\".")
+		rerunLine(e.stderr, j)
+		return code
 	case bootloader.Sent:
 		_, _ = fmt.Fprintln(e.stdout, "sent")
 		return readBack(ctx, e, j)
@@ -296,4 +300,30 @@ func (l *wireLog) failed() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.err
+}
+
+// rerunLine prints the command as it was given (without --yes: a rerun
+// asks again), each argument quoted where a shell needs it.
+func rerunLine(w io.Writer, j job) {
+	parts := []string{"levarestore"}
+	for _, a := range j.args {
+		parts = append(parts, shellQuote(a))
+	}
+	_, _ = fmt.Fprintf(w, "  %s\n", strings.Join(parts, " "))
+}
+
+// shellQuote leaves plain arguments as they are and puts anything else
+// in single quotes.
+func shellQuote(a string) string {
+	plain := a != ""
+	for _, r := range a {
+		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+		if !letter && !strings.ContainsRune("-_./:=@%+,", r) {
+			plain = false
+		}
+	}
+	if plain {
+		return a
+	}
+	return "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 }

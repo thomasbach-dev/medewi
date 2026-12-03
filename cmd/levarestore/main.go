@@ -56,6 +56,7 @@ type job struct {
 	bootloader string // bootloader address
 	timeout    time.Duration
 	wire       io.Writer // nil without --wire-log
+	args       []string  // the command line as given, without --yes
 }
 
 func main() {
@@ -84,6 +85,17 @@ func warn(stderr io.Writer, format string, a ...any) {
 	_, _ = fmt.Fprintf(stderr, "levarestore: "+format+"\n", a...)
 }
 
+// withoutYes returns args without --yes: a rerun asks again.
+func withoutYes(args []string) []string {
+	var out []string
+	for _, a := range args {
+		if a != "--yes" && !strings.HasPrefix(a, "--yes=") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // opts are the parsed command line.
 type opts struct {
 	backupArg  string
@@ -104,7 +116,7 @@ func run(ctx context.Context, args []string, e env) int {
 	if code != 0 {
 		return code
 	}
-	j := job{img: img, firmware: fw, machine: o.machine, bootloader: o.bootloader, timeout: o.timeout}
+	j := job{img: img, firmware: fw, machine: o.machine, bootloader: o.bootloader, timeout: o.timeout, args: withoutYes(args)}
 	if o.wireLog != "" {
 		f, err := os.OpenFile(o.wireLog, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {

@@ -53,14 +53,19 @@ The order of a restore:
 If it fails, the message says how far it got:
   not started         nothing was sent; the controller was not touched.
                       Fix the cause and run the same command again.
+                      "Another client holds the machine": the tool saw
+                      a report stream or display frames on the
+                      machine's line, which only another client
+                      causes. It sent nothing, and connecting alone
+                      changes nothing on the machine.
   reset only          the controller was reset, but no block was sent. It
                       comes back with its old settings after about a
-                      minute. Run the same command again (it asks for
-                      the yes again).
+                      minute. You can run this again (it asks for the
+                      yes again).
   partly written      some blocks were sent: the EEPROM may hold part of
                       the image. Run the same command again now (it asks
-                      for the yes again). Do not reclaim, and do not use
-                      the machine before the read-back is identical.
+                      for the yes again). Do not reclaim, and do not
+                      change settings by hand.
   sent, but not verified
                       the image was sent, but no good MCm came back in
                       time. If the machine is back: medewictl reclaim,

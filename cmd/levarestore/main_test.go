@@ -585,13 +585,16 @@ func TestHelp(t *testing.T) {
 	if code := h.run("--help"); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	out := h.stdout.String()
+	out := strings.Join(strings.Fields(h.stdout.String()), " ") // lines wrap
 	for _, s := range []string{
 		"--yes", "medewictl release", "medewictl reclaim", "partly written", "power-on",
 		"eeprom-restore.md", "--machine", "--bootloader", "--timeout", "--wire-log",
 		"--firmware", "--help", "MEDEWI_MACHINE_ADDR", "levabak diff", "barista",
 		"sent, but not verified", "Only counters differ", "More than counters differ",
 		"it asks every time", "machine's version",
+		"You can run this again (it asks for the yes again).",
+		"Run the same command again now (it asks for the yes again). Do not reclaim, and do not change settings by hand.",
+		"the tool saw a report stream or display frames", "connecting alone changes nothing",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help lacks %q", s)

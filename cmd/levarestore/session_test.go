@@ -286,12 +286,17 @@ func TestRestorePartial(t *testing.T) {
 		return xmodem.FaultNone
 	}})
 	r := &simRun{}
-	if code := r.run(t.Context(), srv, backupFile(t)); code != 1 {
+	backupFile2 := backupFile(t)
+	if code := r.run(t.Context(), srv, backupFile2); code != 1 {
 		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
 	}
 	want := "levarestore: partly written: the image may be stored in part. Run the same command again now (it asks for the yes again). Do not reclaim, and do not change settings by hand. See docs/runbooks/eeprom-restore.md, \"The transfer fails\".\n"
 	if !strings.Contains(r.stderr.String(), want) {
 		t.Errorf("stderr %q, want %q", r.stderr.String(), want)
+	}
+	rerun := "  levarestore --machine " + srv.Addr().String() + " --bootloader " + srv.BootloaderAddr().String() + " " + backupFile2 + "\n"
+	if !strings.HasSuffix(r.stderr.String(), want+rerun) {
+		t.Errorf("stderr %q does not end with the message and %q", r.stderr.String(), rerun)
 	}
 	if strings.Contains(r.stdout.String()+r.stderr.String(), "reading MCm") {
 		t.Errorf("a read-back ran: %q", r.stdout.String())
@@ -637,7 +642,8 @@ func TestRestoreResetOnly(t *testing.T) {
 		b := make([]byte, 2)
 		_, _ = io.ReadFull(peer, b) // the CR LF; then it closes
 	}()
-	a := []string{"--yes", "--machine", "127.0.0.1:2300", "--bootloader", ln.Addr().String(), backupFile(t)}
+	bf := backupFile(t)
+	a := []string{"--yes", "--machine", "127.0.0.1:2300", "--bootloader", ln.Addr().String(), bf}
 	code := run(t.Context(), a, e)
 	<-peerDone
 	if code != 1 {
@@ -645,7 +651,8 @@ func TestRestoreResetOnly(t *testing.T) {
 	}
 	want := noMCuNote +
 		"levarestore: bootloader: the menu did not come: EOF\n" +
-		"levarestore: reset only: the controller was reset, nothing was written. You can run this again (it asks for the yes again).\n"
+		"levarestore: reset only: the controller was reset, nothing was written. You can run this again (it asks for the yes again).\n" +
+		"  levarestore --machine 127.0.0.1:2300 --bootloader " + ln.Addr().String() + " " + bf + "\n"
 	if s := r.stderr.String(); s != want {
 		t.Errorf("stderr\n%q\nwant\n%q", s, want)
 	}
@@ -654,5 +661,16 @@ func TestRestoreResetOnly(t *testing.T) {
 	}
 	if strings.Contains(r.stdout.String(), "reading MCm") {
 		t.Errorf("a read-back ran: %q", r.stdout.String())
+	}
+}
+
+// The rerun line quotes what a shell would split or expand and leaves
+// plain arguments alone.
+func TestRerunLine(t *testing.T) {
+	var b bytes.Buffer
+	rerunLine(&b, job{args: []string{"--machine", "127.0.0.1:2300", "my backups/x it's.mcm.hex", "", "a$b"}})
+	want := "  levarestore --machine 127.0.0.1:2300 'my backups/x it'\\''s.mcm.hex' '' 'a$b'\n"
+	if b.String() != want {
+		t.Errorf("got %q, want %q", b.String(), want)
 	}
 }
