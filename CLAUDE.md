@@ -84,8 +84,13 @@ local, gitignored `.envrc` — see the README's Configuration section.
   lost). A yes covers one run. With `--yes`, the address goes on the
   command line (`--machine`). Until the tool has restored and read back
   an image on the machine once, only the operator runs it, at a terminal
-  with the prompt, and agents do not use `--yes` against the machine. An
-  agent never types into the bootloader by any other means.
+  with the prompt, and agents do not use `--yes` against the machine.
+  As of 2026-12-02 that first run has not happened; a run against the
+  simulator does not count. When it happens, it is recorded in
+  [docs/machine-behaviour.md](docs/machine-behaviour.md), section
+  "Bootloader port (2323)", and the same change removes this condition
+  from `CLAUDE.md`. An agent never types into the bootloader by any
+  other means.
 - **Real-machine contact only when the user explicitly asks.** Machine
   tests are double-gated (`MEDEWI_MACHINE_ADDR` set AND
   `MEDEWI_MACHINE_CONFIRM=1`). At most one process talks to the machine;

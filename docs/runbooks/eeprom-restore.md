@@ -132,9 +132,12 @@ medewid must be released for at least 15 more minutes (medewictl release).
 Type "restore" to go on:
 ```
 
-Above the summary it may say `levarestore: no MCu file next to it: the
-settings were not cross-checked`. That is fine: the tool was given the
-`.mcm.hex` file alone, and `levabak check` in step 1 checked the pair.
+Given the `.mcm.hex` file, the tool also reads the `.mcu.txt` file next
+to it (same name stem), if there is one, and checks the settings in it
+against the image. Without one, it says `levarestore: no MCu file next
+to it: the settings were not cross-checked` above the summary and goes
+on. That is fine for an edited image, which has no `.mcu.txt` of its
+own: `levabak check` in step 1 checked the backup it was made from.
 
 Type `restore` and press Enter. Any other answer ends it, and nothing
 is sent. Then:
@@ -190,7 +193,7 @@ Exit code 1, unless it says otherwise below.
   controller does not come back". If it is: go on with step 5 and look
   at the diff there.
 - **`read-back: differs from the image sent`**, then one row per
-  differing byte (`sent ..., read ...`), and `If more than counters
+  differing entry (`sent ..., read ...`), and `If more than counters
   differ, run the same command again.` If only counters differ, the
   restore is fine. Otherwise run step 3 again. If it differs again,
   restore the same image by hand (the second part) and note the rows.
@@ -224,6 +227,10 @@ Expected: `check` says `ok`; `diff` shows no `setting` row, and
 > and read back an image on the machine once, the operator runs it, at
 > the terminal with the prompt; agents do not use `--yes` against the
 > machine ([decision 0009](../decisions/0009-bootloader-access.md)).
+> As of 2026-12-02 that first run has not happened. When it happens, it
+> is recorded in `docs/machine-behaviour.md`, section "Bootloader port
+> (2323)", and the same change removes this condition from `CLAUDE.md`.
+> A run against the simulator does not count.
 > The operator will do that first run like this:
 >
 > - Send the fresh, unedited backup of step 1, so that no setting
@@ -248,10 +255,12 @@ Expected: `check` says `ok`; `diff` shows no `setting` row, and
 > hand waited 30 s or more first. An identical read-back shows that
 > the early close works.
 >
-> If the read-back differs, or the firmware does not come back: restore
-> the same image again by hand (the second part), which waits 30 s
-> before it closes. Note the finding, and keep the wire log and the
-> notes. The answers go into `docs/machine-behaviour.md` after a review
+> If the read-back differs only in counters, that is fine. If more
+> differs, or the firmware does not come back, do what step 4 says:
+> run the command again, and if that does not help, restore the same
+> image by hand (the second part), which waits 30 s before it closes.
+> Note the finding, and keep the wire log and the notes: it would mean
+> that closing right after the last acknowledgement is not enough. The answers go into `docs/machine-behaviour.md` after a review
 > like a capture's ([capture-session.md](capture-session.md),
 > "Sanitization gate").
 
@@ -486,11 +495,11 @@ prints:
 
 ```sh
 W=$(ls -d private/restore-probe/*/ | tail -1); W=${W%/}; echo "$W"
-MACHINE=${MEDEWI_MACHINE_ADDR%:*}
-socat -x -v PTY,link="$PWD/$W/tty",rawer TCP:"$MACHINE":2323 2> "$W/wire.log"
+MACHINE_HOST=${MEDEWI_MACHINE_ADDR%:*}
+socat -x -v PTY,link="$PWD/$W/tty",rawer TCP:"$MACHINE_HOST":2323 2> "$W/wire.log"
 ```
 
-The variable is called `MACHINE` and not `HOST`, because zsh sets `HOST`
+The variable is called `MACHINE_HOST` and not `HOST`, because zsh sets `HOST`
 to the name of the laptop. A session once dialled the laptop itself that
 way.
 

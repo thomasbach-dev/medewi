@@ -1,8 +1,10 @@
 # 0009 — medewi may restore an EEPROM image through the bootloader
 
-Date: 2026-12-02. Status: accepted. Replaces point 5 of
-[decision 0008](0008-manual-restore-probe.md); its other points, and the
-restore by hand, stay.
+Date: 2026-12-02. Status: accepted. Replaces point 5 and the last
+sentence of point 1 ("This is the only allowed contact with port 2323")
+of [decision 0008](0008-manual-restore-probe.md). Points 1 to 4 of 0008
+now govern the restore by hand only; a restore by medewi code follows
+this record.
 
 ## Context
 
@@ -65,7 +67,11 @@ its design, not a new record.
 **The first runs.** Until the tool has restored and read back an image
 on the machine at least once, the operator runs it at the terminal,
 with the prompt. Agents do not use `--yes` against the machine before
-that.
+that. As of 2026-12-02 that first run has not happened; a run against
+the simulator does not count. When it happens, it is recorded in
+[machine-behaviour.md](../machine-behaviour.md), section "Bootloader
+port (2323)", and the same change removes this condition from
+`CLAUDE.md`.
 
 ## Consequences
 

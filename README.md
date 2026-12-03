@@ -252,8 +252,10 @@ the license key: they are written `0600` and must never be committed. If the
 `mcm` dump fails, the `mcu` file already written stays in `DIR`.
 
 `levarestore BACKUP` puts a backup's EEPROM image back on the machine:
-it checks the file as `levabak check` does, sends the image to the
-bootloader and reads it back with `MCm`
+it checks the file as `levabak check` does (given the `.mcm.hex` file,
+it also reads the `.mcu.txt` next to it, if there is one, and
+cross-checks the settings), sends the image to the bootloader and reads
+it back with `MCm`
 ([decision 0009](docs/decisions/0009-bootloader-access.md)). The
 controller resets, and the machine comes back as after a power-on, so
 each run needs the barista's yes: the tool asks on the terminal. It

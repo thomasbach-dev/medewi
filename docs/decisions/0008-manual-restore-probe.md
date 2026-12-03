@@ -1,6 +1,8 @@
 # 0008 — A person may restore a fresh backup by the vendor procedure
 
-Point 5 is replaced by [decision 0009](0009-bootloader-access.md).
+Point 5 and the last sentence of point 1 are replaced by
+[decision 0009](0009-bootloader-access.md). Points 1 to 4 now govern the
+restore by hand only.
 
 Date: 2026-11-27. Status: accepted. Amended 2026-11-30: points 1 and 2
 also allow an image edited with `levabak write --set`. The operator

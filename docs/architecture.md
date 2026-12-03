@@ -162,7 +162,8 @@ a truncated kind naming the cause (`truncated-lost`, `truncated-released`,
   one allowed caller is `cmd/levarestore`
   ([decision 0009](decisions/0009-bootloader-access.md)).
 - `cmd/levarestore` — `levarestore BACKUP`: checks a backup as
-  `levabak check` does, prints what the restore costs and asks for the
+  `levabak check` does (with the `.mcu.txt` next to the `.mcm.hex`, if
+  there is one, for the cross-check), prints what the restore costs and asks for the
   barista's yes (on the terminal, or `--yes` for a caller that already
   has it), runs `bootloader.Restore`, then reads the image back with
   `MCm` on port 23 and compares it byte for byte. Installed on brewhost
