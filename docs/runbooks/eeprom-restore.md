@@ -123,8 +123,11 @@ medewictl release --until=+1h
 From here on medewid is off the machine. The ops panel shows the
 release. If medewid takes the machine back during a restore, its
 commands reach the bootloader as menu keys. So before every run of
-`levarestore`, check on the ops panel that the release still holds for
-at least 15 more minutes; if not, run this step again.
+`levarestore`, check that the release still holds for at least 15 more
+minutes; if not, run this step again. See it on the ops panel, or in
+the `released_until:` line of `medewictl status`. The tool asks for 15
+minutes because a run takes about two minutes; the by-hand part asks
+for 30, because a session by hand takes much longer.
 
 ### 3. Restore
 
@@ -207,10 +210,12 @@ Exit code 1, unless it says otherwise below.
 - **`reset only: the controller was reset, nothing was written. You can
   run this again (it asks for the yes again).`** The machine comes back
   with its old settings after about a minute. Then run the same command
-  again (step 3); it asks for the yes again.
+  again (step 3); it asks for the yes again. The tool prints the command
+  to run again below the message.
 - **`partly written: the image may be stored in part. Run the same
   command again now (it asks for the yes again). Do not reclaim, and do
-  not change settings by hand.`** See "The transfer fails" below.
+  not change settings by hand.`** The tool prints the command to run
+  again below the message. See "The transfer fails" below.
 - **`sent, but not verified: ...`** The image was sent in full, but no
   good `MCm` came back in time. The message ends: `If the machine is
   back (display on, banner on port 23): medewictl reclaim, then
@@ -232,7 +237,10 @@ Exit code 1, unless it says otherwise below.
     docs/runbooks/eeprom-restore.md, "By hand (fallback)".` Run the
     same command again (step 3); it asks for the yes again. If it
     differs again, restore the same image by hand (the second part)
-    and note the rows.
+    and note the rows. One unknown byte matters because the tool
+    cannot say what that byte is for, so the stored image is not
+    proven to be the one sent. That is why it asks for another run
+    and does not guess.
 
 Exit code 2 is wrong usage: a missing argument, a wrong address (port
 2323 as `--machine`, or a `--bootloader` that is not on the machine's
@@ -688,7 +696,8 @@ If the display shows the bootloader but the terminal shows nothing, type
 
 **With `levarestore`.** The tool ends with `partly written: the image
 may be stored in part. Run the same command again now (it asks for the
-yes again).` The bootloader may have stored part of the image, and the
+yes again).` Below it the tool prints the command to run again. The
+bootloader may have stored part of the image, and the
 firmware may show factory defaults until the next restore. That is
 expected here.
 

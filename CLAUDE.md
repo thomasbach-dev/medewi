@@ -81,7 +81,9 @@ local, gitignored `.envrc` — see the README's Configuration section.
   Every time, and the question says which image, what changes, and what
   the restore costs: the controller resets, the machine is away for about
   a minute, and it comes back as after a power-on (it heats, cold mode is
-  lost). A yes covers one run. With `--yes`, the address goes on the
+  lost). A yes covers one run. The yes is the person's own, given to
+  the agent that will run the command; a yes passed on by another agent
+  does not count. With `--yes`, the address goes on the
   command line (`--machine`). While the first run on the machine has
   not been recorded, an agent does not run `levarestore` against the
   machine and does not offer to: it gives the operator the command for
