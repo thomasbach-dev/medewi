@@ -29,6 +29,9 @@ damaged backup, to a machine with another firmware, or while another
 client holds the machine. `levarestore --help` has the flags and the
 outcomes.
 
+The examples use `private/backups`; set `D` to your own backup
+directory.
+
 ### Prerequisites
 
 - Machine on, idle, warmed up or not; nobody brewing, no program
@@ -59,7 +62,9 @@ levabak check "$D"/*_pre-restore.*
 Go on only if `check` ends with `ok` and exit code 0. A damaged backup
 is never sent: take a new one.
 
-Then pick the image to send. The steps below call it `SRC`.
+Then pick the image to send. The steps below call it `SRC`. A backup
+only fits the firmware version in its name; `levarestore` compares it
+with the machine's and refuses another.
 
 - **The fresh backup, unedited.** No setting changes. This is the
   first run on the machine (see the box below).
@@ -72,15 +77,15 @@ Then pick the image to send. The steps below call it `SRC`.
 - **An older backup**, to get back settings that were lost or changed.
   It also brings back that day's counters and saved setpoint. List the
   backups, and take the newest one from before the trouble that `check`
-  calls `ok`:
+  calls `ok` (the time in the name is UTC):
 
   ```sh
   D=private/backups
   levabak check "$D"
   ```
 
-  Then set `SRC` to its `.mcm.hex` file, for example
-  `SRC=$D/2026-11-20T081500Z_3.2.mcm.hex`.
+  Then set `SRC` to its `.mcm.hex` file. An example; your name differs:
+  `SRC=$D/2026-11-20T081500Z_3.2_weekly.mcm.hex`.
 
 - **An edited image**, to change settings. Make it from the fresh
   backup with `levabak write --set`. Keep the firmware version in its
@@ -98,6 +103,16 @@ Then pick the image to send. The steps below call it `SRC`.
 
   `write` and `diff` must both show the settings you asked for and the
   checksum byte 0x0087, and nothing else. Stop if there is more.
+
+**The machine already shows factory defaults, or my newest backup is
+damaged.** Take the fresh backup anyway: it is the record of the bad
+state, and `levabak check` must still call it `ok`. Restore the newest
+backup from before the trouble that `levabak check` calls `ok` and
+that fits the firmware.
+What was changed after that backup is entered by hand afterwards;
+`levabak show` on a damaged backup's `.mcu.txt` can still show most
+of it. Until the first run on the machine is recorded, the box in
+step 5 says what comes first.
 
 ### 2. Release the machine
 
@@ -164,34 +179,38 @@ on the machine (see the box in step 5).
 Every message starts with `levarestore:` and says how far the run got.
 Exit code 1, unless it says otherwise below.
 
-- **Refused before the prompt** (`damaged: not restored`, `no firmware
-  version in the file name; give it with --firmware`, `found 2
-  backups, want exactly one`): nothing was sent. Pick another image or
-  fix the argument. For a damaged pair the last line is `Take the
-  newest backup that "levabak check" calls ok.` `--firmware V` gives
-  the version only for a file whose name has none; a `--firmware` that
-  differs from the name's is refused with exit 2.
+- **Refused before the prompt** (`the backup is damaged: not
+  restored`, `no firmware version in the file name; give it with
+  --firmware`, `found 2 backups, want exactly one`): nothing was sent.
+  Pick another image or fix the argument. For a damaged backup each
+  problem line starts with the file it is in, and the last line is
+  `Take the newest backup that "levabak check" calls ok.` `--firmware
+  V` gives the version only for a file whose name has none; a
+  `--firmware` that differs from the name's is refused with exit 2.
 - **`not confirmed: nothing was sent`**: the answer was not `restore`.
   Nothing happened.
 - **`not started: nothing was sent.`** The controller was not touched.
   The message says why:
   - `Another client holds the machine: release medewid (medewictl
     release) and close other apps, then run this again.` Do step 2,
-    close the apps, run step 3 again.
+    close the apps, then run the same command again (step 3); it asks
+    for the yes again.
   - `The machine runs firmware ..., the image is for firmware ....` An
     image only fits the firmware it came from. Take a backup made on
     the firmware the machine runs now.
   - Anything else (no banner, no connection): check the network and
-    the machine, then run step 3 again.
+    the machine, then run the same command again (step 3); it asks for
+    the yes again.
   - `bootloader: no idle banner` twice in a row: the firmware may not
     show its normal banner (for example after a factory reset). Restore
     by hand, with the fallback procedure (the second part).
 - **`reset only: the controller was reset, nothing was written. You can
-  run this again.`** The machine comes back with its old settings
-  after about a minute. Run step 3 again.
+  run this again (it asks for the yes again).`** The machine comes back
+  with its old settings after about a minute. Then run the same command
+  again (step 3); it asks for the yes again.
 - **`partly written: the image may be stored in part. Run the same
-  command again now. Do not reclaim, and do not change settings by
-  hand.`** See "The transfer fails" below.
+  command again now (it asks for the yes again). Do not reclaim, and do
+  not change settings by hand.`** See "The transfer fails" below.
 - **`sent, but not verified: ...`** The image was sent in full, but no
   good `MCm` came back in time. The message ends: `If the machine is
   back (display on, banner on port 23): medewictl reclaim, then
@@ -200,11 +219,20 @@ Exit code 1, unless it says otherwise below.
   back after closing".` If it is back, that is step 5: do it and look
   at the diff there.
 - **`read-back: differs from the image sent`**, then one row per
-  differing entry (`sent ..., read ...`), and `A difference in
-  counters only is fine. If more than counters differ, run the same
-  command again.` If only counters differ, the restore is fine.
-  Otherwise run step 3 again. If it differs again, restore the same
-  image by hand (the second part) and note the rows.
+  difference: its offset, what it is, and `sent ..., read ...`. For
+  example `0x0037  shot counter? (guess); a counter in the state block
+  sent 23, read 24`, or `0x0200  (no known entry)  sent 08, read f7`.
+  The last line is the verdict:
+  - `Only counters differ. The settings are as sent; the machine
+    counted between the restore and the read-back.` and `Exit code 1
+    because the read-back is not identical.` The restore is fine; go
+    on with step 5.
+  - `More than counters differ: run the same command again (it asks
+    for the yes again). If it differs again:
+    docs/runbooks/eeprom-restore.md, "By hand (fallback)".` Run the
+    same command again (step 3); it asks for the yes again. If it
+    differs again, restore the same image by hand (the second part)
+    and note the rows.
 
 Exit code 2 is wrong usage: a missing argument, a wrong address (port
 2323 as `--machine`, or a `--bootloader` that is not on the machine's
@@ -232,15 +260,22 @@ first: medewid retries every 30 s. Try the backup again after a minute.
 Expected: `check` says `ok`; `diff` shows no `setting` row, and
 `eeprom` rows only for the counters of the state block, or none at all.
 
-> **The first run on the machine.** Until `levarestore` has restored
-> and read back an image on the machine once, the operator runs it, at
-> the terminal with the prompt; agents do not use `--yes` against the
-> machine ([decision 0009](../decisions/0009-bootloader-access.md)).
+> **The first run on the machine.** This box applies only until the
+> first run on the machine is recorded. Until then the operator runs
+> `levarestore`, at the terminal with the prompt; agents do not run it
+> against the machine
+> ([decision 0009](../decisions/0009-bootloader-access.md)).
 > As of 2026-12-02 that first run has not happened. When it happens, it
 > is recorded in `docs/machine-behaviour.md`, section "Bootloader port
-> (2323)", and the same change removes this condition from `CLAUDE.md`.
-> A run against the simulator does not count. The operator will do that
-> first run like this:
+> (2323)", and the same change removes this condition from `CLAUDE.md`
+> and this box. A run against the simulator does not count.
+>
+> Who needs a recovery (an older backup, an edited image) before then
+> does the first run first, with the fresh, unedited backup. If the
+> machine shows factory defaults, that sends the defaults back and
+> changes nothing. Then the recovery follows as a second run.
+>
+> The operator will do that first run like this:
 >
 > - Send the fresh, unedited backup of step 1, so that no setting
 >   changes.
@@ -264,10 +299,11 @@ Expected: `check` says `ok`; `diff` shows no `setting` row, and
 > hand waited 30 s or more first. An identical read-back shows that
 > the early close works.
 >
-> If the read-back differs only in counters, that is fine. If more
+> If the tool says `Only counters differ`, that is fine. If more
 > differs, or the firmware does not come back, do what step 4 says:
-> run the command again, and if that does not help, restore the same
-> image by hand (the second part), which waits 30 s before it closes.
+> run the same command again (step 3); it asks for the yes again. If
+> that does not help, restore the same image by hand (the second
+> part), which waits 30 s before it closes.
 > Note the finding, and keep the wire log and the notes: it would mean
 > that closing right after the last acknowledgement is not enough. The
 > answers go into `docs/machine-behaviour.md` after a review like a
@@ -298,7 +334,9 @@ the procedure of [decision 0008](../decisions/0008-manual-restore-probe.md)
    `levabak write --set`. Not an older one: it would bring back old
    counters and the old saved setpoint. Not an image edited by any
    other means: `write` fixes the checksum, and a wrong checksum costs
-   every setting.
+   every setting. This rule is the by-hand procedure's own (decision
+   0008); `levarestore` may send an older backup (decision 0009), at
+   the cost named there: the old counters and saved setpoint come back.
 4. **The first byte resets the controller.** Heating stops, a running
    program ends, cold mode is lost. While the bootloader runs, nothing
    regulates the boiler as far as we know: if the machine heats or
@@ -649,15 +687,16 @@ If the display shows the bootloader but the terminal shows nothing, type
 ### The transfer fails
 
 **With `levarestore`.** The tool ends with `partly written: the image
-may be stored in part.` The bootloader may have stored part of the
-image, and the firmware may show factory defaults until the next
-restore. That is expected here.
+may be stored in part. Run the same command again now (it asks for the
+yes again).` The bootloader may have stored part of the image, and the
+firmware may show factory defaults until the next restore. That is
+expected here.
 
 1. Do not reclaim the machine, and do not change settings by hand.
 2. Check on the ops panel that the release still holds for at least 15
    more minutes; if not, release again (step 2 of `levarestore`).
-3. Run the same command again now (step 3 of `levarestore`). It ends
-   with a read-back.
+3. Run the same command again now (step 3 of `levarestore`); it asks
+   for the yes again. It ends with a read-back.
 4. If it ends in `partly written` again, or the same failure keeps
    coming, restore the image by hand (below) and keep the messages.
 
@@ -699,10 +738,11 @@ defaults (firmware manual p. 234). The machine may then ask for its
 license key.
 
 1. Restore again, with the unedited image. With `levarestore`: run
-   its step 3 again; if you sent an edited image, send the fresh backup
-   of step 1 instead. By hand: run the whole procedure again from step
-   3, with `orig.hex` if you edited, otherwise `restore.hex`. The
-   bootloader does not live in the EEPROM, so it is still there.
+   the same command again (step 3); it asks for the yes again. If you
+   sent an edited image, send the fresh backup of step 1 instead. By
+   hand: run the whole procedure again from step 3, with `orig.hex` if
+   you edited, otherwise `restore.hex`. The bootloader does not live in
+   the EEPROM, so it is still there.
 2. If the second restore also ends in defaults: stop. Enter the license
    key at the machine, then the settings by hand, reading them from the
    backup: `levabak show "$D"/*_pre-restore.mcu.txt`. Keep the wire

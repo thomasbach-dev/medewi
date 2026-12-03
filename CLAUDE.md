@@ -82,9 +82,10 @@ local, gitignored `.envrc` — see the README's Configuration section.
   the restore costs: the controller resets, the machine is away for about
   a minute, and it comes back as after a power-on (it heats, cold mode is
   lost). A yes covers one run. With `--yes`, the address goes on the
-  command line (`--machine`). Until the tool has restored and read back
-  an image on the machine once, only the operator runs it, at a terminal
-  with the prompt, and agents do not use `--yes` against the machine.
+  command line (`--machine`). While the first run on the machine has
+  not been recorded, an agent does not run `levarestore` against the
+  machine and does not offer to: it gives the operator the command for
+  their own terminal, where the operator runs it with the prompt.
   As of 2026-12-02 that first run has not happened; a run against the
   simulator does not count. When it happens, it is recorded in
   [docs/machine-behaviour.md](docs/machine-behaviour.md), section
