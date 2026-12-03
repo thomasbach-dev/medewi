@@ -211,11 +211,12 @@ Exit code 1, unless it says otherwise below.
   run this again (it asks for the yes again).`** The machine comes back
   with its old settings after about a minute. Then run the same command
   again (step 3); it asks for the yes again. The tool prints the command
-  to run again below the message.
+  to run again below the message; with `--wire-log` it carries a new
+  file name, because the tool refuses a file that exists.
 - **`partly written: the image may be stored in part. Run the same
   command again now (it asks for the yes again). Do not reclaim, and do
   not change settings by hand.`** The tool prints the command to run
-  again below the message. See "The transfer fails" below.
+  again below the message (with `--wire-log`, under a new file name). See "The transfer fails" below.
 - **`sent, but not verified: ...`** The image was sent in full, but no
   good `MCm` came back in time. The message ends: `If the machine is
   back (display on, banner on port 23): medewictl reclaim, then
@@ -696,7 +697,8 @@ If the display shows the bootloader but the terminal shows nothing, type
 
 **With `levarestore`.** The tool ends with `partly written: the image
 may be stored in part. Run the same command again now (it asks for the
-yes again).` Below it the tool prints the command to run again. The
+yes again).` Below it the tool prints the command to run again (with `--wire-log`,
+under a new file name). The
 bootloader may have stored part of the image, and the
 firmware may show factory defaults until the next restore. That is
 expected here.

@@ -668,9 +668,71 @@ func TestRestoreResetOnly(t *testing.T) {
 // plain arguments alone.
 func TestRerunLine(t *testing.T) {
 	var b bytes.Buffer
-	rerunLine(&b, job{args: []string{"--machine", "127.0.0.1:2300", "my backups/x it's.mcm.hex", "", "a$b"}})
-	want := "  levarestore --machine 127.0.0.1:2300 'my backups/x it'\\''s.mcm.hex' '' 'a$b'\n"
+	rerunLine(&b, job{args: []string{"--machine", "127.0.0.1:2300", "my backups/x it's.mcm.hex", "", "a$b", "=x"}})
+	want := "  levarestore --machine 127.0.0.1:2300 'my backups/x it'\\''s.mcm.hex' '' 'a$b' '=x'\n"
 	if b.String() != want {
 		t.Errorf("got %q, want %q", b.String(), want)
+	}
+}
+
+// The wire log file exists after the run and the tool refuses an
+// existing one: the rerun line names a fresh file.
+func TestRerunLineWireLog(t *testing.T) {
+	d := t.TempDir()
+	note := "  (a new --wire-log name: the first file holds this run's log)\n"
+	cases := []struct {
+		name  string
+		exist []string
+		args  func(w string) []string
+		want  func(w string) string
+	}{
+		{
+			"space form",
+			[]string{"w.log"},
+			func(w string) []string { return []string{"--wire-log", w, "b.hex"} },
+			func(w string) string { return "  levarestore --wire-log " + w + "-2 b.hex\n" + note },
+		},
+		{
+			"next free",
+			[]string{"w.log", "w.log-2"},
+			func(w string) []string { return []string{"--wire-log", w, "b.hex"} },
+			func(w string) string { return "  levarestore --wire-log " + w + "-3 b.hex\n" + note },
+		},
+		{
+			"equals form",
+			[]string{"w.log"},
+			func(w string) []string { return []string{"--wire-log=" + w, "b.hex"} },
+			func(w string) string { return "  levarestore --wire-log=" + w + "-2 b.hex\n" + note },
+		},
+		{
+			"counts up from a suffix",
+			[]string{"w.log-2"},
+			func(w string) []string { return []string{"--wire-log", w + "-2", "b.hex"} },
+			func(w string) string { return "  levarestore --wire-log " + w + "-3 b.hex\n" + note },
+		},
+		{
+			"no wire log", nil,
+			func(string) []string { return []string{"b.hex"} },
+			func(string) string { return "  levarestore b.hex\n" },
+		},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sub := filepath.Join(d, strconv.Itoa(i))
+			if err := os.Mkdir(sub, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range c.exist {
+				if err := os.WriteFile(filepath.Join(sub, f), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := filepath.Join(sub, "w.log")
+			var b bytes.Buffer
+			rerunLine(&b, job{args: c.args(w)})
+			if b.String() != c.want(w) {
+				t.Errorf("got %q, want %q", b.String(), c.want(w))
+			}
+		})
 	}
 }

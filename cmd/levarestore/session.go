@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -303,19 +304,54 @@ func (l *wireLog) failed() error {
 }
 
 // rerunLine prints the command as it was given (without --yes: a rerun
-// asks again), each argument quoted where a shell needs it.
+// asks again), each argument quoted where a shell needs it. The wire log
+// exists after this run and the tool refuses an existing one, so the
+// line names a fresh file.
 func rerunLine(w io.Writer, j job) {
 	parts := []string{"levarestore"}
-	for _, a := range j.args {
-		parts = append(parts, shellQuote(a))
+	renamed := false
+	for i := 0; i < len(j.args); i++ {
+		a := j.args[i]
+		switch {
+		case a == "--wire-log" && i+1 < len(j.args):
+			i++
+			parts = append(parts, shellQuote(a), shellQuote(freshName(j.args[i])))
+			renamed = true
+		case strings.HasPrefix(a, "--wire-log="):
+			parts = append(parts, shellQuote("--wire-log="+freshName(strings.TrimPrefix(a, "--wire-log="))))
+			renamed = true
+		default:
+			parts = append(parts, shellQuote(a))
+		}
 	}
 	_, _ = fmt.Fprintf(w, "  %s\n", strings.Join(parts, " "))
+	if renamed {
+		_, _ = fmt.Fprintln(w, "  (a new --wire-log name: the first file holds this run's log)")
+	}
+}
+
+// freshName appends -2 to path, then -3, ... until no such file exists.
+// A path that already ends in -N counts up from N+1 instead.
+func freshName(path string) string {
+	base, n := path, 2
+	if i := strings.LastIndex(path, "-"); i >= 0 {
+		if v, err := strconv.Atoi(path[i+1:]); err == nil && v >= 0 {
+			base, n = path[:i], v+1
+		}
+	}
+	for {
+		name := base + "-" + strconv.Itoa(n)
+		if _, err := os.Lstat(name); err != nil {
+			return name
+		}
+		n++
+	}
 }
 
 // shellQuote leaves plain arguments as they are and puts anything else
 // in single quotes.
 func shellQuote(a string) string {
-	plain := a != ""
+	plain := a != "" && a[0] != '=' // zsh expands a leading =
 	for _, r := range a {
 		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
 		if !letter && !strings.ContainsRune("-_./:=@%+,", r) {
