@@ -123,6 +123,7 @@ func TestUsage(t *testing.T) {
 		{"no machine address", nil, []string{p}},
 		{"machine without port", nil, []string{"--machine", "127.0.0.1", p}},
 		{"bad span", nil, []string{"--machine", addr, "--timeout", "soon", p}},
+		{"bootloader without port", nil, []string{"--machine", addr, "--bootloader", "127.0.0.1", p}},
 		{"zero span", nil, []string{"--machine", addr, "--timeout", "0", p}},
 		{"bad span with env address", map[string]string{"MEDEWI_MACHINE_ADDR": addr}, []string{"--timeout", "5y", p}},
 	}
@@ -302,16 +303,52 @@ func TestConfirm(t *testing.T) {
 	}
 }
 
-// blockingTTY never answers.
-type blockingTTY struct{ fakeTTY }
+// blockingTTY answers nothing until release is closed.
+type blockingTTY struct {
+	fakeTTY
+	release chan struct{}
+}
 
-func (b *blockingTTY) Read([]byte) (int, error) { select {} }
+func (b *blockingTTY) Read([]byte) (int, error) {
+	<-b.release
+	return 0, io.EOF
+}
+
+// cancelTTY answers "restore" and cancels the run's context while it does,
+// as an interrupt that races with the answer.
+type cancelTTY struct {
+	fakeTTY
+	cancel context.CancelFunc
+}
+
+func (c *cancelTTY) Read(p []byte) (int, error) {
+	c.cancel()
+	return copy(p, "restore\n"), nil
+}
+
+func TestInterruptWithAnswer(t *testing.T) {
+	p := mcmFile(t, stem+".mcm.hex", image())
+	h := newHarness()
+	e := h.env()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.tty = func() (io.ReadWriteCloser, error) { return &cancelTTY{cancel: cancel}, nil }
+	code := run(ctx, []string{"--machine", addr, p}, e)
+	if code != 1 || len(h.jobs) != 0 {
+		t.Errorf("exit %d, session called %d times", code, len(h.jobs))
+	}
+	if !strings.Contains(h.stderr.String(), "interrupted: nothing was sent") {
+		t.Errorf("stderr %q", h.stderr.String())
+	}
+}
 
 func TestInterruptAtPrompt(t *testing.T) {
 	p := mcmFile(t, stem+".mcm.hex", image())
 	h := newHarness()
 	e := h.env()
-	e.tty = func() (io.ReadWriteCloser, error) { return &blockingTTY{}, nil }
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	e.tty = func() (io.ReadWriteCloser, error) { return &blockingTTY{release: release}, nil }
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	code := run(ctx, []string{"--machine", addr, p}, e)
@@ -376,6 +413,46 @@ func TestFirmwareFlag(t *testing.T) {
 	}
 	if !strings.Contains(h.stdout.String(), "(check: ok, firmware 3.2)") {
 		t.Errorf("summary %q", h.stdout.String())
+	}
+}
+
+func TestFirmwareMismatch(t *testing.T) {
+	p := mcmFile(t, stem+".mcm.hex", image())
+	h := newHarness()
+	h.answer("restore\n")
+	code := h.run("--machine", addr, "--firmware", "3.1", p)
+	if code != 2 || h.stdout.Len() != 0 || h.ttyOpened || len(h.jobs) != 0 {
+		t.Errorf("exit %d, stdout %q, tty opened %v, jobs %d", code, h.stdout.String(), h.ttyOpened, len(h.jobs))
+	}
+	if s := h.stderr.String(); !strings.Contains(s, "3.1") || !strings.Contains(s, "3.2") || !strings.Contains(s, "--firmware") {
+		t.Errorf("stderr %q", s)
+	}
+
+	h = newHarness()
+	if code := h.run("--yes", "--machine", addr, "--firmware", "3.2", p); code != 0 || len(h.jobs) != 1 {
+		t.Errorf("same version: exit %d, jobs %d; stderr %q", code, len(h.jobs), h.stderr.String())
+	}
+}
+
+func TestCrossCheckNote(t *testing.T) {
+	const note = "levarestore: no MCu file next to it: the settings were not cross-checked\n"
+	h := newHarness()
+	if code := h.run("--yes", "--machine", addr, mcmFile(t, stem+".mcm.hex", image())); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.stderr.String())
+	}
+	if s := h.stderr.String(); s != note {
+		t.Errorf("lone MCm: stderr %q, want %q", s, note)
+	}
+
+	d := t.TempDir()
+	writeFile(t, d, stem+".mcu.txt", lines(backuptest.ValidMCu()))
+	writeFile(t, d, stem+".mcm.hex", backup.EncodeMCm(image(), false))
+	h = newHarness()
+	if code := h.run("--yes", "--machine", addr, d); code != 0 {
+		t.Fatalf("pair: exit %d: %s", code, h.stderr.String())
+	}
+	if s := h.stderr.String(); s != "" {
+		t.Errorf("pair: stderr %q", s)
 	}
 }
 

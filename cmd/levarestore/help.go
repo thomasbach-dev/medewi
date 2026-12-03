@@ -19,7 +19,8 @@ before the barista has said yes.
 BACKUP is resolved like levabak's arguments: a *.mcm.hex file, a pair or
 a directory. It must give exactly one backup with an MCm file. A paired
 MCu file is checked against the image too. The firmware version comes
-from the file name, or from --firmware.
+from the file name; --firmware gives it for a file whose name has no
+version, and a --firmware that differs from the name's is refused.
 
 What a restore costs:
 `

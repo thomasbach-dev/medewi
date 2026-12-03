@@ -139,7 +139,7 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 	fs.StringVar(&o.bootloader, "bootloader", "", "the bootloader's address `HOST:PORT` (default: the host of --machine, port "+bootloaderPort+")")
 	fs.StringVar(&timeout, "timeout", timeout, "how long the firmware may take to come back and answer MCm, a systemd.time `SPAN`")
 	fs.StringVar(&o.wireLog, "wire-log", "", "write every chunk of the bootloader session to `FILE` (must not exist; mode 0600; holds the license key)")
-	fs.StringVar(&o.firmware, "firmware", "", "firmware version `V`, overriding the one in the file name")
+	fs.StringVar(&o.firmware, "firmware", "", "firmware version `V`, for a file whose name has no version (a different one than the name's is refused)")
 	fs.BoolVar(&o.yes, "yes", false, "answer the prompt: the barista has said yes to this run (needs --machine on the command line)")
 	help := fs.Bool("help", false, "print this help and exit")
 	if err := fs.Parse(args); err != nil {
@@ -165,6 +165,8 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 	}
 	if o.bootloader == "" {
 		o.bootloader = net.JoinHostPort(host, bootloaderPort)
+	} else if _, _, err := net.SplitHostPort(o.bootloader); err != nil {
+		return o, fail(e.stderr, 2, "--bootloader %q: %v", o.bootloader, err), true
 	}
 	o.timeout, err = systime.ParseSpan(timeout)
 	if err != nil {
@@ -183,7 +185,11 @@ func loadImage(o opts, stderr io.Writer) (img []byte, fw, src string, code int) 
 	if err != nil {
 		return nil, "", "", fail(stderr, 1, "%v", err)
 	}
+	lone := len(bks) == 1 && bks[0].MCuPath == ""
 	for _, n := range notes {
+		if lone && n == "unpaired "+string(backup.KindMCm)+" file "+bks[0].MCmPath {
+			continue // said below in plain words
+		}
 		warn(stderr, "%s", n)
 	}
 	if len(bks) != 1 {
@@ -197,8 +203,11 @@ func loadImage(o opts, stderr io.Writer) (img []byte, fw, src string, code int) 
 		return nil, "", "", fail(stderr, 1, "%v", err)
 	}
 	fw = b.Firmware
-	if o.firmware != "" {
+	switch {
+	case fw == "":
 		fw = o.firmware
+	case o.firmware != "" && o.firmware != fw:
+		return nil, "", "", fail(stderr, 2, "--firmware %s, but the file name says firmware %s; --firmware is only for a file whose name has no version", o.firmware, fw)
 	}
 	if fw == "" {
 		return nil, "", "", fail(stderr, 1, "%s: no firmware version in the file name; give it with --firmware", filepath.Base(b.MCmPath))
@@ -220,6 +229,9 @@ func loadImage(o opts, stderr io.Writer) (img []byte, fw, src string, code int) 
 	}
 	if n := len(b.MCm.Image); n != imageSize {
 		return nil, "", "", fail(stderr, 1, "%s: the image has %d bytes, want %d: not restored", filepath.Base(b.MCmPath), n, imageSize)
+	}
+	if lone {
+		warn(stderr, "no MCu file next to it: the settings were not cross-checked")
 	}
 	return b.MCm.Image, fw, b.MCmPath, 0
 }
@@ -261,6 +273,9 @@ func confirm(ctx context.Context, e env) int {
 		if strings.TrimSpace(line) != confirmWord {
 			return fail(e.stderr, 1, "not confirmed: nothing was sent")
 		}
+	}
+	if ctx.Err() != nil { // an interrupt that came with the answer
+		return fail(e.stderr, 1, "interrupted: nothing was sent")
 	}
 	return 0
 }
