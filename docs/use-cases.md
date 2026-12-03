@@ -118,8 +118,10 @@ known EEPROM entries, checks a backup for damage and diffs two backups.
 It also decodes the curves of the flow and the pressure test from the
 EEPROM, so a diff of two backups shows how the pump curves changed.
 `levabak write` makes a new image file with edited entries and a fixed
-checksum; nothing puts such a file on the machine yet (decision 0007).
-`medewictl backup` still only fetches the files.
+checksum. `levarestore` sends a stored image to the machine's
+bootloader and reads it back
+([decision 0009](decisions/0009-bootloader-access.md)); it has not yet
+run on the machine. `medewictl backup` still only fetches the files.
 
 ## UC12: Machine tuning
 
@@ -160,8 +162,10 @@ the machine. How they get there:
 - Live in-shot control stays on the machine (rotary encoder = pressure,
   click = stop brew). The software never touches a running shot.
 - The default path never forces data entry (anti-goal: mandatory science).
-- No medewi software may ever connect to the leva! bootloader port
-  (2323): the first byte sent to it resets the controller. The one
-  exception is a person restoring a fresh backup, unedited or edited with `levabak write --set`, by
-  [runbooks/eeprom-restore.md](runbooks/eeprom-restore.md)
-  ([decision 0008](decisions/0008-manual-restore-probe.md)).
+- Bytes go to the leva! bootloader port (2323) only through
+  `bootloader.Restore`, called by `levarestore`
+  ([decision 0009](decisions/0009-bootloader-access.md)): the first byte
+  sent there resets the controller, so each restore needs the barista's
+  yes. Nothing else in medewi connects there. The restore by hand in
+  [runbooks/eeprom-restore.md](runbooks/eeprom-restore.md) stays as the
+  fallback ([decision 0008](decisions/0008-manual-restore-probe.md)).

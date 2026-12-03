@@ -548,8 +548,9 @@ restored an unedited backup (decision 0008, #83). The second, on the
 operator's decision the same evening, restored an image with one
 change made by `levabak write --set`. The wire logs stay in `private/`.
 The dialogue and the timing were the same in both; the numbers below
-are from the first. The rule stands: no medewi code and no agent
-connects to this port.
+are from the first. At the time the rule was that no medewi code and
+no agent connects to this port; since
+[decision 0009](decisions/0009-bootloader-access.md), `levarestore` may.
 
 Five more sessions on 2026-12-01, by the barista with the same tools,
 on the operator's word (decision 0008, amended). In order: (1) a silent

@@ -8,7 +8,9 @@ hand, and medewi drives the machine accordingly.
 **Status: phase 2 (daemon).** Protocol library (`leva/`), machine
 simulator (`cmd/levasim`), conformance suite (`conformance/`), capture
 tooling (`cmd/levacap`), the always-on daemon `medewid` with its client
-`medewictl`, the log decoder `levalog` and the offline settings-backup reader `levabak`. The only writes to the machine are the power toggles.
+`medewictl`, the log decoder `levalog`, the offline settings-backup reader `levabak`
+and `levarestore`, which puts a backup's EEPROM image back on the machine. The only
+writes to the machine are the power toggles and that restore.
 
 ## Documentation
 
@@ -20,8 +22,9 @@ tooling (`cmd/levacap`), the always-on daemon `medewid` with its client
   conformance runs, firmware-flash gate; release the machine from medewid
   first with `medewictl release`)
 - [Troubleshooting a lost connection](docs/runbooks/troubleshoot-connection.md)
-- [Restoring a backup by hand, unedited or edited](docs/runbooks/eeprom-restore.md)
-  (the one allowed contact with the bootloader port; decision 0008)
+- [Restoring a backup](docs/runbooks/eeprom-restore.md) with `levarestore`,
+  or by hand as the fallback (bytes reach the bootloader port only through
+  `levarestore`; [decision 0009](docs/decisions/0009-bootloader-access.md))
 - [CLI conventions](docs/cli-conventions.md) (GNU-style `--long` options,
   `--since`/`--until`, `systemd.time(7)` times, exit codes)
 
@@ -30,7 +33,8 @@ tooling (`cmd/levacap`), the always-on daemon `medewid` with its client
 Instance settings come from two environment variables; neither is checked in:
 
 - `MEDEWI_MACHINE_ADDR` — `host:port` of the machine's leva! text interface
-  (port 23; port 2323 is refused everywhere).
+  (port 23; the tools refuse port 2323 here, and `levarestore` takes the
+  bootloader's address from this host).
 - `MEDEWI_XML_PATH` — path to your local copy of the firmware release's
   Status-Monitor XML (vendor content, never committed).
 
@@ -243,9 +247,29 @@ works); the release survives a daemon restart and ends by itself, or with
 `<ts>` looks like `2026-11-03T041500Z` and `<fw>` is the firmware version;
 `--note` adds `<note>`. A damaged MCu dump is refused. Read the files with
 `levabak check|show|diff DIR` (offline; `levabak --help`; `levabak write`
-makes an edited image file, which nothing sends to the machine yet). The files contain
+makes an edited image file). The files contain
 the license key: they are written `0600` and must never be committed. If the
 `mcm` dump fails, the `mcu` file already written stays in `DIR`.
+
+`levarestore BACKUP` puts a backup's EEPROM image back on the machine:
+it checks the file as `levabak check` does, sends the image to the
+bootloader and reads it back with `MCm`
+([decision 0009](docs/decisions/0009-bootloader-access.md)). The
+controller resets, and the machine comes back as after a power-on, so
+each run needs the barista's yes: the tool asks on the terminal. It
+needs the machine released from medewid:
+
+```sh
+MACHINE=machine.example:23
+SRC=$(ls private/backups/*_pre-restore.mcm.hex | tail -1)
+medewictl release --until=+1h
+levarestore --machine "$MACHINE" "$SRC"
+medewictl reclaim
+```
+
+The procedure, and what to do when a run fails, is in
+[docs/runbooks/eeprom-restore.md](docs/runbooks/eeprom-restore.md);
+`levarestore --help` has the outcomes.
 
 ### Local trial run without TLS
 
@@ -295,7 +319,7 @@ and under `$MEDEWID_URL/api/brews`; counters are at `$MEDEWID_URL/metrics`.
 ```sh
 nix develop                   # Go toolchain, linters
 go test ./...                 # unit + conformance against the simulator
-nix build .#levasim           # also .#levacap, .#levalog, .#levabak, .#medewid, .#medewictl
+nix build .#levasim           # also .#levacap, .#levalog, .#levabak, .#levarestore, .#medewid, .#medewictl
 go run ./cmd/levasim --fixtures testdata/fixtures/synthetic
 ```
 

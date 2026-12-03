@@ -16,11 +16,13 @@ Below, `levacap ...` means `go run ./cmd/levacap ...`.
    Nothing else; in particular never the display protocol's button codes
    (`MC` + a raw byte), which press keys on the machine. Do not type extra commands by
    hand on port 23 during a capture.
-2. **Never touch port 2323.** It is the bootloader; the first byte sent there
-   resets the controller into flashing mode. `levacap` and the library refuse
-   it in code; do not work around that, and do not probe it with `nc` either.
-   (The one exception has its own runbook and is no part of a capture:
-   [eeprom-restore.md](eeprom-restore.md).)
+2. **Leave port 2323 alone during a capture.** It is the bootloader; the
+   first byte sent there resets the controller into flashing mode. Bytes go
+   there only through `bootloader.Restore`, called by `levarestore`
+   ([decision 0009](../decisions/0009-bootloader-access.md)). `levacap` and
+   the library refuse the port in code; do not work around that, and do not
+   probe it with `nc` either. A restore has its own runbook and is no part
+   of a capture: [eeprom-restore.md](eeprom-restore.md).
 3. **Real `MCu` and `MCm` dumps are settings backups.** The license key is
    embedded (in `MCm` as hex bytes split across records; Intel-HEX redaction
    is infeasible because it breaks record checksums). Store them in the
