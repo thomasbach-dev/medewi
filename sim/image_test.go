@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thomasbach-dev/medewi/backup"
 )
@@ -189,6 +190,37 @@ func TestMCmBeforeWrite(t *testing.T) {
 			t.Fatalf("got %q, want %q", got, w)
 		}
 	}
+}
+
+func TestMCmImageHook(t *testing.T) {
+	a, b := testImage(0x5A), testImage(0x33)
+	seen := 0
+	h, boot, main := bootAndMain(t, Config{
+		Responses: imageResp(a),
+		MCmImage: func(img []byte) []byte {
+			seen++
+			img[0x0200] ^= 0xFF
+			return img
+		},
+	})
+	enterWaiting(t, h, boot, main)
+	if err := sendImage(t, h, boot, hexText(b)); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	expectBytes(t, main, promptText+"C"+acks(92))
+	_ = boot.Close()
+	h.waitFor(t, "firmware starting", lineIs(lineStarting))
+	h.advance(t, 400*time.Millisecond)
+	expectBytes(t, main, pongGreeting)
+	sendBytes(t, main, "MCm\r\n")
+	want := append([]byte(nil), b...)
+	want[0x0200] ^= 0xFF
+	expectBytes(t, main, string(hexText(want)))
+	expectSilence(t, main)
+	if seen != 1 {
+		t.Fatalf("hook ran %d times, want 1", seen)
+	}
+	expectImage(t, h, b)
 }
 
 func TestMCmAfterWrite(t *testing.T) {
