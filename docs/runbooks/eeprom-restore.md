@@ -144,7 +144,7 @@ is sent. Then:
 
 ```
 banner seen (firmware 3.2), entering the bootloader
-sending 91 blocks
+will send 91 blocks
 sent
 firmware is back, reading MCm
 read-back: identical to the image sent
@@ -167,9 +167,10 @@ Exit code 1, unless it says otherwise below.
 - **Refused before the prompt** (`damaged: not restored`, `no firmware
   version in the file name; give it with --firmware`, `found 2
   backups, want exactly one`): nothing was sent. Pick another image or
-  fix the argument. `--firmware V` gives the version only for a file
-  whose name has none; a `--firmware` that differs from the name's is
-  refused with exit 2.
+  fix the argument. For a damaged pair the last line is `Take the
+  newest backup that "levabak check" calls ok.` `--firmware V` gives
+  the version only for a file whose name has none; a `--firmware` that
+  differs from the name's is refused with exit 2.
 - **`not confirmed: nothing was sent`**: the answer was not `restore`.
   Nothing happened.
 - **`not started: nothing was sent.`** The controller was not touched.
@@ -182,6 +183,9 @@ Exit code 1, unless it says otherwise below.
     the firmware the machine runs now.
   - Anything else (no banner, no connection): check the network and
     the machine, then run step 3 again.
+  - `bootloader: no idle banner` twice in a row: the firmware may not
+    show its normal banner (for example after a factory reset). Restore
+    by hand, with the fallback procedure (the second part).
 - **`reset only: the controller was reset, nothing was written. You can
   run this again.`** The machine comes back with its old settings
   after about a minute. Run step 3 again.
@@ -189,18 +193,23 @@ Exit code 1, unless it says otherwise below.
   command again now. Do not reclaim, and do not change settings by
   hand.`** See "The transfer fails" below.
 - **`sent, but not verified: ...`** The image was sent in full, but no
-  good `MCm` came back in time. If the machine is not back, see "The
-  controller does not come back". If it is: go on with step 5 and look
+  good `MCm` came back in time. The message ends: `If the machine is
+  back (display on, banner on port 23): medewictl reclaim, then
+  medewictl backup and levabak diff against the image. If it is not
+  back: docs/runbooks/eeprom-restore.md, "The controller does not come
+  back after closing".` If it is back, that is step 5: do it and look
   at the diff there.
 - **`read-back: differs from the image sent`**, then one row per
-  differing entry (`sent ..., read ...`), and `If more than counters
-  differ, run the same command again.` If only counters differ, the
-  restore is fine. Otherwise run step 3 again. If it differs again,
-  restore the same image by hand (the second part) and note the rows.
+  differing entry (`sent ..., read ...`), and `A difference in
+  counters only is fine. If more than counters differ, run the same
+  command again.` If only counters differ, the restore is fine.
+  Otherwise run step 3 again. If it differs again, restore the same
+  image by hand (the second part) and note the rows.
 
-Exit code 2 is wrong usage: a missing argument, no terminal to ask on
-without `--yes`, or `--yes` without `--machine` on the command line.
-Nothing was sent.
+Exit code 2 is wrong usage: a missing argument, a wrong address (port
+2323 as `--machine`, or a `--bootloader` that is not on the machine's
+host), no terminal to ask on without `--yes`, or `--yes` without
+`--machine` on the command line. Nothing was sent.
 
 ### 5. Reclaim, back up, compare
 
@@ -230,8 +239,8 @@ Expected: `check` says `ok`; `diff` shows no `setting` row, and
 > As of 2026-12-02 that first run has not happened. When it happens, it
 > is recorded in `docs/machine-behaviour.md`, section "Bootloader port
 > (2323)", and the same change removes this condition from `CLAUDE.md`.
-> A run against the simulator does not count.
-> The operator will do that first run like this:
+> A run against the simulator does not count. The operator will do that
+> first run like this:
 >
 > - Send the fresh, unedited backup of step 1, so that no setting
 >   changes.
@@ -260,9 +269,10 @@ Expected: `check` says `ok`; `diff` shows no `setting` row, and
 > run the command again, and if that does not help, restore the same
 > image by hand (the second part), which waits 30 s before it closes.
 > Note the finding, and keep the wire log and the notes: it would mean
-> that closing right after the last acknowledgement is not enough. The answers go into `docs/machine-behaviour.md` after a review
-> like a capture's ([capture-session.md](capture-session.md),
-> "Sanitization gate").
+> that closing right after the last acknowledgement is not enough. The
+> answers go into `docs/machine-behaviour.md` after a review like a
+> capture's ([capture-session.md](capture-session.md), "Sanitization
+> gate").
 
 ## By hand (fallback)
 

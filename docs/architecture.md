@@ -59,8 +59,8 @@ flowchart LR
   shares the serial line with the main port, shows the menu, and takes
   an `e` transfer by XMODEM into an image that `MCm` then returns. This
   lets the restore client and `levarestore` be developed and tested
-  without the machine. It is off by
-  default, and the tripwire stays on its own port.
+  without the machine. It is off by default, and the tripwire stays on
+  its own port.
 - **Daemon** — exactly one daemon owns machine and data. It captures every
   shot into the database (the firmware itself stores no curves), executes
   recipes ("make the machine ready for coffee X / drink Y" = select
@@ -163,11 +163,11 @@ a truncated kind naming the cause (`truncated-lost`, `truncated-released`,
   ([decision 0009](decisions/0009-bootloader-access.md)).
 - `cmd/levarestore` — `levarestore BACKUP`: checks a backup as
   `levabak check` does (with the `.mcu.txt` next to the `.mcm.hex`, if
-  there is one, for the cross-check), prints what the restore costs and asks for the
-  barista's yes (on the terminal, or `--yes` for a caller that already
-  has it), runs `bootloader.Restore`, then reads the image back with
-  `MCm` on port 23 and compares it byte for byte. Installed on brewhost
-  by the module; the procedure is
+  there is one, for the cross-check), prints what the restore costs and
+  asks for the barista's yes (on the terminal, or `--yes` for a caller
+  that already has it), runs `bootloader.Restore`, then reads the image
+  back with `MCm` on port 23 and compares it byte for byte. Installed on
+  brewhost by the module; the procedure is
   [runbooks/eeprom-restore.md](runbooks/eeprom-restore.md).
 - `cmd/levalog` — `levalog fields`, `runs`, `events` (with `--every`) and
   `summary` over `logview`, installed on brewhost by the module.

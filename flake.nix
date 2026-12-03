@@ -164,12 +164,13 @@
             '';
       };
 
-      # `levalog`, `levabak` and `levarestore` in the dev shell always run the working tree's code: it
-      # builds ./cmd/levalog from the repo root into a cache, then execs it
-      # with the caller's arguments and working directory. The cache is
-      # keyed on the repo path, so worktrees do not overwrite each other's
-      # binary, and the build goes to a temporary file moved into place, so
-      # a concurrent call never execs a half-written one.
+      # `levalog`, `levabak` and `levarestore` in the dev shell always run
+      # the working tree's code: it builds ./cmd/levalog from the repo root
+      # into a cache, then execs it with the caller's arguments and working
+      # directory. The cache is keyed on the repo path, so worktrees do not
+      # overwrite each other's binary, and the build goes to a temporary
+      # file moved into place, so a concurrent call never execs a
+      # half-written one.
       devShells.${system}.default =
         let
           devWrapper = name: pkgs.writeShellScriptBin name ''

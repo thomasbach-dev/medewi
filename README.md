@@ -8,9 +8,10 @@ hand, and medewi drives the machine accordingly.
 **Status: phase 2 (daemon).** Protocol library (`leva/`), machine
 simulator (`cmd/levasim`), conformance suite (`conformance/`), capture
 tooling (`cmd/levacap`), the always-on daemon `medewid` with its client
-`medewictl`, the log decoder `levalog`, the offline settings-backup reader `levabak`
-and `levarestore`, which puts a backup's EEPROM image back on the machine. The only
-writes to the machine are the power toggles and that restore.
+`medewictl`, the log decoder `levalog`, the offline settings-backup
+reader `levabak` and `levarestore`, which puts a backup's EEPROM image
+back on the machine. The only writes to the machine are the power
+toggles and that restore.
 
 ## Documentation
 
