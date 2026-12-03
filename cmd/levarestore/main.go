@@ -29,6 +29,8 @@ const (
 	bootloaderPort = "2323"
 	imageSize      = bootloader.ImageSize
 	confirmWord    = "restore"
+	mcmSuffix      = ".mcm.hex"
+	mcuSuffix      = ".mcu.txt"
 )
 
 // env is what the command takes from outside, so tests can replace it.
@@ -130,7 +132,8 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 	fs := pflag.NewFlagSet("levarestore", pflag.ContinueOnError)
 	fs.SetOutput(e.stderr)
 	timeout := "90s"
-	fs.StringVar(&o.machine, "machine", e.getenv(envMachine), "the machine's port-23 address `HOST:PORT`, for the read-back (env "+envMachine+")")
+	// No default from the environment here: the help would show its value.
+	fs.StringVar(&o.machine, "machine", "", "the machine's port-23 address `HOST:PORT`, for the read-back (default: the env var "+envMachine+")")
 	fs.StringVar(&o.bootloader, "bootloader", "", "the bootloader's address `HOST:PORT` (default: the host of --machine, port "+bootloaderPort+")")
 	fs.StringVar(&timeout, "timeout", timeout, "how long the firmware may take to come back and answer MCm, a systemd.time `SPAN`")
 	fs.StringVar(&o.wireLog, "wire-log", "", "write every chunk of the bootloader session to `FILE` (must not exist; mode 0600; holds the license key)")
@@ -148,20 +151,34 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 		return o, fail(e.stderr, 2, "want exactly one BACKUP, got %d arguments (see levarestore --help)", fs.NArg()), true
 	}
 	o.backupArg = fs.Arg(0)
+	from := "--machine" // where the machine's address comes from
+	if !fs.Changed("machine") {
+		o.machine, from = e.getenv(envMachine), envMachine
+	}
 	if o.machine == "" {
 		return o, fail(e.stderr, 2, "no machine address: pass --machine HOST:PORT or set %s", envMachine), true
 	}
 	if o.yes && !fs.Changed("machine") {
 		return o, fail(e.stderr, 2, "--yes needs --machine on the command line; the address from %s is not taken without a prompt", envMachine), true
 	}
-	host, _, err := net.SplitHostPort(o.machine)
+	host, port, err := net.SplitHostPort(o.machine)
 	if err != nil {
-		return o, fail(e.stderr, 2, "--machine %q: %v", o.machine, err), true
+		return o, fail(e.stderr, 2, "%s %q: %v", from, o.machine, err), true
+	}
+	if port == bootloaderPort {
+		return o, fail(e.stderr, 2, "%s %q: that is the bootloader port; give the port-23 address", from, o.machine), true
 	}
 	if o.bootloader == "" {
 		o.bootloader = net.JoinHostPort(host, bootloaderPort)
-	} else if _, _, err := net.SplitHostPort(o.bootloader); err != nil {
+	}
+	bhost, _, err := net.SplitHostPort(o.bootloader)
+	switch {
+	case err != nil:
 		return o, fail(e.stderr, 2, "--bootloader %q: %v", o.bootloader, err), true
+	case o.bootloader == o.machine:
+		return o, fail(e.stderr, 2, "--bootloader %q is the machine's port-23 address; give the bootloader's address", o.bootloader), true
+	case !strings.EqualFold(bhost, host):
+		return o, fail(e.stderr, 2, "--bootloader %q: its host is not the machine's host %q; both ports are on the machine", o.bootloader, host), true
 	}
 	o.timeout, err = systime.ParseSpan(timeout)
 	if err != nil {
@@ -179,6 +196,13 @@ func loadImage(o opts, stderr io.Writer) (img []byte, fw, src string, code int) 
 	bks, notes, err := backup.Resolve([]string{o.backupArg})
 	if err != nil {
 		return nil, "", "", fail(stderr, 1, "%v", err)
+	}
+	unpaired := "" // an MCu file next to a lone MCm file that does not pair with it
+	if len(bks) == 1 && bks[0].MCuPath == "" {
+		bks, notes, unpaired, err = withSibling(bks, notes)
+		if err != nil {
+			return nil, "", "", fail(stderr, 1, "%v", err)
+		}
 	}
 	lone := len(bks) == 1 && bks[0].MCuPath == ""
 	for _, n := range notes {
@@ -220,15 +244,45 @@ func loadImage(o opts, stderr io.Writer) (img []byte, fw, src string, code int) 
 			}
 			warn(stderr, "%s:%s %s: %s", name, line, p.Kind, p.Text)
 		}
-		return nil, "", "", fail(stderr, 1, "%s: damaged: not restored", name)
+		if b.MCu == nil {
+			return nil, "", "", fail(stderr, 1, "%s: damaged: not restored", name)
+		}
+		warn(stderr, "%s: damaged: not restored", name)
+		return nil, "", "", fail(stderr, 1, "Take the newest backup that \"levabak check\" calls ok.")
 	}
 	if n := len(b.MCm.Image); n != imageSize {
 		return nil, "", "", fail(stderr, 1, "%s: the image has %d bytes, want %d: not restored", filepath.Base(b.MCmPath), n, imageSize)
 	}
-	if lone {
+	switch {
+	case lone && unpaired != "":
+		warn(stderr, "%s is next to it, but the names are not backup names, so the two do not pair: the settings were not cross-checked", filepath.Base(unpaired))
+	case lone:
 		warn(stderr, "no MCu file next to it: the settings were not cross-checked")
 	}
 	return b.MCm.Image, fw, b.MCmPath, 0
+}
+
+// withSibling takes the MCu file next to a lone MCm file (the same stem,
+// ".mcu.txt"), if there is one, and resolves the two files again, so that
+// backup.Resolve pairs them by its own rules. When they do not pair, it
+// returns bks and notes as they were, and the MCu file's path as unpaired.
+func withSibling(bks []backup.Backup, notes []string) (_ []backup.Backup, _ []string, unpaired string, _ error) {
+	m := bks[0].MCmPath
+	if !strings.HasSuffix(m, mcmSuffix) {
+		return bks, notes, "", nil
+	}
+	u := strings.TrimSuffix(m, mcmSuffix) + mcuSuffix
+	if st, err := os.Stat(u); err != nil || !st.Mode().IsRegular() {
+		return bks, notes, "", nil
+	}
+	pb, pn, err := backup.Resolve([]string{m, u})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if len(pb) != 1 || pb[0].MCuPath != u || pb[0].MCmPath != m {
+		return bks, notes, u, nil
+	}
+	return pb, pn, "", nil
 }
 
 // summary prints what is restored where, and what it costs.

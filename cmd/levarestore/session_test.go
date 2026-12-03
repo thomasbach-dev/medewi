@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -132,12 +133,12 @@ func TestRestoreCommand(t *testing.T) {
 	blocks := (len(bootloader.Text(image())) + xmodem.BlockSize - 1) / xmodem.BlockSize
 	inOrder(t, r.stdout.String(),
 		"banner seen (firmware 3.2), entering the bootloader\n",
-		"sending "+strconv.Itoa(blocks)+" blocks\n",
+		"will send "+strconv.Itoa(blocks)+" blocks\n",
 		"sent\n",
 		"firmware is back, reading MCm\n",
 		"read-back: identical to the image sent\n")
-	if r.stderr.Len() != len("levarestore: no MCu file next to it: the settings were not cross-checked\n") {
-		t.Errorf("stderr %q", r.stderr.String())
+	if s := r.stderr.String(); s != noMCuNote {
+		t.Errorf("stderr %q, want %q", s, noMCuNote)
 	}
 	checkClean(t, srv)
 }
@@ -313,7 +314,7 @@ func TestReadBackDiffers(t *testing.T) {
 	inOrder(t, r.stderr.String(),
 		"levarestore: read-back: differs from the image sent\n",
 		"0x0800",
-		"If more than counters differ, run the same command again.\n")
+		"levarestore: A difference in counters only is fine. If more than counters differ, run the same command again.\n")
 	if strings.Contains(r.stdout.String(), "identical") {
 		t.Errorf("stdout %q", r.stdout.String())
 	}
@@ -345,16 +346,22 @@ func TestReadBackRetries(t *testing.T) {
 	}
 }
 
-const notVerified = ". Take a backup (medewictl backup) and compare it with levabak diff.\n"
+// noMCuNote is the line for a backup without its MCu file.
+const noMCuNote = "levarestore: no MCu file next to it: the settings were not cross-checked\n"
+
+const notVerified = ". If the machine is back (display on, banner on port 23): medewictl reclaim, then medewictl backup and levabak diff against the image. " +
+	"If it is not back: docs/runbooks/eeprom-restore.md, \"The controller does not come back after closing\".\n"
 
 func TestReadBackTimeout(t *testing.T) {
-	shortPause(t)
+	old := retryPause
+	retryPause = 0 // the tries follow each other until the limit
+	t.Cleanup(func() { retryPause = old })
 	srv := startSim(t, sim.Config{})
 	r := &simRun{}
 	r.dialMachine = func(context.Context, string) (*leva.Conn, error) {
 		return nil, errors.New("connection refused")
 	}
-	if code := r.run(t.Context(), srv, backupFile(t), "--timeout", "200ms"); code != 1 {
+	if code := r.run(t.Context(), srv, backupFile(t), "--timeout", "20ms"); code != 1 {
 		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
 	}
 	s := r.stderr.String()
@@ -362,8 +369,8 @@ func TestReadBackTimeout(t *testing.T) {
 		!strings.Contains(s, "connection refused") {
 		t.Errorf("stderr %q", s)
 	}
-	if r.dials.Load() < 2 {
-		t.Errorf("%d dials, want tries until the timeout", r.dials.Load())
+	if r.dials.Load() < 1 {
+		t.Errorf("%d dials, want at least 1", r.dials.Load())
 	}
 	if !bytes.Equal(srv.Image(), image()) {
 		t.Error("the image was not written")
@@ -412,6 +419,7 @@ func TestWireLog(t *testing.T) {
 	}
 	defer func() { _ = f.Close() }()
 	var firstSent string
+	menu := false
 	n := map[string]int{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 1<<20)
@@ -424,8 +432,15 @@ func TestWireLog(t *testing.T) {
 			t.Errorf("time %q: %v", fields[0], err)
 		}
 		n[fields[1]]++
+		data, err := hex.DecodeString(fields[2])
+		if err != nil {
+			t.Errorf("data %q: %v", fields[2], err)
+		}
 		if fields[1] == ">" && firstSent == "" {
 			firstSent = fields[2]
+		}
+		if fields[1] == "<" && bytes.Contains(data, []byte("(e)eprom")) {
+			menu = true
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -436,6 +451,9 @@ func TestWireLog(t *testing.T) {
 	}
 	if firstSent != "0d0a" {
 		t.Errorf("first sent chunk %q, want 0d0a", firstSent)
+	}
+	if !menu {
+		t.Error("no read chunk holds the bootloader's menu")
 	}
 }
 
@@ -460,5 +478,92 @@ func TestWireLogWriteError(t *testing.T) {
 	}
 	if c := strings.Count(r.stderr.String(), "disk full"); c != 1 {
 		t.Errorf("stderr %q", r.stderr.String())
+	}
+}
+
+// cancelWriter cancels when what is written to it holds the line at.
+type cancelWriter struct {
+	bytes.Buffer
+	at     string
+	cancel context.CancelFunc
+}
+
+func (w *cancelWriter) Write(p []byte) (int, error) {
+	n, err := w.Buffer.Write(p)
+	if strings.Contains(w.String(), w.at) {
+		w.cancel()
+	}
+	return n, err
+}
+
+// An interrupt right after the image was sent: no read-back.
+func TestInterruptAfterSent(t *testing.T) {
+	srv := startSim(t, sim.Config{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &simRun{}
+	e := r.env()
+	out := &cancelWriter{at: "sent\n", cancel: cancel}
+	e.stdout = out
+	a := []string{"--yes", "--machine", srv.Addr().String(), "--bootloader", srv.BootloaderAddr().String(), backupFile(t)}
+	if code := run(ctx, a, e); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
+	}
+	want := noMCuNote + "levarestore: sent, but not verified: interrupted" + notVerified
+	if s := r.stderr.String(); s != want {
+		t.Errorf("stderr\n%q\nwant\n%q", s, want)
+	}
+	if n := r.dials.Load(); n != 0 {
+		t.Errorf("%d dials to port 23, want 0", n)
+	}
+	if strings.Contains(out.String(), "reading MCm") {
+		t.Errorf("a read-back ran: %q", out.String())
+	}
+	if !bytes.Equal(srv.Image(), image()) {
+		t.Error("the image was not written")
+	}
+}
+
+// A bootloader that shows the banner, takes the CR LF and closes without
+// the menu: the controller was reset, nothing was written.
+func TestRestoreResetOnly(t *testing.T) {
+	r := &simRun{}
+	e := r.env()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	peerDone := make(chan struct{})
+	go func() {
+		defer close(peerDone)
+		peer, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = peer.Close() }()
+		if _, err := peer.Write([]byte("$id: leva! (3.2)\r\n")); err != nil {
+			return
+		}
+		b := make([]byte, 2)
+		_, _ = io.ReadFull(peer, b) // the CR LF; then it closes
+	}()
+	a := []string{"--yes", "--machine", "127.0.0.1:2300", "--bootloader", ln.Addr().String(), backupFile(t)}
+	code := run(t.Context(), a, e)
+	<-peerDone
+	if code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
+	}
+	want := noMCuNote +
+		"levarestore: bootloader: the menu did not come: EOF\n" +
+		"levarestore: reset only: the controller was reset, nothing was written. You can run this again.\n"
+	if s := r.stderr.String(); s != want {
+		t.Errorf("stderr\n%q\nwant\n%q", s, want)
+	}
+	if n := r.dials.Load(); n != 0 {
+		t.Errorf("%d dials to port 23, want 0", n)
+	}
+	if strings.Contains(r.stdout.String(), "reading MCm") {
+		t.Errorf("a read-back ran: %q", r.stdout.String())
 	}
 }

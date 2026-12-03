@@ -71,7 +71,7 @@ func sendImage(ctx context.Context, e env, j job, wl *wireLog) int {
 				return // Restore stops before the first byte
 			}
 			_, _ = fmt.Fprintf(e.stdout, "banner seen (firmware %s), entering the bootloader\n", seen)
-			_, _ = fmt.Fprintf(e.stdout, "sending %d blocks\n", blocks)
+			_, _ = fmt.Fprintf(e.stdout, "will send %d blocks\n", blocks)
 		},
 	})
 	cancel()
@@ -152,7 +152,8 @@ func readBack(ctx context.Context, e env, j job) int {
 }
 
 func unverified(stderr io.Writer, reason string) int {
-	return fail(stderr, 1, "sent, but not verified: %s. Take a backup (medewictl backup) and compare it with levabak diff.", reason)
+	return fail(stderr, 1, "sent, but not verified: %s. If the machine is back (display on, banner on port 23): medewictl reclaim, then medewictl backup and levabak diff against the image. "+
+		"If it is not back: docs/runbooks/eeprom-restore.md, \"The controller does not come back after closing\".", reason)
 }
 
 // readBacker takes one MCm dump per try.
@@ -219,7 +220,7 @@ func compare(e env, j job, got []byte) int {
 		}
 		_, _ = fmt.Fprintf(e.stderr, "  %s  sent %s, read %s%s\n", c.Key, c.A, c.B, note)
 	}
-	return fail(e.stderr, 1, "If more than counters differ, run the same command again.")
+	return fail(e.stderr, 1, "A difference in counters only is fine. If more than counters differ, run the same command again.")
 }
 
 // wireLog writes the chunks of the bootloader session to w, one line

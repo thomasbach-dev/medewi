@@ -16,11 +16,12 @@ bootloader and then reads it back with MCm to prove that it arrived. It
 refuses a backup that levabak check finds damaged, and it sends nothing
 before the barista has said yes.
 
-BACKUP is resolved like levabak's arguments: a *.mcm.hex file, a pair or
-a directory. It must give exactly one backup with an MCm file. A paired
-MCu file is checked against the image too. The firmware version comes
-from the file name; --firmware gives it for a file whose name has no
-version, and a --firmware that differs from the name's is refused.
+BACKUP is an *.mcm.hex file, or a directory that holds exactly one
+backup. For a file, the *.mcu.txt file next to it (the same name stem,
+named as medewictl backup names it) is checked against the image if it
+is there. A directory's MCu file is checked against its MCm file too. The firmware version comes from the
+file name; --firmware gives it for a file whose name has no version,
+and a --firmware that differs from the name's is refused.
 
 What a restore costs:
 `
@@ -54,9 +55,16 @@ If it fails, the message says how far it got:
                       the image. Run the same command again until the
                       read-back is identical. Do not use the machine
                       before that.
+  sent, but not verified
+                      the image was sent, but no good MCm came back in
+                      time. If the machine is back: medewictl reclaim,
+                      then medewictl backup and levabak diff against the
+                      image. If not: the runbook's section "The
+                      controller does not come back after closing".
   read-back differs   the image was sent, but MCm reads back other bytes.
-                      Run the same command again; if it differs again,
-                      follow the runbook.
+                      A difference in counters only is fine. If more
+                      than counters differ, run the same command again;
+                      if it differs again, follow the runbook.
 
 Flags:
 `

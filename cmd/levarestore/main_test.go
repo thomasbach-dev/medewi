@@ -116,16 +116,38 @@ func TestUsage(t *testing.T) {
 		name string
 		env  map[string]string
 		args []string
+		want string // a part of the message, if set
 	}{
-		{"unknown flag", nil, []string{"--machine", addr, "--frobnicate", p}},
-		{"no argument", nil, []string{"--machine", addr}},
-		{"two arguments", nil, []string{"--machine", addr, p, p}},
-		{"no machine address", nil, []string{p}},
-		{"machine without port", nil, []string{"--machine", "127.0.0.1", p}},
-		{"bad span", nil, []string{"--machine", addr, "--timeout", "soon", p}},
-		{"bootloader without port", nil, []string{"--machine", addr, "--bootloader", "127.0.0.1", p}},
-		{"zero span", nil, []string{"--machine", addr, "--timeout", "0", p}},
-		{"bad span with env address", map[string]string{"MEDEWI_MACHINE_ADDR": addr}, []string{"--timeout", "5y", p}},
+		{"unknown flag", nil, []string{"--machine", addr, "--frobnicate", p}, ""},
+		{"no argument", nil, []string{"--machine", addr}, ""},
+		{"two arguments", nil, []string{"--machine", addr, p, p}, ""},
+		{"no machine address", nil, []string{p}, ""},
+		{"machine without port", nil, []string{"--machine", "127.0.0.1", p}, ""},
+		{"bad span", nil, []string{"--machine", addr, "--timeout", "soon", p}, ""},
+		{"bootloader without port", nil, []string{"--machine", addr, "--bootloader", "127.0.0.1", p}, ""},
+		{"zero span", nil, []string{"--machine", addr, "--timeout", "0", p}, ""},
+		{"bad span with env address", map[string]string{"MEDEWI_MACHINE_ADDR": addr}, []string{"--timeout", "5y", p}, ""},
+		{
+			"machine on the bootloader port", nil,
+			[]string{"--machine", "127.0.0.1:2323", p},
+			"levarestore: --machine \"127.0.0.1:2323\": that is the bootloader port; give the port-23 address\n",
+		},
+		{
+			"env machine on the bootloader port",
+			map[string]string{"MEDEWI_MACHINE_ADDR": "127.0.0.1:2323"},
+			[]string{p},
+			"levarestore: MEDEWI_MACHINE_ADDR \"127.0.0.1:2323\": that is the bootloader port; give the port-23 address\n",
+		},
+		{
+			"bootloader is the machine", nil,
+			[]string{"--machine", addr, "--bootloader", addr, p},
+			"levarestore: --bootloader \"127.0.0.1:2300\" is the machine's port-23 address; give the bootloader's address\n",
+		},
+		{
+			"bootloader on another host", nil,
+			[]string{"--machine", addr, "--bootloader", "127.0.0.2:2323", p},
+			"levarestore: --bootloader \"127.0.0.2:2323\": its host is not the machine's host \"127.0.0.1\"; both ports are on the machine\n",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -142,6 +164,9 @@ func TestUsage(t *testing.T) {
 			}
 			if !strings.HasPrefix(h.stderr.String(), "levarestore: ") {
 				t.Errorf("stderr %q", h.stderr.String())
+			}
+			if c.want != "" && h.stderr.String() != c.want {
+				t.Errorf("stderr %q, want %q", h.stderr.String(), c.want)
 			}
 			if h.stdout.Len() != 0 {
 				t.Errorf("stdout %q", h.stdout.String())
@@ -197,6 +222,7 @@ func TestBackupRefused(t *testing.T) {
 		{"only MCu", onlyMCu, "no MCm file"},
 		{"damaged MCm", damagedPath, "damaged: not restored"},
 		{"cross-check", pair, "MCu says 9.9"},
+		{"cross-check with the MCm file", filepath.Join(pair, stem+".mcm.hex"), "MCu says 9.9"},
 		{"no firmware version", noVersion, "--firmware"},
 		{"short image", short, "2048 bytes"},
 	}
@@ -220,12 +246,15 @@ func TestBackupRefused(t *testing.T) {
 		})
 	}
 	t.Run("cross-check worded like levabak check", func(t *testing.T) {
-		h := newHarness()
-		h.run("--machine", addr, pair)
 		want := "levarestore: " + stem + ".mcu.txt: line 2, pair: PID 1/Kc: MCu says 9.9 %/°, EEPROM 0x0173 says 8.8\n" +
-			"levarestore: " + stem + ".mcu.txt: damaged: not restored\n"
-		if h.stderr.String() != want {
-			t.Errorf("stderr\n%q\nwant\n%q", h.stderr.String(), want)
+			"levarestore: " + stem + ".mcu.txt: damaged: not restored\n" +
+			"levarestore: Take the newest backup that \"levabak check\" calls ok.\n"
+		for _, arg := range []string{pair, filepath.Join(pair, stem+".mcm.hex")} {
+			h := newHarness()
+			h.run("--machine", addr, arg)
+			if h.stderr.String() != want {
+				t.Errorf("%s: stderr\n%q\nwant\n%q", arg, h.stderr.String(), want)
+			}
 		}
 	})
 }
@@ -437,12 +466,17 @@ func TestCrossCheckNote(t *testing.T) {
 	d := t.TempDir()
 	writeFile(t, d, stem+".mcu.txt", lines(backuptest.ValidMCu()))
 	writeFile(t, d, stem+".mcm.hex", backup.EncodeMCm(image(), false))
-	h = newHarness()
-	if code := h.run("--yes", "--machine", addr, d); code != 0 {
-		t.Fatalf("pair: exit %d: %s", code, h.stderr.String())
-	}
-	if s := h.stderr.String(); s != "" {
-		t.Errorf("pair: stderr %q", s)
+	for _, arg := range []string{d, filepath.Join(d, stem+".mcm.hex")} {
+		h = newHarness()
+		if code := h.run("--yes", "--machine", addr, arg); code != 0 {
+			t.Fatalf("pair %s: exit %d: %s", arg, code, h.stderr.String())
+		}
+		if s := h.stderr.String(); s != "" {
+			t.Errorf("pair %s: stderr %q", arg, s)
+		}
+		if len(h.jobs) != 1 {
+			t.Errorf("pair %s: session called %d times", arg, len(h.jobs))
+		}
 	}
 }
 
@@ -497,6 +531,7 @@ func TestHelp(t *testing.T) {
 		"--yes", "medewictl release", "medewictl reclaim", "partly written", "power-on",
 		"eeprom-restore.md", "--machine", "--bootloader", "--timeout", "--wire-log",
 		"--firmware", "--help", "MEDEWI_MACHINE_ADDR", "levabak diff", "barista",
+		"sent, but not verified", "counters only",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help lacks %q", s)
@@ -504,5 +539,34 @@ func TestHelp(t *testing.T) {
 	}
 	if h.stderr.Len() != 0 {
 		t.Errorf("stderr %q", h.stderr.String())
+	}
+}
+
+// The help names the env var but never shows its value: it may be a
+// private host name.
+func TestHelpHidesEnvAddress(t *testing.T) {
+	h := newHarness()
+	h.vars["MEDEWI_MACHINE_ADDR"] = "secret.example:23"
+	if code := h.run("--help"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if out := h.stdout.String(); strings.Contains(out, "secret.example") || !strings.Contains(out, "MEDEWI_MACHINE_ADDR") {
+		t.Errorf("help:\n%s", out)
+	}
+}
+
+// An MCu file next to the image whose name does not pair with it (no
+// time in the name): the tool says so and does not claim there is none.
+func TestSiblingUnpaired(t *testing.T) {
+	d := t.TempDir()
+	writeFile(t, d, "image.mcu.txt", lines(backuptest.ValidMCu()))
+	p := writeFile(t, d, "image.mcm.hex", backup.EncodeMCm(image(), false))
+	h := newHarness()
+	if code := h.run("--yes", "--machine", addr, "--firmware", "3.2", p); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.stderr.String())
+	}
+	want := "levarestore: image.mcu.txt is next to it, but the names are not backup names, so the two do not pair: the settings were not cross-checked\n"
+	if s := h.stderr.String(); s != want {
+		t.Errorf("stderr %q, want %q", s, want)
 	}
 }
