@@ -218,6 +218,9 @@ in
       # Offline settings-backup tool (check, show, diff, layout, write);
       # it needs no XML.
       self.packages.${pkgs.stdenv.hostPlatform.system}.levabak
+      # Sends an EEPROM image to the machine's bootloader. It needs medewid
+      # released, and each run needs the barista's yes (decision 0009).
+      self.packages.${pkgs.stdenv.hostPlatform.system}.levarestore
     ];
 
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ listenPort ];

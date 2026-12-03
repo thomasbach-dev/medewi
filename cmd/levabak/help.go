@@ -22,6 +22,8 @@ MCm file from one, with edited entries. It never talks to the machine.
   layout  the known EEPROM entries: offset, type, scale, name, confidence
   write   a new MCm file from a backup's EEPROM image; --set edits entries
 
+To send an image to the machine, see levarestore --help.
+
 levabak SUBCOMMAND --help prints that subcommand's part of this text and
 its flags.`
 
