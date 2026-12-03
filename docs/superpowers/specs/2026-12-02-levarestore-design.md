@@ -42,7 +42,8 @@ This resets the controller and overwrites all its settings.
 medewid must be released for at least 15 more minutes (medewictl release).
 Type "restore" to go on: restore
 banner seen (firmware 3.2), entering the bootloader
-menu, prompt, sending 91 blocks ... sent
+will send 91 blocks
+sent
 firmware is back, reading MCm
 read-back: identical to the image sent
 $ medewictl reclaim
@@ -176,8 +177,13 @@ levarestore [--machine HOST:PORT] [--bootloader HOST:PORT]
 ```
 
 - `BACKUP` is resolved like the arguments of `check` (`backup.Resolve`):
-  an `.mcm.hex` file, or a prefix or pair. Exactly one backup with an
-  `MCm` file must result. A paired `MCu` file is used for the checks.
+  an `.mcm.hex` file, or a directory with exactly one backup. Exactly
+  one backup with an `MCm` file must result. Given the `.mcm.hex` file,
+  the tool also loads the `.mcu.txt` with the same stem next to it, if
+  there is one, and uses it for the cross-check.
+- Addresses that make no sense are a usage error: `--machine` with port
+  2323, `--bootloader` equal to `--machine`, and a `--bootloader` on
+  another host than `--machine`.
 - `--machine` (env `MEDEWI_MACHINE_ADDR`): the machine's port-23
   address, for the read-back. Required.
 - `--yes`: answers the prompt, for a caller that already has the
@@ -192,8 +198,11 @@ levarestore [--machine HOST:PORT] [--bootloader HOST:PORT]
   each: time (RFC 3339, nanoseconds), `>` (sent) or `<` (read), the
   bytes in hex. The file is created with mode 0600 and must not exist.
   It holds the license key.
-- `--firmware V` overrides the version in the file name, as `levabak`'s
-  option does.
+- `--firmware V` gives the version for a file whose name has none. If
+  the name has a version and the flag says another, the tool refuses:
+  the value is checked against the machine's banner, and no flag may
+  weaken a check. (The first draft said "overrides"; a review caught
+  it.)
 
 Exit codes follow [cli-conventions.md](../../cli-conventions.md):
 0 restored and read back identical; 1 anything failed or was refused
@@ -257,7 +266,9 @@ which includes a start without a terminal.
    the rule, and the person judges a difference.
    The read-back runs on its own context, limited by `--timeout`; a
    `Ctrl-C` during it ends the tool with exit 1 and the message "sent,
-   but not verified".
+   but not verified". That message tells the two cases apart: if the
+   machine is back, reclaim, take a backup and compare; if not, the
+   runbook's section for a controller that does not come back.
    The dumps are not stored.
 
 `levarestore --help` says what a restore costs, that it needs the
