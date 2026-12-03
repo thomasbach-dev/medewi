@@ -48,7 +48,9 @@ func (t Table) Ran(img []byte) bool {
 
 // Block is a group of entries the firmware keeps together and moves
 // within the region [From, To) of the image; the rest of the region is
-// zero. The Offset of its entries counts from the block's start. The
+// zero. The Offset of its entries counts from the block's start. An
+// entry of the block without an MCuPath is a counter, which the firmware
+// changes as the machine runs; one with an MCuPath is a setpoint. The
 // zero Block means the layout has none.
 type Block struct {
 	From, To int
@@ -86,6 +88,22 @@ func (b Block) at(base int) []Entry {
 		out[i] = e
 	}
 	return out
+}
+
+// StateEntry returns the entry of the state block that starts at offset
+// off of img, with off as its Offset, and whether it is a counter. ok is
+// false when img holds no block or no entry of the block starts at off.
+func (l Layout) StateEntry(img []byte, off int) (e Entry, counter, ok bool) {
+	base, found := l.State.Find(img)
+	if !found {
+		return Entry{}, false, false
+	}
+	for _, e := range l.State.at(base) {
+		if e.Offset == off {
+			return e, e.MCuPath == "", true
+		}
+	}
+	return Entry{}, false, false
 }
 
 // At returns the entries of img ordered by offset: the fixed ones, the

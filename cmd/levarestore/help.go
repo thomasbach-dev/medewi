@@ -19,16 +19,21 @@ before the barista has said yes.
 BACKUP is an *.mcm.hex file, or a directory that holds exactly one
 backup. For a file, the *.mcu.txt file next to it (the same name stem,
 named as medewictl backup names it) is checked against the image if it
-is there. A directory's MCu file is checked against its MCm file too. The firmware version comes from the
-file name; --firmware gives it for a file whose name has no version,
-and a --firmware that differs from the name's is refused.
+is there. A directory's MCu file is checked against its MCm file too.
+
+The firmware version comes from the file name; --firmware gives it for
+a file whose name has no version, and a --firmware that differs from
+the name's is refused. Once connected, levarestore compares it with the
+machine's: a file for another version is refused then, and nothing is
+sent. So choose a backup whose name carries the machine's version.
 
 What a restore costs:
 `
 
 const helpBody = `
-Each run needs the barista's yes. levarestore prints a summary and then
-asks on the terminal (/dev/tty, not standard input):
+Each run needs the barista's yes, also a run again after a failure:
+it asks every time. levarestore prints a summary and then asks on the
+terminal (/dev/tty, not standard input):
   Type "restore" to go on:
 Any other answer ends it, and nothing is sent. Without a terminal it
 stops with exit 2. --yes answers the prompt for a caller that already
@@ -50,11 +55,12 @@ If it fails, the message says how far it got:
                       Fix the cause and run the same command again.
   reset only          the controller was reset, but no block was sent. It
                       comes back with its old settings after about a
-                      minute. Run the same command again.
+                      minute. Run the same command again (it asks for
+                      the yes again).
   partly written      some blocks were sent: the EEPROM may hold part of
-                      the image. Run the same command again until the
-                      read-back is identical. Do not use the machine
-                      before that.
+                      the image. Run the same command again now (it asks
+                      for the yes again). Do not reclaim, and do not use
+                      the machine before the read-back is identical.
   sent, but not verified
                       the image was sent, but no good MCm came back in
                       time. If the machine is back: medewictl reclaim,
@@ -62,9 +68,11 @@ If it fails, the message says how far it got:
                       image. If not: the runbook's section "The
                       controller does not come back after closing".
   read-back differs   the image was sent, but MCm reads back other bytes.
-                      A difference in counters only is fine. If more
-                      than counters differ, run the same command again;
-                      if it differs again, follow the runbook.
+                      One row per difference names the entry, then:
+                      "Only counters differ": the settings are as sent;
+                      exit 1 all the same. "More than counters differ":
+                      run the same command again (it asks for the yes
+                      again); if it differs again, restore by hand.
 
 Flags:
 `

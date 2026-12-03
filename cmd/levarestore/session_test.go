@@ -289,7 +289,7 @@ func TestRestorePartial(t *testing.T) {
 	if code := r.run(t.Context(), srv, backupFile(t)); code != 1 {
 		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
 	}
-	want := "levarestore: partly written: the image may be stored in part. Run the same command again now. Do not reclaim, and do not change settings by hand. See docs/runbooks/eeprom-restore.md, \"The transfer fails\".\n"
+	want := "levarestore: partly written: the image may be stored in part. Run the same command again now (it asks for the yes again). Do not reclaim, and do not change settings by hand. See docs/runbooks/eeprom-restore.md, \"The transfer fails\".\n"
 	if !strings.Contains(r.stderr.String(), want) {
 		t.Errorf("stderr %q, want %q", r.stderr.String(), want)
 	}
@@ -313,8 +313,8 @@ func TestReadBackDiffers(t *testing.T) {
 	}
 	inOrder(t, r.stderr.String(),
 		"levarestore: read-back: differs from the image sent\n",
-		"0x0800",
-		"levarestore: A difference in counters only is fine. If more than counters differ, run the same command again.\n")
+		"  0x0800  (no known entry)  sent 08, read f7\n",
+		moreThanCounters)
 	if strings.Contains(r.stdout.String(), "identical") {
 		t.Errorf("stdout %q", r.stdout.String())
 	}
@@ -344,6 +344,95 @@ func TestReadBackRetries(t *testing.T) {
 	if !strings.Contains(r.stdout.String(), "read-back: identical to the image sent\n") {
 		t.Errorf("stdout %q", r.stdout.String())
 	}
+}
+
+// The verdicts of a read-back that differs.
+const (
+	onlyCounters = "levarestore: Only counters differ. The settings are as sent; the machine counted between the restore and the read-back.\n" +
+		"levarestore: Exit code 1 because the read-back is not identical.\n"
+	moreThanCounters = "levarestore: More than counters differ: run the same command again (it asks for the yes again). " +
+		"If it differs again: docs/runbooks/eeprom-restore.md, \"By hand (fallback)\".\n"
+)
+
+// stateImage is image() with firmware 3.2's state block at base: the
+// rest of the block's region is zero, and the block's bytes are 1, 2, ...
+func stateImage(base int) []byte {
+	img := image()
+	clear(img[0x0003:0x0083])
+	for i := range 0x1E {
+		img[base+i] = byte(i + 1)
+	}
+	return img
+}
+
+func TestCompare(t *testing.T) {
+	sent := stateImage(0x0021)
+	head := "levarestore: read-back: differs from the image sent\n"
+	cases := []struct {
+		name, firmware string
+		sent           []byte
+		change         func(img []byte)
+		want           string
+	}{
+		{
+			"counters only", "3.2", sent,
+			func(img []byte) { img[0x0033]++; img[0x0037]++ },
+			head +
+				"  0x0033  flow-meter ticks, resettable? (likely); a counter in the state block  sent 5139, read 5140\n" +
+				"  0x0037  shot counter? (guess); a counter in the state block  sent 23, read 24\n" +
+				onlyCounters,
+		},
+		{
+			"a settings byte", "3.2", sent,
+			func(img []byte) { img[0x0173]-- },
+			head + "  0x0173  PID 1 Kc (%/°) (confirmed)  sent " + kc(sent, 0) + ", read " + kc(sent, -1) + "\n" +
+				moreThanCounters,
+		},
+		{
+			"a mix", "3.2", sent,
+			func(img []byte) { img[0x0023]++; img[0x0037]++; img[0x0039]++; img[0x0800] ^= 0xFF },
+			head +
+				"  0x0023  PID 1 setpoint (°) (likely); a setpoint in the state block  sent 102.7, read 102.8\n" +
+				"  0x0037  shot counter? (guess); a counter in the state block  sent 23, read 24\n" +
+				"  0x0039  (no known entry) in the state block  sent 19, read 1a\n" +
+				"  0x0800  (no known entry)  sent 08, read f7\n" +
+				moreThanCounters,
+		},
+		{
+			"no layout", "3.1", sent,
+			func(img []byte) { img[0x0037]++ },
+			head + "  0x0037  (no known entry)  sent 17, read 18\n" + moreThanCounters,
+		},
+		{
+			"the state block moved", "3.2", sent,
+			func(img []byte) { copy(img, stateImage(0x003F)) },
+			head + "  0x003F  (the state block moved)  sent 0x0021, read 0x003F\n" + moreThanCounters,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			got := bytes.Clone(c.sent)
+			c.change(got)
+			code := compare(env{stdout: &stdout, stderr: &stderr}, job{img: c.sent, firmware: c.firmware}, got)
+			if code != 1 {
+				t.Errorf("exit %d, want 1", code)
+			}
+			if s := stderr.String(); s != c.want {
+				t.Errorf("stderr\n%s\nwant\n%s", s, c.want)
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("stdout %q", stdout.String())
+			}
+		})
+	}
+}
+
+// kc is PID 1 Kc of img as the layout prints it, with d added to its
+// low byte.
+func kc(img []byte, d int) string {
+	v := int(img[0x0173]+byte(d)) | int(img[0x0174])<<8
+	return strconv.FormatFloat(float64(v)/10, 'f', 1, 64)
 }
 
 // noMCuNote is the line for a backup without its MCu file.
@@ -556,7 +645,7 @@ func TestRestoreResetOnly(t *testing.T) {
 	}
 	want := noMCuNote +
 		"levarestore: bootloader: the menu did not come: EOF\n" +
-		"levarestore: reset only: the controller was reset, nothing was written. You can run this again.\n"
+		"levarestore: reset only: the controller was reset, nothing was written. You can run this again (it asks for the yes again).\n"
 	if s := r.stderr.String(); s != want {
 		t.Errorf("stderr\n%q\nwant\n%q", s, want)
 	}

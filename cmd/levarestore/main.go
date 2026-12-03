@@ -7,12 +7,14 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +28,7 @@ import (
 
 const (
 	envMachine     = "MEDEWI_MACHINE_ADDR"
-	bootloaderPort = "2323"
+	bootloaderPort = 2323
 	imageSize      = bootloader.ImageSize
 	confirmWord    = "restore"
 	mcmSuffix      = ".mcm.hex"
@@ -134,7 +136,7 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 	timeout := "90s"
 	// No default from the environment here: the help would show its value.
 	fs.StringVar(&o.machine, "machine", "", "the machine's port-23 address `HOST:PORT`, for the read-back (default: the env var "+envMachine+")")
-	fs.StringVar(&o.bootloader, "bootloader", "", "the bootloader's address `HOST:PORT` (default: the host of --machine, port "+bootloaderPort+")")
+	fs.StringVar(&o.bootloader, "bootloader", "", "the bootloader's address `HOST:PORT` (default: the host of --machine, port "+strconv.Itoa(bootloaderPort)+")")
 	fs.StringVar(&timeout, "timeout", timeout, "how long the firmware may take to come back and answer MCm, a systemd.time `SPAN`")
 	fs.StringVar(&o.wireLog, "wire-log", "", "write every chunk of the bootloader session to `FILE` (must not exist; mode 0600; holds the license key)")
 	fs.StringVar(&o.firmware, "firmware", "", "firmware version `V`, for a file whose name has no version (a different one than the name's is refused)")
@@ -161,7 +163,7 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 	if o.yes && !fs.Changed("machine") {
 		return o, fail(e.stderr, 2, "--yes needs --machine on the command line; the address from %s is not taken without a prompt", envMachine), true
 	}
-	host, port, err := net.SplitHostPort(o.machine)
+	host, port, err := splitAddr(o.machine)
 	if err != nil {
 		return o, fail(e.stderr, 2, "%s %q: %v", from, o.machine, err), true
 	}
@@ -169,13 +171,13 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 		return o, fail(e.stderr, 2, "%s %q: that is the bootloader port; give the port-23 address", from, o.machine), true
 	}
 	if o.bootloader == "" {
-		o.bootloader = net.JoinHostPort(host, bootloaderPort)
+		o.bootloader = net.JoinHostPort(host, strconv.Itoa(bootloaderPort))
 	}
-	bhost, _, err := net.SplitHostPort(o.bootloader)
+	bhost, bport, err := splitAddr(o.bootloader)
 	switch {
 	case err != nil:
 		return o, fail(e.stderr, 2, "--bootloader %q: %v", o.bootloader, err), true
-	case o.bootloader == o.machine:
+	case strings.EqualFold(bhost, host) && bport == port:
 		return o, fail(e.stderr, 2, "--bootloader %q is the machine's port-23 address; give the bootloader's address", o.bootloader), true
 	case !strings.EqualFold(bhost, host):
 		return o, fail(e.stderr, 2, "--bootloader %q: its host is not the machine's host %q; both ports are on the machine", o.bootloader, host), true
@@ -188,6 +190,20 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 		return o, fail(e.stderr, 2, "--timeout must be more than 0"), true
 	}
 	return o, 0, false
+}
+
+// splitAddr splits HOST:PORT and parses the port as a number, so that
+// "02323" is port 2323.
+func splitAddr(addr string) (host string, port int, err error) {
+	host, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", 0, err
+	}
+	n, err := strconv.ParseUint(p, 10, 16)
+	if err != nil || n == 0 {
+		return "", 0, errors.New("the port is not a number from 1 to 65535")
+	}
+	return host, int(n), nil
 }
 
 // loadImage resolves, loads and checks the backup. It returns the image,
@@ -236,18 +252,10 @@ func loadImage(o opts, stderr io.Writer) (img []byte, fw, src string, code int) 
 		warn(stderr, "no layout for firmware %s: the settings were not checked against the image", fw)
 	}
 	if probs := b.Problems(l, haveLayout); len(probs) > 0 {
-		name := filepath.Base(b.Src)
 		for _, p := range probs {
-			line := ""
-			if p.Line > 0 {
-				line = fmt.Sprintf(" line %d,", p.Line)
-			}
-			warn(stderr, "%s:%s %s: %s", name, line, p.Kind, p.Text)
+			warn(stderr, "%s", problemLine(b, p))
 		}
-		if b.MCu == nil {
-			return nil, "", "", fail(stderr, 1, "%s: damaged: not restored", name)
-		}
-		warn(stderr, "%s: damaged: not restored", name)
+		warn(stderr, "the backup is damaged: not restored")
 		return nil, "", "", fail(stderr, 1, "Take the newest backup that \"levabak check\" calls ok.")
 	}
 	if n := len(b.MCm.Image); n != imageSize {
@@ -260,6 +268,23 @@ func loadImage(o opts, stderr io.Writer) (img []byte, fw, src string, code int) 
 		warn(stderr, "no MCu file next to it: the settings were not cross-checked")
 	}
 	return b.MCm.Image, fw, b.MCmPath, 0
+}
+
+// problemLine words a problem of b with the path of the file it is in:
+// the MCm file's, the MCu file's, or for a problem between the two both
+// (its line is the MCu file's).
+func problemLine(b *backup.Backup, p backup.Problem) string {
+	line := ""
+	if p.Line > 0 {
+		line = fmt.Sprintf(" line %d,", p.Line)
+	}
+	switch p.Kind {
+	case backup.KindMCm:
+		return fmt.Sprintf("%s:%s %s: %s", b.MCmPath, line, p.Kind, p.Text)
+	case backup.KindPair:
+		return fmt.Sprintf("%s:%s %s with %s: %s", b.MCuPath, line, p.Kind, b.MCmPath, p.Text)
+	}
+	return fmt.Sprintf("%s:%s %s: %s", b.MCuPath, line, p.Kind, p.Text)
 }
 
 // withSibling takes the MCu file next to a lone MCm file (the same stem,

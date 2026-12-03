@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -144,6 +145,31 @@ func TestUsage(t *testing.T) {
 			"levarestore: --bootloader \"127.0.0.1:2300\" is the machine's port-23 address; give the bootloader's address\n",
 		},
 		{
+			"machine on the bootloader port, with a leading zero", nil,
+			[]string{"--machine", "127.0.0.1:02323", p},
+			"levarestore: --machine \"127.0.0.1:02323\": that is the bootloader port; give the port-23 address\n",
+		},
+		{
+			"bootloader is the machine, port with leading zeros", nil,
+			[]string{"--machine", "127.0.0.1:23", "--bootloader", "127.0.0.1:0023", p},
+			"levarestore: --bootloader \"127.0.0.1:0023\" is the machine's port-23 address; give the bootloader's address\n",
+		},
+		{
+			"bootloader is the machine, host in other case", nil,
+			[]string{"--machine", "machine.example:23", "--bootloader", "MACHINE.example:23", p},
+			"levarestore: --bootloader \"MACHINE.example:23\" is the machine's port-23 address; give the bootloader's address\n",
+		},
+		{
+			"machine port not a number", nil,
+			[]string{"--machine", "127.0.0.1:telnet", p},
+			"levarestore: --machine \"127.0.0.1:telnet\": the port is not a number from 1 to 65535\n",
+		},
+		{
+			"bootloader port not a number", nil,
+			[]string{"--machine", addr, "--bootloader", "127.0.0.1:x2323", p},
+			"levarestore: --bootloader \"127.0.0.1:x2323\": the port is not a number from 1 to 65535\n",
+		},
+		{
 			"bootloader on another host", nil,
 			[]string{"--machine", addr, "--bootloader", "127.0.0.2:2323", p},
 			"levarestore: --bootloader \"127.0.0.2:2323\": its host is not the machine's host \"127.0.0.1\"; both ports are on the machine\n",
@@ -245,11 +271,44 @@ func TestBackupRefused(t *testing.T) {
 			}
 		})
 	}
+	const closing = "levarestore: the backup is damaged: not restored\n" +
+		"levarestore: Take the newest backup that \"levabak check\" calls ok.\n"
+	// mcmProblem is the lines for the problems of the damaged MCm file at path.
+	mcmProblem := func(path string) string {
+		s := ""
+		for _, p := range backup.ParseMCm(backup.SplitLines(damaged)).Problems {
+			s += "levarestore: " + path + ": line " + strconv.Itoa(p.Line) + ", mcm: " + p.Text + "\n"
+		}
+		return s
+	}
+	t.Run("damaged MCm alone", func(t *testing.T) {
+		h := newHarness()
+		h.run("--machine", addr, damagedPath)
+		if want := mcmProblem(damagedPath) + closing; h.stderr.String() != want {
+			t.Errorf("stderr\n%q\nwant\n%q", h.stderr.String(), want)
+		}
+	})
+	t.Run("damaged MCm in a pair", func(t *testing.T) {
+		d := t.TempDir()
+		writeFile(t, d, stem+".mcu.txt", lines(backuptest.ValidMCu()))
+		m := writeFile(t, d, stem+".mcm.hex", damaged)
+		for _, arg := range []string{d, m} {
+			h := newHarness()
+			h.run("--machine", addr, arg)
+			s := h.stderr.String()
+			if !strings.HasPrefix(s, mcmProblem(m)) || !strings.HasSuffix(s, closing) {
+				t.Errorf("%s: stderr\n%q\nwant it to start with\n%q\nand end with\n%q", arg, s, mcmProblem(m), closing)
+			}
+			if strings.Contains(s, ".mcu.txt: line") {
+				t.Errorf("%s: a problem of the MCm file is put in the MCu file: %q", arg, s)
+			}
+		}
+	})
 	t.Run("cross-check worded like levabak check", func(t *testing.T) {
-		want := "levarestore: " + stem + ".mcu.txt: line 2, pair: PID 1/Kc: MCu says 9.9 %/°, EEPROM 0x0173 says 8.8\n" +
-			"levarestore: " + stem + ".mcu.txt: damaged: not restored\n" +
-			"levarestore: Take the newest backup that \"levabak check\" calls ok.\n"
-		for _, arg := range []string{pair, filepath.Join(pair, stem+".mcm.hex")} {
+		mcu, mcm := filepath.Join(pair, stem+".mcu.txt"), filepath.Join(pair, stem+".mcm.hex")
+		want := "levarestore: " + mcu + ": line 2, pair with " + mcm + ": PID 1/Kc: MCu says 9.9 %/°, EEPROM 0x0173 says 8.8\n" +
+			closing
+		for _, arg := range []string{pair, mcm} {
 			h := newHarness()
 			h.run("--machine", addr, arg)
 			if h.stderr.String() != want {
@@ -531,7 +590,8 @@ func TestHelp(t *testing.T) {
 		"--yes", "medewictl release", "medewictl reclaim", "partly written", "power-on",
 		"eeprom-restore.md", "--machine", "--bootloader", "--timeout", "--wire-log",
 		"--firmware", "--help", "MEDEWI_MACHINE_ADDR", "levabak diff", "barista",
-		"sent, but not verified", "counters only",
+		"sent, but not verified", "Only counters differ", "More than counters differ",
+		"it asks every time", "machine's version",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help lacks %q", s)

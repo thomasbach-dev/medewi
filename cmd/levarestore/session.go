@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -87,10 +89,10 @@ func sendImage(ctx context.Context, e env, j job, wl *wireLog) int {
 		return fail(e.stderr, 1, "not started: nothing was sent. %s", why)
 	case bootloader.ResetOnly:
 		warn(e.stderr, "%s", why)
-		return fail(e.stderr, 1, "reset only: the controller was reset, nothing was written. You can run this again.")
+		return fail(e.stderr, 1, "reset only: the controller was reset, nothing was written. You can run this again (it asks for the yes again).")
 	case bootloader.Partial:
 		warn(e.stderr, "%s", why)
-		return fail(e.stderr, 1, "partly written: the image may be stored in part. Run the same command again now. Do not reclaim, and do not change settings by hand. See docs/runbooks/eeprom-restore.md, \"The transfer fails\".")
+		return fail(e.stderr, 1, "partly written: the image may be stored in part. Run the same command again now (it asks for the yes again). Do not reclaim, and do not change settings by hand. See docs/runbooks/eeprom-restore.md, \"The transfer fails\".")
 	case bootloader.Sent:
 		_, _ = fmt.Fprintln(e.stdout, "sent")
 		return readBack(ctx, e, j)
@@ -197,7 +199,8 @@ func (r *readBacker) try(ctx context.Context) ([]byte, error) {
 }
 
 // compare reports the read-back: exit 0 when it is identical to the image
-// sent, else 1 with the differing EEPROM rows.
+// sent, else 1 with the differing EEPROM rows, each named, and a verdict:
+// only counters of the state block differ, or more.
 func compare(e env, j job, got []byte) int {
 	if bytes.Equal(got, j.img) {
 		_, _ = fmt.Fprintln(e.stdout, "read-back: identical to the image sent")
@@ -206,21 +209,57 @@ func compare(e env, j job, got []byte) int {
 	sent := &backup.Backup{MCm: &backup.MCm{Image: j.img}}
 	read := &backup.Backup{MCm: &backup.MCm{Image: got}}
 	l, haveLayout := backup.LayoutFor(j.firmware)
-	var rows []backup.Change
-	for _, c := range backup.Diff(sent, read, l, haveLayout) {
-		if c.Section == "eeprom" {
-			rows = append(rows, c)
-		}
+	if !haveLayout {
+		l = backup.Layout{}
 	}
 	warn(e.stderr, "read-back: differs from the image sent")
-	for _, c := range rows {
-		note := ""
-		if c.Note != "" {
-			note = "  (" + c.Note + ")"
+	counters := true
+	for _, c := range backup.Diff(sent, read, l, haveLayout) {
+		if c.Section != "eeprom" {
+			continue
 		}
-		_, _ = fmt.Fprintf(e.stderr, "  %s  sent %s, read %s%s\n", c.Key, c.A, c.B, note)
+		label, counter := rowLabel(c, l, j.img, got)
+		counters = counters && counter
+		_, _ = fmt.Fprintf(e.stderr, "  %s  %s  sent %s, read %s\n", c.Key, label, c.A, c.B)
 	}
-	return fail(e.stderr, 1, "A difference in counters only is fine. If more than counters differ, run the same command again.")
+	if !counters {
+		return fail(e.stderr, 1, "More than counters differ: run the same command again (it asks for the yes again). "+
+			"If it differs again: docs/runbooks/eeprom-restore.md, \"By hand (fallback)\".")
+	}
+	warn(e.stderr, "Only counters differ. The settings are as sent; the machine counted between the restore and the read-back.")
+	return fail(e.stderr, 1, "Exit code 1 because the read-back is not identical.")
+}
+
+// rowLabel names what a row of backup.Diff's EEPROM rows is, and says
+// whether it is a counter of the state block. The rows of the block's
+// entries carry the read image's offsets; Diff names them only when both
+// images hold the block.
+func rowLabel(c backup.Change, l backup.Layout, sent, read []byte) (label string, counter bool) {
+	off, err := strconv.ParseInt(c.Key, 0, 0)
+	if err != nil {
+		return c.Note, false
+	}
+	_, inSent := l.State.Find(sent)
+	base, inRead := l.State.Find(read)
+	switch {
+	case c.Note == "state block moved":
+		return "(the state block moved)", false
+	case strings.HasPrefix(c.Note, "in the state block"):
+		return "(no known entry) " + c.Note, false
+	case c.Note == "" && inSent && inRead && int(off) >= base && int(off) < base+l.State.Size:
+		return "(no known entry) in the state block", false
+	case c.Note == "":
+		return "(no known entry)", false
+	}
+	if inSent && inRead {
+		if _, counter, ok := l.StateEntry(read, int(off)); ok {
+			if counter {
+				return c.Note + "; a counter in the state block", true
+			}
+			return c.Note + "; a setpoint in the state block", false
+		}
+	}
+	return c.Note, false
 }
 
 // wireLog writes the chunks of the bootloader session to w, one line
