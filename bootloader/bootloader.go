@@ -310,13 +310,25 @@ func waitErr(base, err error) error {
 	return fmt.Errorf("%w: %w", base, err)
 }
 
-// streamBytes are the bytes that start or end a report line ("{" "}")
-// or a display frame ("<" ">"). The idle banner holds none of them.
-const streamBytes = "{}<>"
+// The bytes that start a report line ("{") or a display frame ("<"), and
+// those that end one ("}" ">").
+const (
+	streamStarts = "{<"
+	streamEnds   = "}>"
+)
 
-// awaitBanner reads lines until the idle banner and returns it. A line
-// with a byte of a report line or a display frame means a stream is on;
-// this also catches the cut-off tail of one, and records glued together.
+// isStream reports whether l (without its line end) is a stream line: it
+// starts with "{" or "<", or ends with "}" or ">". A whole report or frame
+// does both, a cut-off tail ends so, and glued records start so. Other
+// lines may hold these bytes inside: the firmware's greeting after a start
+// has help lines with "<" and ">" in the middle.
+func isStream(l string) bool {
+	return l != "" && (strings.ContainsRune(streamStarts, rune(l[0])) ||
+		strings.ContainsRune(streamEnds, rune(l[len(l)-1])))
+}
+
+// awaitBanner reads lines until the idle banner and returns it. A stream
+// line (isStream) means a stream is on.
 func (s *session) awaitBanner(limit time.Duration) (string, error) {
 	deadline := time.Now().Add(limit)
 	for {
@@ -324,7 +336,7 @@ func (s *session) awaitBanner(limit time.Duration) (string, error) {
 		if err != nil {
 			return "", waitErr(ErrNoBanner, err)
 		}
-		if strings.ContainsAny(l, streamBytes) {
+		if isStream(l) {
 			return "", ErrBusy
 		}
 		if strings.HasPrefix(l, bannerStart) {

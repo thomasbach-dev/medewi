@@ -414,6 +414,26 @@ func TestRestoreBusy(t *testing.T) {
 	}
 }
 
+// The firmware's greeting after a start: help lines that hold "<" and ">"
+// are not a stream. The help lines are made up for the test.
+func TestRestoreAfterGreeting(t *testing.T) {
+	greeting := "PID #1\r\n" +
+		"MCh       this help\r\n" +
+		"MC<spc>   Report on/off\r\n" +
+		"MCx <n>   made-up line\r\n"
+	rec, end := pipe(t)
+	p := play(t, end, func(p *peer) {
+		p.send(greeting)
+		p.whole()
+	})
+	out, err := Restore(context.Background(), rec, image(), Options{})
+	p.wait()
+	if out != Sent || err != nil {
+		t.Errorf("Restore = %v, %v; want sent, nil", out, err)
+	}
+	checkWritten(t, rec)
+}
+
 func TestRestoreCutBanner(t *testing.T) {
 	rec, end := pipe(t)
 	p := play(t, end, func(p *peer) {
