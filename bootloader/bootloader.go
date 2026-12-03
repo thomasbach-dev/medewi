@@ -6,14 +6,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/leva"
 	"github.com/thomasbach-dev/medewi/xmodem"
 )
+
+// dialLimit is the limit of Dial.
+const dialLimit = 10 * time.Second
+
+// Dial opens a TCP connection to a bootloader port, with a limit of 10 s.
+// Its only allowed caller is cmd/levarestore (decision 0009).
+func Dial(ctx context.Context, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: dialLimit}
+	return d.DialContext(ctx, "tcp", addr)
+}
 
 // ImageSize is the size of the EEPROM image Restore sends.
 const ImageSize = 4096
@@ -55,6 +67,7 @@ var (
 	ErrImageSize = errors.New("bootloader: the image is not 4096 bytes")
 	ErrBusy      = errors.New("bootloader: a stream is on: another client holds the machine")
 	ErrNoBanner  = errors.New("bootloader: no idle banner")
+	ErrFirmware  = errors.New("bootloader: the machine runs another firmware version")
 	ErrNoMenu    = errors.New("bootloader: the menu did not come")
 	ErrNoPrompt  = errors.New("bootloader: no XMODEM prompt")
 )
@@ -89,6 +102,11 @@ type Options struct {
 	BannerWait, MenuWait, PromptWait time.Duration
 	// Sender's zero fields get the client's defaults; NoCancel is always set.
 	Sender xmodem.Sender
+	// Firmware, if set, is the version the idle banner must carry
+	// (leva.FirmwareVersion of the banner line).
+	Firmware string
+	// Banner, if set, is called once with the idle banner's line.
+	Banner func(line string)
 }
 
 // Text returns the bytes Restore sends for img: the MCm text with the
@@ -119,8 +137,15 @@ func Restore(ctx context.Context, c Conn, img []byte, o Options) (Outcome, error
 	stop := context.AfterFunc(ctx, s.close)
 	defer stop()
 
-	if err := s.awaitBanner(orDefault(o.BannerWait, defaultBannerWait)); err != nil {
+	id, err := s.awaitBanner(orDefault(o.BannerWait, defaultBannerWait))
+	if err != nil {
 		return NotStarted, err
+	}
+	if o.Banner != nil {
+		o.Banner(id)
+	}
+	if v := leva.FirmwareVersion(id); o.Firmware != "" && v != o.Firmware {
+		return NotStarted, fmt.Errorf("%w: the banner says %q, want %q", ErrFirmware, v, o.Firmware)
 	}
 	if err := s.send("\r\n"); err != nil {
 		if s.sent == 0 {
@@ -148,7 +173,7 @@ func Restore(ctx context.Context, c Conn, img []byte, o Options) (Outcome, error
 		snd.Retries = defaultRetries
 	}
 	snd.NoCancel = true
-	err := snd.Send(ctx, s, Text(img))
+	err = snd.Send(ctx, s, Text(img))
 	if err == nil {
 		// Guess: the connection may be closed at once after the end of
 		// transfer's ACK; source: none (never seen on the machine: the
@@ -289,21 +314,21 @@ func waitErr(base, err error) error {
 // or a display frame ("<" ">"). The idle banner holds none of them.
 const streamBytes = "{}<>"
 
-// awaitBanner reads lines until the idle banner. A line with a byte of
-// a report line or a display frame means a stream is on; this also
-// catches the cut-off tail of one, and records glued together.
-func (s *session) awaitBanner(limit time.Duration) error {
+// awaitBanner reads lines until the idle banner and returns it. A line
+// with a byte of a report line or a display frame means a stream is on;
+// this also catches the cut-off tail of one, and records glued together.
+func (s *session) awaitBanner(limit time.Duration) (string, error) {
 	deadline := time.Now().Add(limit)
 	for {
 		l, err := s.line(deadline)
 		if err != nil {
-			return waitErr(ErrNoBanner, err)
+			return "", waitErr(ErrNoBanner, err)
 		}
 		if strings.ContainsAny(l, streamBytes) {
-			return ErrBusy
+			return "", ErrBusy
 		}
 		if strings.HasPrefix(l, bannerStart) {
-			return nil
+			return l, nil
 		}
 	}
 }
