@@ -31,8 +31,6 @@ const (
 	bootloaderPort = 2323
 	imageSize      = bootloader.ImageSize
 	confirmWord    = "restore"
-	mcmSuffix      = ".mcm.hex"
-	mcuSuffix      = ".mcu.txt"
 )
 
 // env is what the command takes from outside, so tests can replace it.
@@ -312,26 +310,18 @@ func problemLine(b *backup.Backup, p backup.Problem) string {
 }
 
 // withSibling takes the MCu file next to a lone MCm file (the same stem,
-// ".mcu.txt"), if there is one, and resolves the two files again, so that
-// backup.Resolve pairs them by its own rules. When they do not pair, it
-// returns bks and notes as they were, and the MCu file's path as unpaired.
+// ".mcu.txt"), if there is one and the two pair (backup.PairSibling).
+// When they do not pair, it returns bks and notes as they were, and the
+// MCu file's path as unpaired.
 func withSibling(bks []backup.Backup, notes []string) (_ []backup.Backup, _ []string, unpaired string, _ error) {
-	m := bks[0].MCmPath
-	if !strings.HasSuffix(m, mcmSuffix) {
-		return bks, notes, "", nil
-	}
-	u := strings.TrimSuffix(m, mcmSuffix) + mcuSuffix
-	if st, err := os.Stat(u); err != nil || !st.Mode().IsRegular() {
-		return bks, notes, "", nil
-	}
-	pb, pn, err := backup.Resolve([]string{m, u})
+	pb, sib, ok, err := backup.PairSibling(bks[0])
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if len(pb) != 1 || pb[0].MCuPath != u || pb[0].MCmPath != m {
-		return bks, notes, u, nil
+	if !ok {
+		return bks, notes, sib, nil
 	}
-	return pb, pn, "", nil
+	return []backup.Backup{pb}, nil, "", nil
 }
 
 // summary says what is restored where, and what it costs.

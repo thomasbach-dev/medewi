@@ -111,6 +111,9 @@ func loadBackups(args []string, stderr io.Writer) (bks []backup.Backup, code int
 		return nil, fail(stderr, 2, "no BACKUP given (a *.mcu.txt or *.mcm.hex file, or a directory)")
 	}
 	bks, notes, err := backup.Resolve(args)
+	if err == nil {
+		bks, notes, err = backup.AddSiblings(bks, notes)
+	}
 	if err != nil {
 		return nil, fail(stderr, 1, "%v", err)
 	}

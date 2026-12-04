@@ -37,7 +37,10 @@ closest after it in time (by the file-name timestamp, same firmware, within
 5 minutes). An unpaired file is a backup of one kind (a warning on
 stderr). Files named as arguments are paired the same way, among
 themselves and within one directory: "x.mcu.txt x.mcm.hex" is one backup,
-not two.
+not two. A file named alone also takes its other half from next to it:
+for x.mcm.hex the file x.mcu.txt in the same directory, and the other way
+round, when it is there and pairs. So "diff a.mcu.txt b.mcu.txt"
+compares the EEPROM too when a.mcm.hex and b.mcm.hex are there.
 A directory is also read through its subdirectories, always. The
 backups from one directory argument come ordered by the time in their file
 names (stable; undated ones last), so "diff DIR" takes the older as A.

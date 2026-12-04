@@ -289,6 +289,78 @@ func pair(files []file) ([]Backup, []string) {
 	return bks, notes
 }
 
+// PairSibling looks for the other half of a one-file backup next to its
+// file: the same path with ".mcu.txt" and ".mcm.hex" swapped. sibling is
+// that file's path when it exists as a regular file, else "". ok is true
+// when the two pair by Resolve's rules; paired is then the backup of both
+// files (not loaded). A backup with both halves, or with a file named
+// neither way, has no sibling.
+func PairSibling(b Backup) (paired Backup, sibling string, ok bool, err error) {
+	have := b.MCuPath + b.MCmPath // one of the two is empty
+	if b.MCuPath != "" && b.MCmPath != "" || have == "" {
+		return b, "", false, nil
+	}
+	stem, kind, named := splitKind(filepath.Base(have))
+	if !named {
+		return b, "", false, nil
+	}
+	suffix := mcmSuffix
+	if kind == KindMCm {
+		suffix = mcuSuffix
+	}
+	sibling = filepath.Join(filepath.Dir(have), stem+suffix)
+	if st, err := os.Stat(sibling); err != nil || !st.Mode().IsRegular() {
+		return b, "", false, nil
+	}
+	pb, _, err := Resolve([]string{have, sibling})
+	if err != nil {
+		return b, "", false, err
+	}
+	if len(pb) != 1 || pb[0].MCuPath == "" || pb[0].MCmPath == "" {
+		return b, sibling, false, nil
+	}
+	return pb[0], sibling, true, nil
+}
+
+// AddSiblings completes each one-file backup in bks with its sibling (see
+// PairSibling), unless another backup in bks already holds that file. It
+// drops the "unpaired" note of each backup it completes.
+func AddSiblings(bks []Backup, notes []string) ([]Backup, []string, error) {
+	used := map[string]bool{} // cleaned paths; PairSibling's sibling is clean
+	for _, b := range bks {
+		for _, p := range []string{b.MCuPath, b.MCmPath} {
+			if p != "" {
+				used[filepath.Clean(p)] = true
+			}
+		}
+	}
+	out := append([]Backup(nil), bks...)
+	done := map[string]bool{}
+	for i, b := range out {
+		pb, sib, ok, err := PairSibling(b)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok || used[sib] {
+			continue
+		}
+		used[sib] = true
+		kind := KindMCu
+		if b.MCmPath != "" {
+			kind = KindMCm
+		}
+		done["unpaired "+string(kind)+" file "+b.MCuPath+b.MCmPath] = true
+		out[i] = pb
+	}
+	var kept []string
+	for _, n := range notes {
+		if !done[n] {
+			kept = append(kept, n)
+		}
+	}
+	return out, kept, nil
+}
+
 // Problems lists what is wrong with the loaded backup: the MCu problems,
 // then the MCm problems, then, when both halves are loaded and haveLayout
 // is true, the contradictions CrossCheck finds with layout l. It is nil

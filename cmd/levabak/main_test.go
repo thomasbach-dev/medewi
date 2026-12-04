@@ -231,8 +231,15 @@ func TestDiff(t *testing.T) {
 	if strings.Join(secs, ",") != "setting:Alpha/Gain,eeprom:0x0173" {
 		t.Errorf("rows %v", secs)
 	}
-	if _, out, _ := run0(t, "diff", a, b); !strings.Contains(out, "Alpha/Gain") || strings.Contains(out, "0x0173") {
-		t.Errorf("two MCu files: %q", out)
+	// A file is paired with the file of the same stem next to it.
+	if _, out, _ := run0(t, "diff", a, b); !strings.Contains(out, "Alpha/Gain") || !strings.Contains(out, "0x0173") {
+		t.Errorf("two MCu files with MCm files next to them: %q", out)
+	}
+	lone := t.TempDir()
+	la := write(t, lone, "2026-11-10T094200Z_3.2.mcu.txt", mcu("1.0"))
+	lb := write(t, lone, "2026-11-11T094200Z_3.2.mcu.txt", mcu("2.0"))
+	if _, out, _ := run0(t, "diff", la, lb); !strings.Contains(out, "Alpha/Gain") || strings.Contains(out, "0x0173") {
+		t.Errorf("two lone MCu files: %q", out)
 	}
 	code, out, errs := run0(t, "diff", a, a)
 	if code != 0 || !strings.Contains(errs, "no differences") || strings.Count(out, "\n") > 1 {
