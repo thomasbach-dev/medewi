@@ -156,6 +156,11 @@ ending in "...") are not listed.
 it with "/" for a whole menu (--path 'PID 1/'). Over many backups, show
 is the long-term view of one setting.
 
+The settings come from the MCu file and --eeprom reads the MCm file:
+give a backup that has the file needed (a file alone is paired with
+its other half next to it). A backup without it gets a warning; if no
+backup has it, show exits 2.
+
 With --eeprom it lists the known EEPROM entries of each backup's MCm
 instead: src, note, offset, type (u8, u16, u24), raw (the integer), value
 (raw times the entry's scale), name, confidence (confirmed, likely,
