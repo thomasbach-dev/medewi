@@ -31,7 +31,7 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			num:  map[string]bool{"raw": true, "value": true},
 		}
 	}
-	ls := &layouts{stderr: stderr}
+	ls := &layouts{stderr: stderr, why: "its EEPROM entries are not known, so none are shown"}
 	flagged := false
 	for i := range bks {
 		b := &bks[i]

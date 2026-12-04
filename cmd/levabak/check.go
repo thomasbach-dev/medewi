@@ -20,20 +20,36 @@ func checkCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	}
 	t := table{cols: []string{"src", "note", "line", "kind", "problem"}, num: map[string]bool{"line": true}}
 	var verdicts []string
-	ls := &layouts{stderr: stderr}
+	// In text the verdict lines say what was not checked; jsonl and csv
+	// have none, so they get warnings.
+	text := *format == "text"
+	ls := &layouts{stderr: stderr, why: "the settings were not checked against the EEPROM"}
+	if text {
+		ls.stderr = io.Discard
+	}
 	bad := false
 	for i := range bks {
 		b := &bks[i]
+		var notChecked string
 		switch {
 		case b.MCu == nil:
-			warn(stderr, "%s: no MCu file: the settings were not checked", shortSrc(b.Src))
+			notChecked = "settings not checked: no MCu file"
+			if !text {
+				warn(stderr, "%s: no MCu file: the settings were not checked", shortSrc(b.Src))
+			}
 		case b.MCm == nil:
-			warn(stderr, "%s: no MCm file: the EEPROM was not checked", shortSrc(b.Src))
+			notChecked = "EEPROM not checked: no MCm file"
+			if !text {
+				warn(stderr, "%s: no MCm file: the EEPROM was not checked", shortSrc(b.Src))
+			}
 		}
 		var l backup.Layout
 		haveLayout := false
 		if b.MCu != nil && b.MCm != nil {
-			l, haveLayout = ls.get(fwOf(b, firmware))
+			fw := fwOf(b, firmware)
+			if l, haveLayout = ls.get(fw); !haveLayout {
+				notChecked = "not checked against each other: " + noLayout(fw)
+			}
 		}
 		probs := b.Problems(l, haveLayout)
 		for _, p := range probs {
@@ -51,16 +67,27 @@ func checkCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			t.rows = append(t.rows, []string{b.Src, b.Note, strconv.Itoa(r.From), string(backup.KindMCu), regionText(r)})
 		}
 		src := shortSrc(b.Src)
-		if len(probs) == 0 {
-			verdicts = append(verdicts, src+": ok")
-		} else {
+		var v string
+		switch {
+		case len(probs) > 0:
 			bad = true
-			v := fmt.Sprintf("%s: damaged, %s", src, count(len(probs), "problem"))
+			v = fmt.Sprintf("%s: damaged, %s", src, count(len(probs), "problem"))
 			if len(regions) > 0 {
 				v += fmt.Sprintf(", %s (lines %s)", count(len(regions), "damaged region"), spans(regions))
 			}
-			verdicts = append(verdicts, v)
+		case notChecked == "":
+			v = src + ": ok"
+		case b.MCu == nil:
+			v = src + ": EEPROM ok"
+		case b.MCm == nil:
+			v = src + ": settings ok"
+		default:
+			v = src + ": settings ok, EEPROM ok"
 		}
+		if notChecked != "" {
+			v += "; " + notChecked
+		}
+		verdicts = append(verdicts, v)
 	}
 	if err := t.write(stdout, *format); err != nil {
 		return fail(stderr, 1, "%v", err)

@@ -113,11 +113,18 @@ sit under wrong paths". A lost stretch of lines can leave later settings
 under the wrong parent, so show flags such settings damaged and diff
 does not trust their paths. Region rows are not counted as problems.
 
-In text format each backup also gets a verdict line at the end: "SRC: ok"
-or "SRC: damaged, N problems", plus ", M damaged regions (lines F-T, ...)"
-when there are regions. Exit 1 if any backup has a problem, else 0. A
-backup with only one kind of file is checked as far as it goes, with a
-warning.`,
+In text format each backup also gets a verdict line at the end. It says
+what was checked:
+  SRC: ok                         both files, and the one against the other
+  SRC: settings ok; EEPROM not checked: no MCm file
+  SRC: EEPROM ok; settings not checked: no MCu file
+  SRC: settings ok, EEPROM ok; not checked against each other: no layout
+       for firmware V
+  SRC: damaged, N problems        plus ", M damaged regions (lines F-T,
+       ...)" when there are regions, and "; ... not checked: ..." as above
+Only "SRC: ok" means the whole backup was checked. Exit 1 if any backup
+has a problem, else 0. With --format jsonl or csv there are no verdict
+lines; warnings on stderr say what was not checked.`,
 		examples: []string{
 			"  levabak check private/backups/morning/                   # every backup in that directory",
 			"  levabak check DIR   # a damaged one ends: x.mcu.txt: damaged, 2 problems, 1 damaged region (lines 5-6)",

@@ -131,9 +131,12 @@ func loadBackups(args []string, stderr io.Writer) (bks []backup.Backup, code int
 	return bks, 0
 }
 
-// layouts looks up layouts per firmware and warns once per unknown one.
+// layouts looks up layouts per firmware and warns once per unknown one,
+// with why: what the command could not do without it. A command calls
+// get only where it needs the layout.
 type layouts struct {
 	stderr io.Writer
+	why    string
 	warned map[string]bool
 }
 
@@ -144,13 +147,17 @@ func (ls *layouts) get(fw string) (backup.Layout, bool) {
 			ls.warned = map[string]bool{}
 		}
 		ls.warned[fw] = true
-		if fw == "" {
-			warn(ls.stderr, "no firmware known (not in the file name; use --firmware): EEPROM entries have no names")
-		} else {
-			warn(ls.stderr, "no layout for firmware %s: EEPROM entries have no names", fw)
-		}
+		warn(ls.stderr, "%s: %s", noLayout(fw), ls.why)
 	}
 	return l, ok
+}
+
+// noLayout says why there is no layout for firmware fw.
+func noLayout(fw string) string {
+	if fw == "" {
+		return "no firmware version in the file name (give it with --firmware V before the subcommand)"
+	}
+	return "no layout for firmware " + fw
 }
 
 func hex4(off int) string { return fmt.Sprintf("0x%04X", off) }

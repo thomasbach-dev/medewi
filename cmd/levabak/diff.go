@@ -51,7 +51,7 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	var l backup.Layout
 	var haveLayout bool
 	if a.MCm != nil && b.MCm != nil {
-		l, haveLayout = (&layouts{stderr: stderr}).get(fw)
+		l, haveLayout = (&layouts{stderr: stderr, why: "EEPROM changes are shown as raw bytes, without names"}).get(fw)
 	} else {
 		l, haveLayout = backup.LayoutFor(fw)
 	}
