@@ -32,9 +32,11 @@ What a restore costs:
 
 const helpBody = `
 Each run needs the barista's yes, also a run again after a failure:
-it asks every time. levarestore prints a summary and then asks on the
-terminal (/dev/tty, not standard input):
+it asks every time. levarestore shows a summary and then asks, both on
+the terminal (/dev/tty, not standard input):
   Type "restore" to go on:
+When standard output is a pipe or a file, it gets the summary once the
+answer is in.
 Any other answer ends it, and nothing is sent. Without a terminal it
 stops with exit 2. --yes answers the prompt for a caller that already
 has her yes for this run (an agent asks first, every time). With --yes,

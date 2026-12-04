@@ -225,8 +225,11 @@ which includes a start without a terminal.
 2. **The yes.** The tool prints the summary: the file, the addresses,
    that the controller resets and the machine is away for about a
    minute and comes back as after a power-on, and the reminder about
-   the release. Without `--yes` it then opens the controlling terminal
-   (`/dev/tty`) and asks for the word `restore` there. Standard input
+   the release. Without `--yes` it opens the controlling terminal
+   (`/dev/tty`), writes the summary and the question there in one
+   piece, and asks for the word `restore`; a standard output that is
+   not a terminal gets the summary once the answer is in (through
+   `| tee` it could otherwise arrive after the question). Standard input
    is not used, so a pipe or `/dev/null` cannot answer. Without a
    controlling terminal: exit 2, and the message names `--yes` and says
    that it needs the barista's yes first. Any other answer than

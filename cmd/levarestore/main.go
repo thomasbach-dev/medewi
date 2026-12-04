@@ -38,6 +38,7 @@ const (
 // env is what the command takes from outside, so tests can replace it.
 type env struct {
 	stdout, stderr io.Writer
+	stdoutTerminal bool // standard output is a terminal
 	getenv         func(string) string
 	tty            func() (io.ReadWriteCloser, error) // opens /dev/tty
 	// session runs the restore; nil means the real one.
@@ -62,9 +63,10 @@ type job struct {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	e := env{
-		stdout: os.Stdout,
-		stderr: os.Stderr,
-		getenv: os.Getenv,
+		stdout:         os.Stdout,
+		stderr:         os.Stderr,
+		stdoutTerminal: isTerminal(os.Stdout),
+		getenv:         os.Getenv,
 		tty: func() (io.ReadWriteCloser, error) {
 			return os.OpenFile("/dev/tty", os.O_RDWR, 0)
 		},
@@ -125,9 +127,19 @@ func run(ctx context.Context, args []string, e env) int {
 		defer func() { _ = f.Close() }()
 		j.wire = f
 	}
-	summary(e.stdout, filepath.Base(src), j)
-	if !o.yes {
-		if code := confirm(ctx, e); code != 0 {
+	sum := summary(filepath.Base(src), j)
+	if o.yes {
+		_, _ = io.WriteString(e.stdout, sum)
+	} else {
+		// The terminal gets the summary together with the question. Through
+		// a pipe (2>&1 | tee) the summary can arrive after the question, so
+		// standard output gets it only when the answer is in, and only when
+		// it is not the terminal itself.
+		code := confirm(ctx, e, sum)
+		if !e.stdoutTerminal {
+			_, _ = io.WriteString(e.stdout, sum)
+		}
+		if code != 0 {
 			if j.wire != nil {
 				_ = os.Remove(o.wireLog) // nothing was sent: no log to keep
 			}
@@ -322,12 +334,18 @@ func withSibling(bks []backup.Backup, notes []string) (_ []backup.Backup, _ []st
 	return pb, pn, "", nil
 }
 
-// summary prints what is restored where, and what it costs.
-func summary(w io.Writer, name string, j job) {
-	_, _ = fmt.Fprintf(w, "image:    %s  (check: ok, firmware %s)\n", name, j.firmware)
-	_, _ = fmt.Fprintf(w, "machine:  %s, bootloader %s\n", j.machine, j.bootloader)
-	_, _ = io.WriteString(w, costText)
-	_, _ = io.WriteString(w, "medewid must be released for at least 15 more minutes (medewictl release).\n")
+// summary says what is restored where, and what it costs.
+func summary(name string, j job) string {
+	return fmt.Sprintf("image:    %s  (check: ok, firmware %s)\n", name, j.firmware) +
+		fmt.Sprintf("machine:  %s, bootloader %s\n", j.machine, j.bootloader) +
+		costText +
+		"medewid must be released for at least 15 more minutes (medewictl release).\n"
+}
+
+// isTerminal reports whether f is a character device, as a terminal is.
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }
 
 // costText is what a restore costs; the summary and the help share it.
@@ -336,15 +354,15 @@ and comes back as after a power-on: it heats, and cold mode is lost.
 All settings are overwritten with the image.
 `
 
-// confirm asks for the word "restore" on the controlling terminal. It
-// returns 0 for a yes.
-func confirm(ctx context.Context, e env) int {
+// confirm shows the summary and asks for the word "restore", both on the
+// controlling terminal and in one write. It returns 0 for a yes.
+func confirm(ctx context.Context, e env, sum string) int {
 	t, err := e.tty()
 	if err != nil {
 		return fail(e.stderr, 2, "no terminal to ask on; a person runs this at a terminal, or pass --yes once the barista has said yes to this run")
 	}
 	defer func() { _ = t.Close() }()
-	if _, err := fmt.Fprintf(t, "Type %q to go on: ", confirmWord); err != nil {
+	if _, err := fmt.Fprintf(t, "%sType %q to go on: ", sum, confirmWord); err != nil {
 		return fail(e.stderr, 1, "write to the terminal: %v: nothing was sent", err)
 	}
 	answer := make(chan string, 1)

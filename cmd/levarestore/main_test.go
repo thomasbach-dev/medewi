@@ -22,11 +22,12 @@ import (
 type fakeTTY struct {
 	in     io.Reader
 	out    bytes.Buffer
+	writes int
 	closed bool
 }
 
 func (f *fakeTTY) Read(p []byte) (int, error)  { return f.in.Read(p) }
-func (f *fakeTTY) Write(p []byte) (int, error) { return f.out.Write(p) }
+func (f *fakeTTY) Write(p []byte) (int, error) { f.writes++; return f.out.Write(p) }
 func (f *fakeTTY) Close() error                { f.closed = true; return nil }
 
 // harness is a fake env with a recording session.
@@ -36,6 +37,7 @@ type harness struct {
 	tty            *fakeTTY
 	ttyErr         error
 	ttyOpened      bool
+	stdoutTerminal bool
 	jobs           []job
 	wireMode       os.FileMode // mode of the --wire-log file, seen in the session
 }
@@ -46,9 +48,10 @@ func newHarness() *harness {
 
 func (h *harness) env() env {
 	return env{
-		stdout: &h.stdout,
-		stderr: &h.stderr,
-		getenv: func(k string) string { return h.vars[k] },
+		stdout:         &h.stdout,
+		stderr:         &h.stderr,
+		stdoutTerminal: h.stdoutTerminal,
+		getenv:         func(k string) string { return h.vars[k] },
 		tty: func() (io.ReadWriteCloser, error) {
 			h.ttyOpened = true
 			if h.ttyErr != nil {
@@ -368,8 +371,17 @@ func TestConfirm(t *testing.T) {
 		j.bootloader != "127.0.0.1:2323" || j.timeout != 2*time.Minute || j.wire != nil {
 		t.Errorf("job %+v", j)
 	}
-	if got := h.tty.out.String(); got != `Type "restore" to go on: ` {
+	// The summary and the question reach the terminal as one piece: a
+	// summary that goes through a pipe (tee) can arrive after the question.
+	sum := h.stdout.String()
+	if !strings.HasPrefix(sum, "image:    ") || !strings.HasSuffix(sum, "(medewictl release).\n") {
+		t.Errorf("stdout %q", sum)
+	}
+	if got := h.tty.out.String(); got != sum+`Type "restore" to go on: ` {
 		t.Errorf("tty got %q", got)
+	}
+	if h.tty.writes != 1 {
+		t.Errorf("%d writes to the tty, want 1", h.tty.writes)
 	}
 	if strings.Contains(h.stdout.String(), "Type") {
 		t.Errorf("question on stdout: %q", h.stdout.String())
@@ -457,6 +469,23 @@ func TestNoTerminal(t *testing.T) {
 	}
 	if s := h.stderr.String(); !strings.Contains(s, "--yes") || !strings.Contains(s, "barista") {
 		t.Errorf("stderr %q", s)
+	}
+}
+
+// With standard output on the terminal the summary is shown once, by
+// the question; nothing repeats it.
+func TestConfirmStdoutTerminal(t *testing.T) {
+	h := newHarness()
+	h.stdoutTerminal = true
+	h.answer("restore\n")
+	if code := h.run("--machine", addr, mcmFile(t, stem+".mcm.hex", image())); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.stderr.String())
+	}
+	if h.stdout.Len() != 0 {
+		t.Errorf("stdout %q, want nothing", h.stdout.String())
+	}
+	if got := h.tty.out.String(); !strings.HasPrefix(got, "image:    ") {
+		t.Errorf("tty got %q", got)
 	}
 }
 
