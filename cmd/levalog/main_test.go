@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/logview"
 	"github.com/thomasbach-dev/medewi/rawlog"
 )
 
@@ -429,7 +430,9 @@ func runDir(t *testing.T, rotate time.Duration, steps []step) string {
 	start := time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC)
 	now := start
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-	l, err := rawlog.Open(rawlog.Config{Dir: dir, Now: clock, RotateEvery: rotate})
+	// The buffer holds every step: a full buffer drops events, and the
+	// files would then depend on how fast the writer keeps up.
+	l, err := rawlog.Open(rawlog.Config{Dir: dir, Now: clock, RotateEvery: rotate, Buffer: len(steps) + 16})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,6 +446,9 @@ func runDir(t *testing.T, rotate time.Duration, steps []step) string {
 	s.Close()
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if n := l.Dropped(); n != 0 {
+		t.Fatalf("raw log dropped %d events", n)
 	}
 	return dir
 }
@@ -788,39 +794,33 @@ func TestEventsExtendCap(t *testing.T) {
 	}
 }
 
-// peakHeap runs levalog with args, output discarded, and returns the peak
-// heap in use above what was in use before, sampled every millisecond.
-func peakHeap(t *testing.T, args ...string) uint64 {
+// liveHeap runs levalog with args, output discarded, and returns the
+// largest live heap above the live heap before, measured after each file
+// it decodes. logview.AfterFile forces a collection there and then reads
+// HeapAlloc: garbage the collector has not freed yet does not count, so
+// the result does not depend on when the collector runs. It fails the test
+// unless the hook ran for at least files files.
+func liveHeap(t *testing.T, files int, args ...string) uint64 {
 	t.Helper()
-	runtime.GC()
 	var ms runtime.MemStats
+	runtime.GC()
 	runtime.ReadMemStats(&ms)
-	base, peak := ms.HeapInuse, ms.HeapInuse
-	done := make(chan struct{})
-	sampled := make(chan uint64)
-	go func() {
-		tick := time.NewTicker(time.Millisecond)
-		defer tick.Stop()
-		var ms runtime.MemStats
-		for {
-			select {
-			case <-done:
-				sampled <- peak
-				return
-			case <-tick.C:
-				runtime.ReadMemStats(&ms)
-				peak = max(peak, ms.HeapInuse)
-			}
-		}
-	}()
+	base, peak, calls := ms.HeapAlloc, ms.HeapAlloc, 0
+	logview.AfterFile = func() {
+		calls++
+		runtime.GC()
+		runtime.ReadMemStats(&ms)
+		peak = max(peak, ms.HeapAlloc)
+	}
+	defer func() { logview.AfterFile = nil }()
 	var errb bytes.Buffer
-	code := run(args, strings.NewReader(""), io.Discard, &errb)
-	close(done)
-	p := <-sampled
-	if code != 0 {
+	if code := run(args, strings.NewReader(""), io.Discard, &errb); code != 0 {
 		t.Fatalf("%q: exit %d, stderr %q", args, code, errb.String())
 	}
-	return p - min(p, base)
+	if calls < files {
+		t.Fatalf("%q: live heap measured after %d files, want at least %d", args, calls, files)
+	}
+	return peak - min(peak, base)
 }
 
 func TestMemoryBoundedByFile(t *testing.T) {
@@ -843,14 +843,25 @@ func TestMemoryBoundedByFile(t *testing.T) {
 	if err := os.WriteFile(xml, []byte(x.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// 2000 reports per file (500 s at 4/s), a shot every 140 reports.
-	const perFile = 2000
+	// 280 reports per file (70 s at 4/s), a shot every 140 reports.
+	const perFile = 280
 	var day []step
 	for len(day) < 24*perFile {
 		day = append(day, concat(idleSteps(80), pumpRun(40, "9.00"))...)
 	}
 	few := runDir(t, perFile*250*time.Millisecond, day[:2*perFile])
 	many := runDir(t, perFile*250*time.Millisecond, day[:24*perFile])
+	for dir, want := range map[string]int{few: 2, many: 24} {
+		if files, err := logview.Select(dir, time.Time{}, time.Time{}); err != nil || len(files) != want {
+			t.Fatalf("%s: %d raw logs (%v), want %d", dir, len(files), err, want)
+		}
+	}
+	// The live heap is measured between files. Keeping a file's events
+	// takes more than perFile*289 bytes (79 KB), so a reader that keeps
+	// every file adds more than 22*79 KB = 1.7 MB for 24 files. What may
+	// grow is what levalog keeps by design, the runs found: a few KB per
+	// file.
+	const bound = 512 << 10
 	for _, args := range [][]string{
 		{"runs"},
 		{"events", "--format", "jsonl"},
@@ -858,11 +869,11 @@ func TestMemoryBoundedByFile(t *testing.T) {
 		{"events", "--event", "report"},
 	} {
 		a := append([]string{"--xml", xml}, args...)
-		pf := peakHeap(t, append(a, "--dir", few)...)
-		pm := peakHeap(t, append(a, "--dir", many)...)
-		t.Logf("%q: peak heap %d MB for 2 files, %d MB for 24", args, pf>>20, pm>>20)
-		if pm > 64<<20 || pm > pf+8<<20 {
-			t.Errorf("%q: peak heap %d MB for 24 files vs %d MB for 2: grows with the input", args, pm>>20, pf>>20)
+		pf := liveHeap(t, 2, append(a, "--dir", few)...)
+		pm := liveHeap(t, 24, append(a, "--dir", many)...)
+		t.Logf("%q: live heap %d KB for 2 files, %d KB for 24", args, pf>>10, pm>>10)
+		if pm > pf+bound {
+			t.Errorf("%q: live heap %d KB for 24 files vs %d KB for 2: grows with the input", args, pm>>10, pf>>10)
 		}
 	}
 }

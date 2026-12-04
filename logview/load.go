@@ -157,6 +157,14 @@ func (s *Stream) Add(paths ...string) error {
 		if err != nil {
 			return err
 		}
+		if AfterFile != nil {
+			AfterFile()
+		}
 	}
 	return nil
 }
+
+// AfterFile is a test hook: when set, Stream.Add calls it after each file
+// is decoded and its entries are handed on, so a test can measure there
+// what is kept from file to file. Leave it nil outside tests.
+var AfterFile func()
