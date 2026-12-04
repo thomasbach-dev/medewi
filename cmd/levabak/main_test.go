@@ -246,8 +246,8 @@ func TestDiff(t *testing.T) {
 	if _, out, _ := run0(t, "diff", la, lb); !strings.Contains(out, "Alpha/Gain") || strings.Contains(out, "0x0173") {
 		t.Errorf("two lone MCu files: %q", out)
 	}
-	code, out, errs := run0(t, "diff", a, a)
-	if code != 0 || !strings.Contains(errs, "no differences") || strings.Count(out, "\n") > 1 {
+	code, out, errs := run0(t, "diff", la, la)
+	if code != 0 || !strings.HasPrefix(out, "settings: no differences;") || strings.Count(out, "\n") > 1 {
 		t.Errorf("equal: %d %q %q", code, out, errs)
 	}
 	if code, _, errs := run0(t, "diff", a); code != 2 || !strings.Contains(errs, "found 1") {

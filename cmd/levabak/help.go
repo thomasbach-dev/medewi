@@ -40,7 +40,8 @@ themselves and within one directory: "x.mcu.txt x.mcm.hex" is one backup,
 not two. A file named alone also takes its other half from next to it:
 for x.mcm.hex the file x.mcu.txt in the same directory, and the other way
 round, when it is there and pairs. So "diff a.mcu.txt b.mcu.txt"
-compares the EEPROM too when a.mcm.hex and b.mcm.hex are there.
+compares the EEPROM too when a.mcm.hex and b.mcm.hex are there; use
+diff --section setting for the settings alone.
 A directory is also read through its subdirectories, always. The
 backups from one directory argument come ordered by the time in their file
 names (stable; undated ones last), so "diff DIR" takes the older as A.
@@ -70,8 +71,11 @@ empty and stderr says: levabak: no rows match --path "PREFIX".
 
 Firmware comes from the file name. --firmware V, given BEFORE the
 subcommand, overrides it for every backup. The EEPROM layout is known per
-firmware (see layout); for an unknown firmware EEPROM entries have no names
-(one warning on stderr), and diff still reports changed bytes raw.
+firmware (see layout). For a firmware without one, a subcommand that needs
+the layout warns once on stderr and says what it could not do: check
+does not check the settings against the EEPROM, show --eeprom shows no
+entries, and diff shows changed EEPROM bytes raw. Subcommands that do
+not need it stay silent.
 
 Sensitive data: output is local, like the dumps it reads, and is NOT
 redacted. A dump may hold the license key. Keep dumps and output out of the
@@ -80,8 +84,8 @@ repo and out of pasted text.
 Warnings and errors go to stderr as "levabak: ..." lines; check's
 problems are rows on stdout.
 Exit codes: 0 ok, 1 read error (and check finding a problem, write
-refusing an edit or a file), 2 usage error.
-diff exits 0 whether or not the backups differ.`
+refusing an edit or a file), 2 usage error (also diff with nothing to
+compare). diff exits 0 whether or not the backups differ.`
 
 // subHelp is one subcommand's part of the help.
 type subHelp struct {
@@ -172,7 +176,8 @@ only when its flag byte says the test ran. There
 	},
 	{
 		name: "diff",
-		text: `usage: levabak [--firmware V] diff [--format F] [--path PREFIX] A B
+		text: `usage: levabak [--firmware V] diff [--format F] [--path PREFIX]
+             [--section S] [--limit N] A B
 
 diff compares exactly two backups (after resolution: two files, two pairs,
 or a directory holding two; anything else is a usage error that lists what
@@ -200,14 +205,34 @@ pump power as a flow rate; the stored value is not compared. A setting
 in a damaged region of a damaged backup (see check) is marked damaged in
 note instead of being reported as added or removed; with any damage a
 path on one side only is "damaged; only in A" or "damaged; only in B".
-Damaged input still diffs, with a warning. With no differences nothing
-is printed but a "no differences" line on stderr. If the two backups'
-firmware differs (file names), diff warns and uses A's for the layout;
---firmware (before the subcommand) chooses the layout and also silences
-that warning. Exit 0 either way.`,
+Damaged input still diffs, with a warning.
+
+A summary line says per section what was compared, after the rows in
+text and on stderr in jsonl and csv:
+  settings: 3 rows differ; EEPROM: no differences
+  settings: no differences; EEPROM: not compared: b has no MCm file
+"no differences" is said only of a section that was compared. A section
+is compared when both backups have its file (setting: the MCu file,
+eeprom: the MCm file). If no section can be compared (one backup has
+only an MCu file, the other only an MCm file), diff says "nothing to
+compare" and exits 2.
+
+--section setting or --section eeprom keeps only that section's rows
+(in every format). Text prints at most --limit rows (default 50; 0: all)
+and then says how many it left out; jsonl and csv always print every
+row, and --limit with them is a usage error. In text a long run of
+changed bytes is cut after 32 hex digits, with its length: "0a1b…
+(1024 bytes)"; jsonl and csv print it whole.
+
+If the two backups' firmware differs (file names), diff warns and
+uses A's for the layout; --firmware (before the subcommand) chooses the
+layout and also silences that warning. Both that warning and the one
+about a missing layout come only when EEPROM bytes changed. Exit 0
+whether or not the backups differ.`,
 		examples: []string{
 			"  levabak diff \"$D\"/*_pre-x.* \"$D\"/*_post-x.*   # two pairs, A = pre",
-			"  levabak diff --format jsonl a.mcu.txt b.mcu.txt | jq -r '.key'     # changed paths",
+			"  levabak diff --section setting a.mcu.txt b.mcu.txt          # the settings only",
+			"  levabak diff --format jsonl a.mcu.txt b.mcu.txt | jq -r '.key'     # changed keys",
 		},
 	},
 	{
