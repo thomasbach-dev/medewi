@@ -78,6 +78,40 @@ func TestParseMCmProblems(t *testing.T) {
 	}
 }
 
+func TestParseMCmGapText(t *testing.T) {
+	r0 := rec(0, bytes16(1))
+	tests := []struct {
+		name string
+		next string
+		want string
+	}{
+		{
+			"three records", rec(0x40, bytes16(2)),
+			"3 records (48 bytes) are missing before this line (record at address 0x0040, want 0x0010)",
+		},
+		{
+			"one record", rec(0x20, bytes16(2)),
+			"1 record (16 bytes) is missing before this line (record at address 0x0020, want 0x0010)",
+		},
+		{
+			"odd bytes", rec(0x15, bytes16(2)),
+			"5 bytes are missing before this line (record at address 0x0015, want 0x0010)",
+		},
+		{
+			"back", rec(0x08, bytes16(2)),
+			"this record goes back over data already read (record at address 0x0008, want 0x0010)",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := backup.ParseMCm([]string{r0, tc.next, ":00000001F"})
+			if len(m.Problems) != 1 || m.Problems[0].Text != tc.want {
+				t.Errorf("problems %+v\nwant %q", m.Problems, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseMCmImageStopsAtProblem(t *testing.T) {
 	r0 := rec(0, bytes16(1))
 	m := backup.ParseMCm([]string{r0, rec(0x20, bytes16(2)), ":00000001F"})
