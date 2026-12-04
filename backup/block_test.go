@@ -154,3 +154,54 @@ func TestLayout32State(t *testing.T) {
 		t.Errorf("got %d state entries, want %d", got, want)
 	}
 }
+
+func TestStateEntry(t *testing.T) {
+	img := blockImage(0x08, 3, 925)
+	cases := []struct {
+		name    string
+		img     []byte
+		off     int
+		want    string // the entry's name, "" for none
+		counter bool
+	}{
+		{"counter", img, 0x09, "saves", true},
+		{"setpoint", img, 0x0A, "setpoint", false},
+		{"inside an entry", img, 0x0B, "", false},
+		{"the block's first byte, no entry", img, 0x08, "", false},
+		{"fixed entry", img, 0x00, "", false},
+		{"no block", blockImage(-1, 0, 0), 0x09, "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, counter, ok := blockLayout.StateEntry(c.img, c.off)
+			if ok != (c.want != "") || e.Name != c.want || ok && e.Offset != c.off || counter != c.counter {
+				t.Errorf("got %+v, counter %v, ok %v", e, counter, ok)
+			}
+		})
+	}
+}
+
+// In layout32 the block's counters are its entries without an MCu path.
+func TestLayout32StateCounters(t *testing.T) {
+	l, _ := LayoutFor("3.2")
+	img := make([]byte, 4096)
+	const base = 0x0021
+	img[base] = 0x06
+	var counters, setpoints []string
+	for _, s := range l.State.Entries {
+		e, counter, ok := l.StateEntry(img, base+s.Offset)
+		if !ok {
+			t.Fatalf("no state entry at %#x", base+s.Offset)
+		}
+		if counter {
+			counters = append(counters, e.Name)
+		} else {
+			setpoints = append(setpoints, e.Name)
+		}
+	}
+	wantC := []string{"run counter?", "flow-meter ticks, lifetime?", "flow-meter ticks, copy or trip", "flow-meter ticks, resettable?", "shot counter?"}
+	wantS := []string{"PID 1 setpoint (°)", "PID 2 setpoint (°)?"}
+	if !reflect.DeepEqual(counters, wantC) || !reflect.DeepEqual(setpoints, wantS) {
+		t.Errorf("counters %q, setpoints %q", counters, setpoints)
+	}
+}

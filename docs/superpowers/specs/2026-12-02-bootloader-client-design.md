@@ -116,9 +116,11 @@ without an end record or with other line ends.
   first byte the port shows the firmware's line. A banner means the
   firmware runs and no stream is on. A report line or a display frame
   means another client holds the machine: the client stops without
-  having sent a byte. It takes every line that holds one of `{`, `}`,
-  `<` or `>` for one: that also covers the cut-off tail of a record and
-  records glued together, and the banner holds none of them.
+  having sent a byte. It takes a line for one when the line starts with
+  `{` or `<`, or ends with `}` or `>`: that also covers the cut-off tail
+  of a record and records glued together. A line that only holds such a
+  byte in its middle is not one: the firmware's greeting has a help line
+  like that (found with `levarestore`, 2026-12-03).
 - **Step 2** sends CR LF because that is what the sessions sent. The
   client waits for the whole menu line before step 3, because keys sent
   before the menu shows are lost (and an `e` as first data only resets).

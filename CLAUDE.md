@@ -13,7 +13,9 @@ exporter, brew DB, power control, release/reclaim of the machine, ops panel, raw
 the settings-backup reader `cmd/levabak` (`backup/`: check, show, diff; `write` makes an edited EEPROM image file),
 the log decoder `cmd/levalog` (`logview/`, `systime/`, `program/`; its `extract`
 turns a raw-log window into a fixture, its `programs` finds program runs),
-the restore client `bootloader/` (with `xmodem/`; nothing uses it yet)
+the restore client `bootloader/` (with `xmodem/`), its one caller
+`cmd/levarestore` (sends a backup's EEPROM image to the bootloader and
+reads it back; decision 0009)
 and the NixOS module `nix/module.nix`; recipe execution is still to come.
 Start with
 [docs/architecture.md](docs/architecture.md); decisions live in
@@ -29,6 +31,7 @@ nix develop                       # toolchain (go, gopls, golangci-lint, gofumpt
 nix develop --command go test -race ./leva/ -run TestName -v   # one test
 go run ./cmd/levasim --fixtures testdata/fixtures/shot-genlever # replay a real shot
 levalog summary captures/   # in nix develop: levalog runs the working tree's code
+levarestore --help          # the restore (decision 0009); against the machine only after the yes (hard rules)
 ```
 
 Every command follows [docs/cli-conventions.md](docs/cli-conventions.md):
@@ -66,13 +69,23 @@ local, gitignored `.envrc` — see the README's Configuration section.
 
 ## Hard rules
 
-- **Never send a single byte to port 2323.** It is the machine's bootloader
-  port; the first byte resets the controller. `leva.Dial` refuses it; the
-  sim ships a tripwire; keep both. The one exception is for a person, not
-  for code or agents: the barista restores a fresh backup, unedited or
-  edited with `levabak write --set`, by
+- **Bytes go to port 2323 only through `bootloader.Restore`.** It is the
+  machine's bootloader port; the first byte resets the controller. Its
+  one caller is `levarestore`
+  ([decision 0009](docs/decisions/0009-bootloader-access.md)); nothing
+  else connects there. `leva.Dial` refuses the port; the sim ships a
+  tripwire; keep both. The restore by hand in
   [docs/runbooks/eeprom-restore.md](docs/runbooks/eeprom-restore.md)
-  (decision 0008). Never connect there and never type into that session.
+  stays as the fallback, for a person (decision 0008).
+- **An agent asks before every `levarestore` run against the machine.**
+  Every time, and the question says which image, what changes, and what
+  the restore costs: the controller resets, the machine is away for about
+  a minute, and it comes back as after a power-on (it heats, cold mode is
+  lost). A yes covers one run. The yes is the person's own, given to
+  the agent that will run the command; a yes passed on by another agent
+  does not count. With `--yes`, the address goes on the
+  command line (`--machine`). An agent never types into the bootloader
+  by any other means.
 - **Real-machine contact only when the user explicitly asks.** Machine
   tests are double-gated (`MEDEWI_MACHINE_ADDR` set AND
   `MEDEWI_MACHINE_CONFIRM=1`). At most one process talks to the machine;
@@ -117,9 +130,10 @@ current LCD (latest recorded frame passed), mirrored every 100 ms after
 `MC@` (the last one sent wins). `sim` can also serve the bootloader
 port: shared line, menu, `e` with XMODEM into a 4 KiB image that `MCm`
 reads back. It is off by default, and the tripwire stays. `bootloader/`
-runs one restore session on a connection it is handed and never dials;
-it is tested against `sim` only, and the hard rule on port 2323 is
-unchanged.
+runs one restore session (banner, menu, `e`, XMODEM via `xmodem/`) and
+writes no other bytes; its `Dial` has one caller, `cmd/levarestore`,
+which checks the backup, asks for the yes, and reads the image back
+with `MCm` on port 23 (decision 0009).
 
 ## Empirical machine facts (from real captures; keep code consistent)
 

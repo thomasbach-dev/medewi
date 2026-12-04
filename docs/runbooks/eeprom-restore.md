@@ -1,20 +1,288 @@
-# Runbook: restore a backup by the vendor procedure
+# Runbook: restore a backup
 
-The one allowed contact with the bootloader port
-([decision 0008](../decisions/0008-manual-restore-probe.md), issue #83).
-The barista sends the machine a fresh backup of its own EEPROM, with a
-terminal program, and keeps a log of every byte. The image is either
-unedited (then no setting changes) or edited with `levabak write --set`
-(then exactly those settings change).
+Two ways to put a backup's EEPROM image back on the machine:
 
-Plan 30 minutes in which nobody needs coffee. Read the whole runbook
-once before the session, the section "When something goes wrong"
-included.
+- **With `levarestore`** (the first part): one command sends the image
+  to the bootloader on port 2323 and reads it back
+  ([decision 0009](../decisions/0009-bootloader-access.md)).
+- **By hand (fallback)** (the second part): the vendor procedure with a
+  terminal program
+  ([decision 0008](../decisions/0008-manual-restore-probe.md)). Use it
+  when `levarestore` cannot help.
 
-## Safety rules (read first)
+Both reset the controller. The machine is away for about a minute and
+comes back as after a power-on: it heats, and cold mode is lost. So each
+run needs the barista's yes, and she decides when. An agent asks her
+first, every time, and says which image, what changes, and what the
+restore costs; a yes covers one run.
 
-1. **A person does this, by hand.** No medewi tool and no agent connects
-   to port 2323 or types into the session.
+Plan 30 minutes in which nobody needs coffee. Read the part you use
+once before you start, and the section "When something goes wrong" at
+the end.
+
+## With `levarestore`
+
+`levarestore` checks the backup as `levabak check` does, prints what
+it will do, and asks for the word `restore` on the terminal. Then it
+sends the image and reads it back with `MCm`. It sends nothing to a
+damaged backup, to a machine with another firmware, or while another
+client holds the machine. `levarestore --help` has the flags and the
+outcomes.
+
+The examples use `private/backups`; set `D` to your own backup
+directory.
+
+### Prerequisites
+
+- Machine on, idle, warmed up or not; nobody brewing, no program
+  running. Do not start from cold mode if you want to keep it.
+- The machine's Wifi mode is AP or STA, not STA+AP.
+- Status Monitor and phone apps closed; no other client on port 23
+  except medewid, which step 2 releases.
+- The license key at hand on paper or in the vendor's mail, in case the
+  settings have to be entered again.
+- A computer with a stable connection to the machine (not at the edge
+  of the Wifi): brewhost, where the module installs `levarestore`, or
+  the laptop in the repo's root, in `nix develop`.
+- `MEDEWI_MACHINE_ADDR` set to the machine's port-23 address
+  (`echo $MEDEWI_MACHINE_ADDR`). The tool takes the bootloader's
+  address from its host, with port 2323.
+
+### 1. Fresh backup, checked
+
+medewid still owns the machine for this step. A fresh backup is the
+record of what the machine holds now, whatever you restore.
+
+```sh
+D=private/backups
+medewictl backup --out "$D" --note pre-restore
+levabak check "$D"/*_pre-restore.*
+```
+
+Go on only if `check` ends with `ok` and exit code 0. A damaged backup
+is never sent: take a new one.
+
+Then pick the image to send. The steps below call it `SRC`. A backup
+only fits the firmware version in its name; `levarestore` compares it
+with the machine's and refuses another.
+
+- **The fresh backup, unedited.** No setting changes.
+
+  ```sh
+  D=private/backups
+  SRC=$(ls "$D"/*_pre-restore.mcm.hex | tail -1); echo "$SRC"
+  ```
+
+- **An older backup**, to get back settings that were lost or changed.
+  It also brings back that day's counters and saved setpoint. List the
+  backups, and take the newest one from before the trouble that `check`
+  calls `ok` (the time in the name is UTC):
+
+  ```sh
+  D=private/backups
+  levabak check "$D"
+  ```
+
+  Then set `SRC` to its `.mcm.hex` file. An example; your name differs:
+  `SRC=$D/2026-11-20T081500Z_3.2_weekly.mcm.hex`.
+
+- **An edited image**, to change settings. Make it from the fresh
+  backup with `levabak write --set`. Keep the firmware version in its
+  name, so `levarestore` can check it. The example sets the eco timer
+  to 46 minutes; `levabak show --eeprom` lists the paths that can be
+  set.
+
+  ```sh
+  D=private/backups
+  ORIG=$(ls "$D"/*_pre-restore.mcm.hex | tail -1)
+  SRC=${ORIG%.mcm.hex}-edit.mcm.hex
+  levabak write --out "$SRC" --set 'Eco/Eco=46' "$ORIG"
+  levabak diff "$ORIG" "$SRC"
+  ```
+
+  `write` and `diff` must both show the settings you asked for and the
+  checksum byte 0x0087, and nothing else. Stop if there is more.
+
+**The machine already shows factory defaults, or my newest backup is
+damaged.** Take the fresh backup anyway: it is the record of the bad
+state, and `levabak check` must still call it `ok`. Restore the newest
+backup from before the trouble that `levabak check` calls `ok` and
+that fits the firmware.
+What was changed after that backup is entered by hand afterwards;
+`levabak show` on a damaged backup's `.mcu.txt` can still show most
+of it.
+
+### 2. Release the machine
+
+```sh
+medewictl release --until=+1h
+```
+
+From here on medewid is off the machine. The ops panel shows the
+release. If medewid takes the machine back during a restore, its
+commands reach the bootloader as menu keys. So before every run of
+`levarestore`, check that the release still holds for at least 15 more
+minutes; if not, run this step again. See it on the ops panel, or in
+the `released_until:` line of `medewictl status`. The tool asks for 15
+minutes because a run takes about two minutes; the by-hand part asks
+for 30, because a session by hand takes much longer.
+
+### 3. Restore
+
+```sh
+MACHINE=${MEDEWI_MACHINE_ADDR}
+SRC=$(ls private/backups/*_pre-restore.mcm.hex | tail -1)
+levarestore --machine "$MACHINE" "$SRC"
+```
+
+Set `SRC` as in step 1 if you send another image. The tool first
+shows the summary and the question, both on the terminal:
+
+```
+image:    2026-12-02T191000Z_3.2_pre-restore.mcm.hex  (check: ok, firmware 3.2)
+machine:  machine.example:23, bootloader machine.example:2323
+This resets the controller. The machine is away for about a minute
+and comes back as after a power-on: it heats, and cold mode is lost.
+All settings are overwritten with the image.
+medewid must be released for at least 15 more minutes (medewictl release).
+Type "restore" to go on:
+```
+
+Given the `.mcm.hex` file, the tool also reads the `.mcu.txt` file next
+to it (same name stem), if there is one, and checks the settings in it
+against the image. Without one, it says `levarestore: no MCu file next
+to it: the settings were not cross-checked` above the summary and goes
+on. That is fine for an edited image, which has no `.mcu.txt` of its
+own: `levabak check` in step 1 checked the backup it was made from.
+
+Type `restore` and press Enter. Any other answer ends it, and nothing
+is sent. To keep the output, add `2>&1 | tee FILE`: the question still
+comes on the terminal, and the summary goes into the file once you
+have answered (so the terminal shows it twice). Then:
+
+```
+banner seen (firmware 3.2), entering the bootloader
+will send 91 blocks
+sent
+firmware is back, reading MCm
+read-back: identical to the image sent
+```
+
+The display goes black while the image is sent (about 20 s). The tool
+then waits for the firmware to come back, up to 90 s (`--timeout`).
+Exit code 0 means the machine holds exactly the image you sent.
+
+An agent that runs the command for the barista, after her yes for this
+run, adds `--yes` in place of the prompt. With `--yes`, `--machine`
+must be on the command line.
+
+### 4. What the outcome means
+
+Every message starts with `levarestore:` and says how far the run got.
+Exit code 1, unless it says otherwise below.
+
+- **Refused before the prompt** (`the backup is damaged: not
+  restored`, `no firmware version in the file name; give it with
+  --firmware`, `found 2 backups, want exactly one`): nothing was sent.
+  Pick another image or fix the argument. For a damaged backup each
+  problem line starts with the file it is in, and the last line is
+  `Take the newest backup that "levabak check" calls ok.` `--firmware
+  V` gives the version only for a file whose name has none; a
+  `--firmware` that differs from the name's is refused with exit 2.
+- **`not confirmed: nothing was sent`**: the answer was not `restore`.
+  Nothing happened.
+- **`not started: nothing was sent.`** The controller was not touched.
+  The message says why:
+  - `Another client holds the machine: release medewid (medewictl
+    release) and close other apps, then run this again.` Do step 2,
+    close the apps, then run the same command again (step 3); it asks
+    for the yes again.
+  - `The machine runs firmware ..., the image is for firmware ....` An
+    image only fits the firmware it came from. Take a backup made on
+    the firmware the machine runs now.
+  - Anything else (no banner, no connection): check the network and
+    the machine, then run the same command again (step 3); it asks for
+    the yes again.
+  - `bootloader: no idle banner` twice in a row: the firmware may not
+    show its normal banner (for example after a factory reset). Restore
+    by hand, with the fallback procedure (the second part).
+- **`reset only: the controller was reset, nothing was written. You can
+  run this again (it asks for the yes again).`** The machine comes back
+  with its old settings after about a minute. Then run the same command
+  again (step 3); it asks for the yes again. The tool prints the command
+  to run again below the message; with `--wire-log` it carries a new
+  file name, because the tool refuses a file that exists.
+- **`partly written: the image may be stored in part. Run the same
+  command again now (it asks for the yes again). Do not reclaim, and do
+  not change settings by hand.`** The tool prints the command to run
+  again below the message (with `--wire-log`, under a new file name). See "The transfer fails" below.
+- **`sent, but not verified: ...`** The image was sent in full, but no
+  good `MCm` came back in time. The message ends: `If the machine is
+  back (display on, banner on port 23): medewictl reclaim, then
+  medewictl backup and levabak diff against the image. If it is not
+  back: docs/runbooks/eeprom-restore.md, "The controller does not come
+  back after closing".` If it is back, that is step 5: do it and look
+  at the diff there.
+- **`read-back: differs from the image sent`**, then one row per
+  difference: its offset, what it is, and `sent ..., read ...`. For
+  example `0x0037  shot counter? (guess); a counter in the state block
+  sent 23, read 24`, or `0x0200  (no known entry)  sent 08, read f7`.
+  The last line is the verdict:
+  - `Only counters differ. The settings are as sent; the machine
+    counted between the restore and the read-back.` and `Exit code 1
+    because the read-back is not identical.` The restore is fine; go
+    on with step 5.
+  - `More than counters differ: run the same command again (it asks
+    for the yes again). If it differs again:
+    docs/runbooks/eeprom-restore.md, "By hand (fallback)".` Run the
+    same command again (step 3); it asks for the yes again. If it
+    differs again, restore the same image by hand (the second part)
+    and note the rows. One unknown byte matters because the tool
+    cannot say what that byte is for, so the stored image is not
+    proven to be the one sent. That is why it asks for another run
+    and does not guess.
+
+Exit code 2 is wrong usage: a missing argument, a wrong address (port
+2323 as `--machine`, or a `--bootloader` that is not on the machine's
+host), no terminal to ask on without `--yes`, or `--yes` without
+`--machine` on the command line. Nothing was sent.
+
+### 5. Reclaim, back up, compare
+
+Watch the machine first: does it heat, which mode is it in, is it back
+on the network? Then hand it back to medewid and compare:
+
+```sh
+D=private/backups
+SRC=$(ls "$D"/*_pre-restore.mcm.hex | tail -1)
+medewictl reclaim
+medewictl backup --out "$D" --note post-restore
+POST=$(ls "$D"/*_post-restore.mcm.hex | tail -1)
+levabak check "$D"/*_post-restore.*
+levabak diff "$SRC" "$POST"
+```
+
+Set `SRC` as in step 3 if you sent another image. `reclaim` can fail at
+first: medewid retries every 30 s. Try the backup again after a minute.
+
+Expected: `check` says `ok`; `diff` shows no `setting` row, and
+`eeprom` rows only for the counters of the state block, or none at all.
+
+## By hand (fallback)
+
+The barista sends the machine a backup of its own EEPROM, with a
+terminal program, and keeps a log of every byte. The image is a fresh
+backup, either unedited (then no setting changes) or edited with
+`levabak write --set` (then exactly those settings change). This is
+the procedure of [decision 0008](../decisions/0008-manual-restore-probe.md)
+(issue #83), and the way back when `levarestore` cannot help.
+
+### Safety rules (read first)
+
+1. **A person does this, by hand.** No agent types into the session.
+   Do not run `levarestore` at the same time: it is the only medewi code
+   that connects to port 2323
+   ([decision 0009](../decisions/0009-bootloader-access.md)).
 2. **Three keys only: RETURN, lower-case `e`, lower-case `q`.** Check
    that Caps Lock is off. The neighbours are destructive: `E` clears the
    EEPROM, `c` clears flash and EEPROM, `f` erases the firmware (ito
@@ -24,7 +292,9 @@ included.
    `levabak write --set`. Not an older one: it would bring back old
    counters and the old saved setpoint. Not an image edited by any
    other means: `write` fixes the checksum, and a wrong checksum costs
-   every setting.
+   every setting. This rule is the by-hand procedure's own (decision
+   0008); `levarestore` may send an older backup (decision 0009), at
+   the cost named there: the old counters and saved setpoint come back.
 4. **The first byte resets the controller.** Heating stops, a running
    program ends, cold mode is lost. While the bootloader runs, nothing
    regulates the boiler as far as we know: if the machine heats or
@@ -42,7 +312,7 @@ included.
    wire log hold the license key. They stay in the gitignored
    `private/` directory.
 
-## What we know, and from where
+### What we know, and from where
 
 Two programs are involved, on the two chips of the ito module.
 
@@ -134,7 +404,7 @@ Tried on a laptop against a local stand-in, not on the machine:
   like the vendor's terminal program. A backup file is about 11.5 kB of
   text: 91 blocks.
 
-## Prerequisites
+### Prerequisites
 
 - Machine on, idle, warmed up or not; nobody brewing, no program
   running. Do not start from cold mode if you want to keep it.
@@ -152,7 +422,7 @@ Tried on a laptop against a local stand-in, not on the machine:
   Open two terminals this way, both in the repo's root. Terminal 1 will
   hold the connection and the log, terminal 2 is where you type.
 
-## 1. Fresh backup, checked
+### 1. Fresh backup, checked
 
 medewid still owns the machine for this step.
 
@@ -165,7 +435,7 @@ levabak check "$D"/*_pre-restore.*
 Go on only if `check` ends with `ok` and exit code 0. A damaged backup
 is never restored: take a new one.
 
-## 2. The file to send
+### 2. The file to send
 
 The stored backup has LF line ends. A dump saved from a terminal, which
 is what the vendor's procedure sends, has CRLF. Send a CRLF copy:
@@ -207,7 +477,7 @@ levabak diff "$SRC" "$W/restore.hex"
 `write` and `diff` must both show the settings you asked for and the
 checksum byte 0x0087, and nothing else. Stop if there is more.
 
-## 3. Release the machine
+### 3. Release the machine
 
 ```sh
 medewictl release --until=+1h
@@ -223,7 +493,7 @@ rule 5). So before every return to step 4, check on the ops panel that
 the release still holds for at least 30 minutes. If it does not, run
 this step again first.
 
-## 4. Open the session
+### 4. Open the session
 
 Terminal 1 holds the TCP connection and logs both directions with
 timestamps. `W` is the session directory from step 2; check the path it
@@ -231,11 +501,11 @@ prints:
 
 ```sh
 W=$(ls -d private/restore-probe/*/ | tail -1); W=${W%/}; echo "$W"
-MACHINE=${MEDEWI_MACHINE_ADDR%:*}
-socat -x -v PTY,link="$PWD/$W/tty",rawer TCP:"$MACHINE":2323 2> "$W/wire.log"
+MACHINE_HOST=${MEDEWI_MACHINE_ADDR%:*}
+socat -x -v PTY,link="$PWD/$W/tty",rawer TCP:"$MACHINE_HOST":2323 2> "$W/wire.log"
 ```
 
-The variable is called `MACHINE` and not `HOST`, because zsh sets `HOST`
+The variable is called `MACHINE_HOST` and not `HOST`, because zsh sets `HOST`
 to the name of the laptop. A session once dialled the laptop itself that
 way.
 
@@ -259,7 +529,7 @@ to the bootloader, and you see it because of `--echo`.
 Note the wall-clock time of each step below on paper, and what the
 machine does: beeps, display, pump, heating lamp.
 
-## 5. Enter the bootloader
+### 5. Enter the bootloader
 
 Press RETURN once.
 
@@ -272,7 +542,7 @@ again until you type `e`. Both are normal.
 If nothing appears within 10 s: press nothing more. Go to "No answer
 after RETURN" below.
 
-## 6. Send the image
+### 6. Send the image
 
 1. Check Caps Lock. Type a lower-case `e`. Do this only after the menu
    has appeared (step 5). An `e` typed first, without a RETURN before
@@ -291,7 +561,7 @@ Do not type while the transfer runs.
 If `sx` ends with `Transfer incomplete`, the terminal shows `BAD
 FORMAT`, or no `C` ever appears: go to "The transfer fails" below.
 
-## 7. Leave the bootloader
+### 7. Leave the bootloader
 
 After a transfer the bootloader prints nothing and does not react to
 `q` or RETURN (first session). The way out is to close the connection:
@@ -309,7 +579,7 @@ with its greeting (`PID #1` and the help text). Closing the connection
 afterwards restarts the controller once more; the greeting comes within
 about 1.2 s. Close the connection the same way as above.
 
-## 8. Read back
+### 8. Read back
 
 Watch the machine first: does it heat, which mode is it in, is it back
 on the network? Then hand it back to medewid and compare:
@@ -334,12 +604,35 @@ as in step 2.
 If other settings differ, or the machine shows factory defaults: go to
 "The settings are gone" below.
 
+### Afterwards
+
+- Files in `private/restore-probe/<time>/`: `restore.hex`, `wire.log`
+  (both directions, hex, timestamps), `screen.log` (what the terminal
+  showed). Add your paper notes as `notes.txt`. Nothing of it is
+  committed.
+- The questions the session should answer (#83):
+  - the bootloader's greeting, menu, prompts and line ends;
+  - the timing: RETURN to menu, `e` to the first `C`, the pause between
+    `C`s, the transfer, `q` to the display coming back, and to the first
+    banner on port 23;
+  - whether the counters and the test tables survive, and whether the
+    bootloader checks the image at all;
+  - what the machine does afterwards: heating, mode, Wifi.
+- Review `wire.log` like a capture
+  ([capture-session.md](capture-session.md), "Sanitization gate"). The
+  answers go into `docs/machine-behaviour.md`; a fixture for the
+  simulator gets a synthetic image in place of the real one.
+
 ## When something goes wrong
 
 Stay calm in every case: the image and the `MCu` text are on the laptop,
 and the power switch is always a safe move.
 
-### No answer after RETURN
+Each section says what to do with `levarestore` and by hand. "Step N"
+of `levarestore` means the steps of the first part; the other step
+numbers are those of the part "By hand (fallback)".
+
+### No answer after RETURN (by hand)
 
 The byte may not have arrived, or the menu may be slow. Do not press
 RETURN again and again. Wait a full minute, look at the machine. If the
@@ -351,8 +644,24 @@ If the display shows the bootloader but the terminal shows nothing, type
 
 ### The transfer fails
 
-Follow these points for every transfer that does not end with
-`Transfer complete`:
+**With `levarestore`.** The tool ends with `partly written: the image
+may be stored in part. Run the same command again now (it asks for the
+yes again).` Below it the tool prints the command to run again (with `--wire-log`,
+under a new file name). The
+bootloader may have stored part of the image, and the
+firmware may show factory defaults until the next restore. That is
+expected here.
+
+1. Do not reclaim the machine, and do not change settings by hand.
+2. Check on the ops panel that the release still holds for at least 15
+   more minutes; if not, release again (step 2 of `levarestore`).
+3. Run the same command again now (step 3 of `levarestore`); it asks
+   for the yes again. It ends with a read-back.
+4. If it ends in `partly written` again, or the same failure keeps
+   coming, restore the image by hand (below) and keep the messages.
+
+**By hand.** Follow these points for every transfer that does not end
+with `Transfer complete`:
 
 1. What you may see: `sx` gives up (`Transfer incomplete`), or the
    terminal shows `BAD FORMAT`, or nothing more happens for a full
@@ -388,26 +697,35 @@ A damaged image makes the firmware reset every setting to factory
 defaults (firmware manual p. 234). The machine may then ask for its
 license key.
 
-1. Run the whole procedure again from step 3, with the unedited
-   file: `orig.hex` if you edited, otherwise `restore.hex`. The
-   bootloader does not live in the EEPROM, so it is still there.
+1. Restore again, with the unedited image. With `levarestore`: run
+   the same command again (step 3); it asks for the yes again. If you
+   sent an edited image, send the fresh backup of step 1 instead. By
+   hand: run the whole procedure again from step 3, with `orig.hex` if
+   you edited, otherwise `restore.hex`. The bootloader does not live in
+   the EEPROM, so it is still there.
 2. If the second restore also ends in defaults: stop. Enter the license
    key at the machine, then the settings by hand, reading them from the
-   backup: `levabak show "$D"/*_pre-restore.mcu.txt`. Keep both wire
-   logs; they say what the bootloader did with the file.
+   backup: `levabak show "$D"/*_pre-restore.mcu.txt`. Keep the wire
+   logs and the messages; they say what the bootloader did with the
+   file.
 
 ### The controller does not come back after closing
+
+With `levarestore` it looks like this: the tool ends with `sent, but
+not verified: no good read-back within ...`, and the display stays
+dark or the machine does not answer.
 
 Wait a minute. Then switch the machine off at its power switch, wait
 ten seconds, switch it on. The encoder is no help: it did nothing in
 the bootloader, pressed short or long.
 
-If it starts normally, go to step 8. After a failed transfer, go to
-point 3 of "The transfer fails" instead. If the display stays dark,
-connect again (step 4), press RETURN, and
-note what the terminal shows.
+If it starts normally: with `levarestore`, go to its step 5 and look
+at the diff; by hand, go to step 8. After a failed transfer by hand, go
+to point 3 of "The transfer fails" instead. If the display stays dark,
+connect again by hand (step 4), press RETURN, and note what the
+terminal shows.
 
-### A wrong key was typed
+### A wrong key was typed (by hand)
 
 - `E`: the EEPROM is empty. Send the unedited image: `e`, then step 6
   with `orig.hex` if you edited, otherwise `restore.hex`.
@@ -422,29 +740,10 @@ note what the terminal shows.
 - Anything else: type nothing more, note the key and what the terminal
   shows, then leave by step 7.
 
-### The connection drops mid-session
+### The connection drops mid-session (by hand)
 
 socat ends, picocom reports the lost tty. If it dropped while a file
 was sent, the transfer has failed: go to "The transfer fails", point 2
 (socat has ended already).
 Otherwise start again at step 4. If the bootloader was already
 running, RETURN may only print the menu again.
-
-## Afterwards
-
-- Files in `private/restore-probe/<time>/`: `restore.hex`, `wire.log`
-  (both directions, hex, timestamps), `screen.log` (what the terminal
-  showed). Add your paper notes as `notes.txt`. Nothing of it is
-  committed.
-- The questions the session should answer (#83):
-  - the bootloader's greeting, menu, prompts and line ends;
-  - the timing: RETURN to menu, `e` to the first `C`, the pause between
-    `C`s, the transfer, `q` to the display coming back, and to the first
-    banner on port 23;
-  - whether the counters and the test tables survive, and whether the
-    bootloader checks the image at all;
-  - what the machine does afterwards: heating, mode, Wifi.
-- Review `wire.log` like a capture
-  ([capture-session.md](capture-session.md), "Sanitization gate"). The
-  answers go into `docs/machine-behaviour.md`; a fixture for the
-  simulator gets a synthetic image in place of the real one.

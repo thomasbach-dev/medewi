@@ -289,6 +289,24 @@ func pair(files []file) ([]Backup, []string) {
 	return bks, notes
 }
 
+// Problems lists what is wrong with the loaded backup: the MCu problems,
+// then the MCm problems, then, when both halves are loaded and haveLayout
+// is true, the contradictions CrossCheck finds with layout l. It is nil
+// for a whole backup.
+func (b *Backup) Problems(l Layout, haveLayout bool) []Problem {
+	var probs []Problem
+	if b.MCu != nil {
+		probs = append(probs, b.MCu.Problems...)
+	}
+	if b.MCm != nil {
+		probs = append(probs, b.MCm.Problems...)
+	}
+	if b.MCu != nil && b.MCm != nil && haveLayout {
+		probs = append(probs, CrossCheck(b.MCu, b.MCm, l)...)
+	}
+	return probs
+}
+
 // Load reads and parses the backup's files.
 func (b *Backup) Load() error {
 	if b.MCuPath != "" {

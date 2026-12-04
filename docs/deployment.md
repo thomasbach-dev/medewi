@@ -16,9 +16,11 @@ flags and environment variables are in the [README](../README.md#daemon).
   leva! drops off the network, so `medewi_machine_connected` is 0 and
   medewid retries every 30 s. That is normal, not a fault (see
   [Metrics](#metrics)).
-- **Never point anything at port 2323** (the bootloader). medewid
-  refuses it; `MEDEWID_MACHINE_ADDR` is the text interface, normally
-  port 23.
+- **Port 2323 is the bootloader.** Only `levarestore` sends bytes
+  there, after the barista's yes
+  ([decision 0009](decisions/0009-bootloader-access.md)); point nothing
+  else at it. medewid refuses it; `MEDEWID_MACHINE_ADDR` is the text
+  interface, normally port 23.
 
 ## 1. Flake input
 
@@ -441,7 +443,8 @@ exports.
 ## Releasing the machine
 
 To run something else against the machine (a conformance run, a
-firmware flash, the vendor's Status Monitor), release it instead of
+restore with `levarestore`, a firmware flash, the vendor's Status
+Monitor), release it instead of
 stopping the service:
 
 ```sh
@@ -570,3 +573,21 @@ backup that fails `check` is not good for a restore; take another.
 empty cell as `·`), `levabak layout` the known EEPROM entries. For a damaged
 backup `check` names the damaged line regions, and `show` flags the settings
 in them `damaged`.
+
+**Restoring a backup.** The module also installs `levarestore`. It sends
+a backup's EEPROM image to the bootloader and reads it back with `MCm`
+([decision 0009](decisions/0009-bootloader-access.md)). It needs the
+machine released from medewid, and the barista's yes for each run: the
+controller resets and the machine comes back as after a power-on.
+
+```sh
+MACHINE=machine.example:23
+DIR=~/backups/leva
+SRC=$(ls "$DIR"/*_pre-autotune.mcm.hex | tail -1)
+medewictl release --until=+1h
+levarestore --machine "$MACHINE" "$SRC"   # asks: Type "restore" to go on:
+medewictl reclaim
+```
+
+The whole procedure, and what to do when it fails:
+[runbooks/eeprom-restore.md](runbooks/eeprom-restore.md).

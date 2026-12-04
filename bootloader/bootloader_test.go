@@ -414,6 +414,26 @@ func TestRestoreBusy(t *testing.T) {
 	}
 }
 
+// The firmware's greeting after a start: help lines that hold "<" and ">"
+// are not a stream. The help lines are made up for the test.
+func TestRestoreAfterGreeting(t *testing.T) {
+	greeting := "PID #1\r\n" +
+		"MCh       this help\r\n" +
+		"MC<spc>   Report on/off\r\n" +
+		"MCx <n>   made-up line\r\n"
+	rec, end := pipe(t)
+	p := play(t, end, func(p *peer) {
+		p.send(greeting)
+		p.whole()
+	})
+	out, err := Restore(context.Background(), rec, image(), Options{})
+	p.wait()
+	if out != Sent || err != nil {
+		t.Errorf("Restore = %v, %v; want sent, nil", out, err)
+	}
+	checkWritten(t, rec)
+}
+
 func TestRestoreCutBanner(t *testing.T) {
 	rec, end := pipe(t)
 	p := play(t, end, func(p *peer) {
@@ -715,5 +735,110 @@ func TestOutcomeString(t *testing.T) {
 		if got := o.String(); got != want {
 			t.Errorf("%d: %q, want %q", int(o), got, want)
 		}
+	}
+}
+
+func TestRestoreFirmware(t *testing.T) {
+	rec, end := pipe(t)
+	p := play(t, end, (*peer).whole)
+	out, err := Restore(context.Background(), rec, image(), Options{Firmware: "3.2"})
+	p.wait()
+	if out != Sent || err != nil {
+		t.Errorf("3.2: Restore = %v, %v; want sent, nil", out, err)
+	}
+	checkWritten(t, rec)
+
+	for name, tc := range map[string]struct{ line, got string }{
+		"other version": {"$id: leva! (3.1)\r\n", `"3.1"`},
+		"no version":    {"$id: leva!\r\n", `""`},
+	} {
+		rec, end := pipe(t)
+		p := play(t, end, func(p *peer) { p.send(tc.line) })
+		out, err := Restore(context.Background(), rec, image(), Options{Firmware: "3.2"})
+		p.wait()
+		if out != NotStarted || !errors.Is(err, ErrFirmware) {
+			t.Errorf("%s: Restore = %v, %v; want not started, ErrFirmware", name, out, err)
+		}
+		if err != nil && (!strings.Contains(err.Error(), `"3.2"`) || !strings.Contains(err.Error(), tc.got)) {
+			t.Errorf("%s: %q does not name %s and \"3.2\"", name, err, tc.got)
+		}
+		if w := rec.written(); len(w) != 0 {
+			t.Errorf("%s: written %q", name, w)
+		}
+		checkWritten(t, rec)
+	}
+}
+
+// The stream check comes before the firmware check.
+func TestRestoreFirmwareBusy(t *testing.T) {
+	rec, end := pipe(t)
+	p := play(t, end, func(p *peer) { p.send(displayFrame + "\r\n" + "$id: leva! (3.1)\r\n") })
+	out, err := Restore(context.Background(), rec, image(), Options{Firmware: "3.2"})
+	p.wait()
+	if out != NotStarted || !errors.Is(err, ErrBusy) {
+		t.Errorf("Restore = %v, %v; want not started, ErrBusy", out, err)
+	}
+	if w := rec.written(); len(w) != 0 {
+		t.Errorf("written %q", w)
+	}
+	checkWritten(t, rec)
+}
+
+func TestRestoreBannerCallback(t *testing.T) {
+	rec, end := pipe(t)
+	p := play(t, end, (*peer).whole)
+	var lines []string
+	o := Options{Banner: func(l string) { lines = append(lines, l) }}
+	out, err := Restore(context.Background(), rec, image(), o)
+	p.wait()
+	if out != Sent || err != nil {
+		t.Errorf("Restore = %v, %v; want sent, nil", out, err)
+	}
+	if len(lines) != 1 || lines[0] != "$id: leva! (3.2)" {
+		t.Errorf("Banner got %q, want one call with the banner", lines)
+	}
+	checkWritten(t, rec)
+}
+
+func TestDial(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	accepted := make(chan struct{})
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			_ = c.Close()
+			close(accepted)
+		}
+	}()
+	c, err := Dial(context.Background(), ln.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	_ = c.Close()
+	select {
+	case <-accepted:
+	case <-time.After(10 * time.Second):
+		t.Error("the listener did not accept")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if c, err := Dial(ctx, ln.Addr().String()); err == nil {
+		_ = c.Close()
+		t.Error("Dial with a done ctx: no error")
+	}
+
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := closed.Addr().String()
+	_ = closed.Close()
+	if c, err := Dial(context.Background(), addr); err == nil {
+		_ = c.Close()
+		t.Error("Dial to a closed port: no error")
 	}
 }

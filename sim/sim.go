@@ -112,6 +112,12 @@ type Config struct {
 	// It runs with the server's lock held, so it must not call methods of
 	// the Server.
 	XmodemFault func(block, try int) xmodem.Fault
+	// MCmImage, if set, changes the image that MCm answers with after an
+	// image was written: the reply is made from what it returns for a copy
+	// of the stored image. For tests of a read-back that differs.
+	// Server.Image is not affected. Like XmodemFault, it runs with the
+	// server's lock held, so it must not call methods of the Server.
+	MCmImage func(img []byte) []byte
 }
 
 // Server is a fake leva! controller.
@@ -455,7 +461,11 @@ func (s *Server) commandLocked(cmd string) {
 		return
 	}
 	if cmd == "MCm" && s.imageWritten {
-		s.broadcastLocked(mcmLines(s.image))
+		img := s.image
+		if s.cfg.MCmImage != nil {
+			img = s.cfg.MCmImage(append([]byte(nil), img...))
+		}
+		s.broadcastLocked(mcmLines(img))
 		return
 	}
 	if resp, ok := s.cfg.Responses[cmd]; ok {

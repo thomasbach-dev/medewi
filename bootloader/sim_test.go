@@ -244,3 +244,49 @@ func TestSimRestoreThenFirmware(t *testing.T) {
 		t.Fatalf("want the prompt, the ACKs, then the greeting; got %q", s)
 	}
 }
+
+// A restore right after a firmware start reads the firmware's greeting
+// before the banner. Its help lines hold "<" and ">" and are not a
+// stream. The help lines are made up for the test.
+func TestSimRestoreAfterGreeting(t *testing.T) {
+	srv := startSim(t, sim.Config{
+		BannerInterval: 20 * time.Millisecond,
+		Responses: map[string][]string{"MCh": {
+			"MCh       this help",
+			"MC<spc>   Report on/off",
+		}},
+	})
+	img := testImage()
+	// The second connection opens while the bootloader runs, so it gets
+	// no connect banner, and the greeting after the first session's close
+	// comes before any banner.
+	var second net.Conn
+	out, err := restore(t, srv, img, bootloader.Options{
+		Wire: func(sent bool, p []byte) {
+			if !sent && second == nil && bytes.Contains(p, []byte("Connected to AVR")) {
+				second = dial(t, srv.BootloaderAddr())
+			}
+		},
+	})
+	checkSent(t, srv, img, out, err)
+	if second == nil {
+		t.Fatal("no second connection")
+	}
+
+	img2 := bytes.Clone(img)
+	img2[0] ^= 0xFF
+	var read []byte
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	out, err = bootloader.Restore(ctx, second, img2, bootloader.Options{
+		Wire: func(sent bool, p []byte) {
+			if !sent {
+				read = append(read, p...)
+			}
+		},
+	})
+	checkSent(t, srv, img2, out, err)
+	if !bytes.Contains(read, []byte("MC<spc>   Report on/off")) {
+		t.Errorf("the second session did not read the greeting: %q", read)
+	}
+}

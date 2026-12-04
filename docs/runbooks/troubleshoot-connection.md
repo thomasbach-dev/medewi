@@ -91,6 +91,6 @@ What to look for at the end of the last good session and in the next ones:
 ## 4. Afterwards
 
 Note findings in the machine logbook. If the machine needs a power cycle,
-do it at the machine; never touch port 2323. To keep a raw-log file for
+do it at the machine, not through port 2323. To keep a raw-log file for
 later analysis, copy it to `private/` on a workstation, never into the
 repository.

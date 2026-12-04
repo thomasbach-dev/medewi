@@ -114,6 +114,8 @@ pkgs.testers.runNixOSTest {
     # levabak is installed next to levalog; layout lists the known EEPROM entries.
     brewhost.succeed("levabak --help")
     brewhost.succeed("levabak layout | grep 0x0173 >/dev/null")
+    # levarestore is installed too; only its help runs here, never a restore.
+    brewhost.succeed("levarestore --help")
 
     curl = "curl -sf --cacert ${pki}/ca.crt "
     mtls = curl + "--cert ${pki}/client.crt --key ${pki}/client.key "

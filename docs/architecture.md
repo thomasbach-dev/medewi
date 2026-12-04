@@ -10,7 +10,7 @@ For the "why" behind the shape described here, see the
 flowchart LR
     subgraph machine["Espresso machine"]
         leva["leva! firmware on ito controller<br/>TCP :23, plain-text protocol"]
-        boot["bootloader :2323<br/>(never touched by medewi)"]
+        boot["bootloader :2323<br/>(only levarestore, decision 0009)"]
     end
 
     subgraph repo["Medewi (this repo)"]
@@ -54,12 +54,13 @@ flowchart LR
 - **levasim** — a fake leva! speaking the same TCP protocol, replaying
   fixtures recorded from a real machine. It is what makes development and
   CI possible without a hot espresso machine, and it carries a tripwire
-  port that fails loudly if any tooling ever tries to reach a bootloader.
+  port that fails loudly if any tooling reaches for port 2323 by mistake.
   It can also serve a bootloader port, if asked (`--bootloader`): it
   shares the serial line with the main port, shows the menu, and takes
   an `e` transfer by XMODEM into an image that `MCm` then returns. This
-  lets the restore client be developed without the machine. It is off by
-  default, and the tripwire stays on its own port.
+  lets the restore client and `levarestore` be developed and tested
+  without the machine. It is off by default, and the tripwire stays on
+  its own port.
 - **Daemon** — exactly one daemon owns machine and data. It captures every
   shot into the database (the firmware itself stores no curves), executes
   recipes ("make the machine ready for coffee X / drink Y" = select
@@ -153,11 +154,21 @@ a truncated kind naming the cause (`truncated-lost`, `truncated-released`,
   ([decision 0007](decisions/0007-settings-write-mechanisms.md)). It
   knows the protocol only and opens no connection; `bootloader/` uses it.
 - `bootloader/` — one restore session on a connection the caller hands
-  in: wait for the idle banner, open the menu, start the EEPROM transfer
-  and send the image with `xmodem/`, then close. It never dials. The
-  outcome says what the controller holds: not started, reset only,
-  partly written or sent. Tested against `sim` only; nothing uses it
-  yet, the door to the machine comes with #87.
+  in: wait for the idle banner (it must name the image's firmware), open
+  the menu, start the EEPROM transfer and send the image with `xmodem/`,
+  then close. Its bytes are one CR LF, one `e` and the XMODEM frames,
+  nothing else. The outcome says what the controller holds: not started,
+  reset only, partly written or sent. `Dial` opens the connection; its
+  one allowed caller is `cmd/levarestore`
+  ([decision 0009](decisions/0009-bootloader-access.md)).
+- `cmd/levarestore` — `levarestore BACKUP`: checks a backup as
+  `levabak check` does (with the `.mcu.txt` next to the `.mcm.hex`, if
+  there is one, for the cross-check), prints what the restore costs and
+  asks for the barista's yes (on the terminal, or `--yes` for a caller
+  that already has it), runs `bootloader.Restore`, then reads the image
+  back with `MCm` on port 23 and compares it byte for byte. Installed on
+  brewhost by the module; the procedure is
+  [runbooks/eeprom-restore.md](runbooks/eeprom-restore.md).
 - `cmd/levalog` — `levalog fields`, `runs`, `events` (with `--every`) and
   `summary` over `logview`, installed on brewhost by the module.
 - `nix/module.nix` — the `nixosModules.medewid` service.

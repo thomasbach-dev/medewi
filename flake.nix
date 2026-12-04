@@ -78,6 +78,7 @@
         medewictl = build "medewictl";
         levalog = build "levalog";
         levabak = build "levabak";
+        levarestore = build "levarestore";
 
         # The Grafana dashboard for medewid's metrics, as a directory for
         # Grafana's file provider (services.grafana.provision.dashboards).
@@ -163,12 +164,13 @@
             '';
       };
 
-      # `levalog` and `levabak` in the dev shell always run the working tree's code: it
-      # builds ./cmd/levalog from the repo root into a cache, then execs it
-      # with the caller's arguments and working directory. The cache is
-      # keyed on the repo path, so worktrees do not overwrite each other's
-      # binary, and the build goes to a temporary file moved into place, so
-      # a concurrent call never execs a half-written one.
+      # `levalog`, `levabak` and `levarestore` in the dev shell always run
+      # the working tree's code: it builds ./cmd/levalog from the repo root
+      # into a cache, then execs it with the caller's arguments and working
+      # directory. The cache is keyed on the repo path, so worktrees do not
+      # overwrite each other's binary, and the build goes to a temporary
+      # file moved into place, so a concurrent call never execs a
+      # half-written one.
       devShells.${system}.default =
         let
           devWrapper = name: pkgs.writeShellScriptBin name ''
@@ -218,6 +220,7 @@
             govulncheck
             (devWrapper "levalog")
             (devWrapper "levabak")
+            (devWrapper "levarestore")
             gate
             # Terminal tools for docs/runbooks/eeprom-restore.md: the
             # connection with its wire log, the keyboard, the XMODEM sender.

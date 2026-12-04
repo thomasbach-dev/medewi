@@ -24,24 +24,18 @@ func checkCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	bad := false
 	for i := range bks {
 		b := &bks[i]
-		var probs []backup.Problem
 		switch {
 		case b.MCu == nil:
 			warn(stderr, "%s: no MCu file: the settings were not checked", shortSrc(b.Src))
 		case b.MCm == nil:
 			warn(stderr, "%s: no MCm file: the EEPROM was not checked", shortSrc(b.Src))
 		}
-		if b.MCu != nil {
-			probs = append(probs, b.MCu.Problems...)
-		}
-		if b.MCm != nil {
-			probs = append(probs, b.MCm.Problems...)
-		}
+		var l backup.Layout
+		haveLayout := false
 		if b.MCu != nil && b.MCm != nil {
-			if l, ok := ls.get(fwOf(b, firmware)); ok {
-				probs = append(probs, backup.CrossCheck(b.MCu, b.MCm, l)...)
-			}
+			l, haveLayout = ls.get(fwOf(b, firmware))
 		}
+		probs := b.Problems(l, haveLayout)
 		for _, p := range probs {
 			line := ""
 			if p.Line > 0 {

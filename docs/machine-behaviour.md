@@ -548,8 +548,10 @@ restored an unedited backup (decision 0008, #83). The second, on the
 operator's decision the same evening, restored an image with one
 change made by `levabak write --set`. The wire logs stay in `private/`.
 The dialogue and the timing were the same in both; the numbers below
-are from the first. The rule stands: no medewi code and no agent
-connects to this port.
+are from the first. At the time the rule was that no medewi code and
+no agent connects to this port; since
+[decision 0009](decisions/0009-bootloader-access.md), `levarestore` may
+(its first run is below).
 
 Five more sessions on 2026-12-01, by the barista with the same tools,
 on the operator's word (decision 0008, amended). In order: (1) a silent
@@ -565,6 +567,24 @@ the first 8 blocks. One more bootloader session was opened by accident
 while medewid still held the machine (see "The line is shared"). The
 numbers of the first list are from 2026-11-30, the new ones from
 2026-12-01.
+
+The first restore by `levarestore` on 2026-12-04, by the operator at
+the terminal with the prompt (decision 0009): a fresh, unedited backup,
+taken a few minutes before. No wire log was kept and no times were
+noted, so this run adds two findings and no numbers.
+
+- **Closing right after the last acknowledgement works.** The tool
+  closes the bootloader connection as soon as the end of the transfer
+  is acknowledged; every session by hand had waited 30 s or more. The
+  image went in 91 blocks, the firmware came back within the tool's
+  90 s, and the `MCm` read-back was identical to the image sent, byte
+  for byte.
+- **The stream check stops a restore while medewid holds the machine.**
+  A first try without `medewictl release` ended in `not started:
+  nothing was sent. Another client holds the machine`: the tool saw
+  medewid's report stream where the idle banner should be, and sent
+  nothing to the bootloader. After the release the same command ran
+  through.
 
 - **The restore writes, and an edited image is accepted** (second
   session). The image was a fresh backup with `Eco/Eco` set from 45 to
