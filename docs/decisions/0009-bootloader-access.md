@@ -64,14 +64,13 @@ The PR that builds `medewictl apply` adds medewid to this list and says
 how it meets the points above. That takes the operator's approval of
 its design, not a new record.
 
-**The first runs.** Until the tool has restored and read back an image
-on the machine at least once, the operator runs it at the terminal,
-with the prompt. Agents do not use `--yes` against the machine before
-that. As of 2026-12-02 that first run has not happened; a run against
-the simulator does not count. When it happens, it is recorded in
-[machine-behaviour.md](../machine-behaviour.md), section "Bootloader
-port (2323)", and the same change removes this condition from
-`CLAUDE.md`.
+**The first runs.** Until the tool had restored and read back an image
+on the machine once, the operator ran it at the terminal, with the
+prompt, and agents did not use `--yes` against the machine. That first
+run happened on 2026-12-04: a fresh, unedited backup, read back
+identical ([machine-behaviour.md](../machine-behaviour.md), section
+"Bootloader port (2323)"). The condition is met, and `CLAUDE.md` no
+longer carries it.
 
 ## Consequences
 
@@ -91,9 +90,10 @@ port (2323)", and the same change removes this condition from
     restore again.
   - An old image brings back old counters and the old saved setpoint.
     The check does not stop that; the barista chooses the image.
-- Known and open: the client closes the connection right after the last
+- The client closes the connection right after the last
   acknowledgement. The sessions by hand waited 30 s or more first. The
-  first run of `levarestore` on the machine tests this.
+  first run of `levarestore` on the machine (2026-12-04) showed that
+  the early close works: the read-back was identical.
 - That an agent asks first is a rule, not a lock. Three things stand
   behind it: a permission rule of the kind "ask" for `levarestore` in
   the committed Claude Code settings, the address that `--yes` wants on

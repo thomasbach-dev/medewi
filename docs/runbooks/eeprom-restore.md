@@ -66,8 +66,7 @@ Then pick the image to send. The steps below call it `SRC`. A backup
 only fits the firmware version in its name; `levarestore` compares it
 with the machine's and refuses another.
 
-- **The fresh backup, unedited.** No setting changes. This is the
-  first run on the machine (see the box below).
+- **The fresh backup, unedited.** No setting changes.
 
   ```sh
   D=private/backups
@@ -111,8 +110,7 @@ backup from before the trouble that `levabak check` calls `ok` and
 that fits the firmware.
 What was changed after that backup is entered by hand afterwards;
 `levabak show` on a damaged backup's `.mcu.txt` can still show most
-of it. Until the first run on the machine is recorded, the box in
-step 5 says what comes first.
+of it.
 
 ### 2. Release the machine
 
@@ -138,7 +136,7 @@ levarestore --machine "$MACHINE" "$SRC"
 ```
 
 Set `SRC` as in step 1 if you send another image. The tool first
-prints the summary:
+shows the summary and the question, both on the terminal:
 
 ```
 image:    2026-12-02T191000Z_3.2_pre-restore.mcm.hex  (check: ok, firmware 3.2)
@@ -158,7 +156,9 @@ on. That is fine for an edited image, which has no `.mcu.txt` of its
 own: `levabak check` in step 1 checked the backup it was made from.
 
 Type `restore` and press Enter. Any other answer ends it, and nothing
-is sent. Then:
+is sent. To keep the output, add `2>&1 | tee FILE`: the question still
+comes on the terminal, and the summary goes into the file once you
+have answered (so the terminal shows it twice). Then:
 
 ```
 banner seen (firmware 3.2), entering the bootloader
@@ -174,8 +174,7 @@ Exit code 0 means the machine holds exactly the image you sent.
 
 An agent that runs the command for the barista, after her yes for this
 run, adds `--yes` in place of the prompt. With `--yes`, `--machine`
-must be on the command line. Agents do this only after the first run
-on the machine (see the box in step 5).
+must be on the command line.
 
 ### 4. What the outcome means
 
@@ -268,56 +267,6 @@ first: medewid retries every 30 s. Try the backup again after a minute.
 
 Expected: `check` says `ok`; `diff` shows no `setting` row, and
 `eeprom` rows only for the counters of the state block, or none at all.
-
-> **The first run on the machine.** This box applies only until the
-> first run on the machine is recorded. Until then the operator runs
-> `levarestore`, at the terminal with the prompt; agents do not run it
-> against the machine
-> ([decision 0009](../decisions/0009-bootloader-access.md)).
-> As of 2026-12-02 that first run has not happened. When it happens, it
-> is recorded in `docs/machine-behaviour.md`, section "Bootloader port
-> (2323)", and the same change removes this condition from `CLAUDE.md`
-> and this box. A run against the simulator does not count.
->
-> Who needs a recovery (an older backup, an edited image) before then
-> does the first run first, with the fresh, unedited backup. If the
-> machine shows factory defaults, that sends the defaults back and
-> changes nothing. Then the recovery follows as a second run.
->
-> The operator will do that first run like this:
->
-> - Send the fresh, unedited backup of step 1, so that no setting
->   changes.
-> - Keep a wire log. It holds the license key and stays in `private/`:
->
->   ```sh
->   MACHINE=${MEDEWI_MACHINE_ADDR}
->   W=private/restore-probe/$(date -u +%Y-%m-%dT%H%MZ)
->   SRC=$(ls private/backups/*_pre-restore.mcm.hex | tail -1)
->   mkdir -p "$W"
->   levarestore --machine "$MACHINE" --wire-log "$W/wire.log" "$SRC"
->   ```
->
-> - Note on paper the wall-clock time of each line the tool prints,
->   what the display shows, the beeps, and how long until the firmware
->   is back (the display's start-up, and `firmware is back, reading
->   MCm`). Add the notes as `notes.txt` next to `wire.log`.
->
-> This run tests one thing no session by hand did: the tool closes the
-> connection right after the last acknowledgement. The sessions by
-> hand waited 30 s or more first. An identical read-back shows that
-> the early close works.
->
-> If the tool says `Only counters differ`, that is fine. If more
-> differs, or the firmware does not come back, do what step 4 says:
-> run the same command again (step 3); it asks for the yes again. If
-> that does not help, restore the same image by hand (the second
-> part), which waits 30 s before it closes.
-> Note the finding, and keep the wire log and the notes: it would mean
-> that closing right after the last acknowledgement is not enough. The
-> answers go into `docs/machine-behaviour.md` after a review like a
-> capture's ([capture-session.md](capture-session.md), "Sanitization
-> gate").
 
 ## By hand (fallback)
 

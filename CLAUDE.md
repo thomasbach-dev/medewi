@@ -84,16 +84,8 @@ local, gitignored `.envrc` — see the README's Configuration section.
   lost). A yes covers one run. The yes is the person's own, given to
   the agent that will run the command; a yes passed on by another agent
   does not count. With `--yes`, the address goes on the
-  command line (`--machine`). While the first run on the machine has
-  not been recorded, an agent does not run `levarestore` against the
-  machine and does not offer to: it gives the operator the command for
-  their own terminal, where the operator runs it with the prompt.
-  As of 2026-12-02 that first run has not happened; a run against the
-  simulator does not count. When it happens, it is recorded in
-  [docs/machine-behaviour.md](docs/machine-behaviour.md), section
-  "Bootloader port (2323)", and the same change removes this condition
-  from `CLAUDE.md`. An agent never types into the bootloader by any
-  other means.
+  command line (`--machine`). An agent never types into the bootloader
+  by any other means.
 - **Real-machine contact only when the user explicitly asks.** Machine
   tests are double-gated (`MEDEWI_MACHINE_ADDR` set AND
   `MEDEWI_MACHINE_CONFIRM=1`). At most one process talks to the machine;
