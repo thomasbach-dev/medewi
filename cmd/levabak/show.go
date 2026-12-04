@@ -12,7 +12,7 @@ import (
 func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	fs := subFlags("show", stderr)
 	format := addFormat(fs)
-	eeprom := fs.Bool("eeprom", false, "list EEPROM entries instead of settings")
+	eeprom := fs.Bool("eeprom", false, "list the EEPROM entries (needs the MCm file)")
 	prefix := addPath(fs)
 	if code, done := parse(fs, args, format, stderr); done {
 		return code
@@ -31,16 +31,23 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			num:  map[string]bool{"raw": true, "value": true},
 		}
 	}
-	ls := &layouts{stderr: stderr}
+	ls := &layouts{stderr: stderr, why: "its EEPROM entries are not known, so none are shown"}
 	flagged := false
+	missing := 0 // backups without the file this show reads
 	for i := range bks {
 		b := &bks[i]
 		if *eeprom {
-			t.rows = append(t.rows, eepromRows(b, fwOf(b, firmware), *prefix, ls, stderr)...)
+			if b.MCm == nil {
+				missing++
+				warn(stderr, "%s: no MCm file: --eeprom reads the EEPROM from the MCm file (*.mcm.hex); give that file, or the directory that holds both", shortSrc(b.Src))
+				continue
+			}
+			t.rows = append(t.rows, eepromRows(b, fwOf(b, firmware), *prefix, ls)...)
 			continue
 		}
 		if b.MCu == nil {
-			warn(stderr, "%s: no MCu file: no settings to show", shortSrc(b.Src))
+			missing++
+			warn(stderr, "%s: no MCu file: show lists the settings from the MCu file (*.mcu.txt); give that file, or use --eeprom for the EEPROM entries", shortSrc(b.Src))
 			continue
 		}
 		if len(b.MCu.Regions) > 0 {
@@ -63,6 +70,9 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 				b.Src, b.Note, strconv.Itoa(s.Line), s.Path, s.Label, s.Value, number, unit, flag, s.Raw,
 			})
 		}
+	}
+	if missing == len(bks) {
+		return 2 // no backup has the file to show; each warning said so
 	}
 	if !*eeprom {
 		t.textHide = map[string]bool{"number": true, "unit": true, "flag": !flagged}
@@ -104,11 +114,8 @@ func jsonNumber(n string) string {
 	return sign + n
 }
 
-func eepromRows(b *backup.Backup, fw, prefix string, ls *layouts, stderr io.Writer) [][]string {
-	if b.MCm == nil {
-		warn(stderr, "%s: no MCm file: no EEPROM entries to show", shortSrc(b.Src))
-		return nil
-	}
+// eepromRows lists the known EEPROM entries of b, which has an MCm.
+func eepromRows(b *backup.Backup, fw, prefix string, ls *layouts) [][]string {
 	l, ok := ls.get(fw)
 	if !ok {
 		return nil

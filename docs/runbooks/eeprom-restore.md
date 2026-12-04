@@ -101,7 +101,9 @@ with the machine's and refuses another.
   ```
 
   `write` and `diff` must both show the settings you asked for and the
-  checksum byte 0x0087, and nothing else. Stop if there is more.
+  checksum byte 0x0087, and nothing else. Stop if there is more. The
+  last line of `diff` is its summary, not a row: `settings: not
+  compared: b has no MCu file; EEPROM: N rows differ`.
 
 **The machine already shows factory defaults, or my newest backup is
 damaged.** Take the fresh backup anyway: it is the record of the bad
@@ -451,10 +453,11 @@ levabak diff "$SRC" "$W/restore.hex"
 echo "$W"
 ```
 
-`check` must say `ok`, and `diff` must say `no differences`. Both also
-print warnings that are fine here, because `restore.hex` stands alone
-and has no firmware version in its name: `unpaired mcm file`, `no MCu
-file: the settings were not checked` and `firmware differs (3.2, )`.
+`check` must say `EEPROM ok`, and `diff` must say `EEPROM: no
+differences`. `restore.hex` stands alone and has no firmware version in
+its name, so some output is fine here: the warning `unpaired mcm file`,
+check's `settings not checked: no MCu file` and diff's `settings: not
+compared: b has no MCu file`.
 The last line prints the session directory; the next steps find it by
 themselves (the newest one).
 
@@ -475,7 +478,8 @@ levabak diff "$SRC" "$W/restore.hex"
 ```
 
 `write` and `diff` must both show the settings you asked for and the
-checksum byte 0x0087, and nothing else. Stop if there is more.
+checksum byte 0x0087, and nothing else. Stop if there is more. The
+last line of `diff` is its summary, not a row.
 
 ### 3. Release the machine
 

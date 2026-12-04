@@ -57,7 +57,7 @@ func ParseMCm(lines []string) *MCm {
 			problem(n, "%s", err)
 			broken = true
 		case addr != next:
-			problem(n, "record at address 0x%04X, want 0x%04X", addr, next)
+			problem(n, "%s (record at address 0x%04X, want 0x%04X)", gapText(addr-next, len(data)), addr, next)
 			broken = true
 			next = addr + len(data)
 		default:
@@ -75,6 +75,21 @@ func ParseMCm(lines []string) *MCm {
 		problem(0, "no data records")
 	}
 	return m
+}
+
+// gapText says what a record at the wrong address means: missing is the
+// number of bytes between the expected and the actual address (negative
+// when the record goes back), size the record's data length.
+func gapText(missing, size int) string {
+	switch {
+	case missing < 0:
+		return "this record goes back over data already read"
+	case size > 0 && missing == size:
+		return fmt.Sprintf("1 record (%d bytes) is missing before this line", missing)
+	case size > 0 && missing%size == 0:
+		return fmt.Sprintf("%d records (%d bytes) are missing before this line", missing/size, missing)
+	}
+	return fmt.Sprintf("%d bytes are missing before this line", missing)
 }
 
 // DataRecord parses one Intel HEX data record (type 00) with a valid

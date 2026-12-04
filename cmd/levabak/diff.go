@@ -1,18 +1,46 @@
 package main
 
 import (
+	"encoding/hex"
+	"fmt"
 	"io"
 	"strings"
 
 	"github.com/thomasbach-dev/medewi/backup"
 )
 
+// Diff sections: the values of the section column and of --section.
+const (
+	secSetting = "setting"
+	secEEPROM  = "eeprom"
+)
+
+// defaultLimit is the number of rows diff prints in text by default.
+const defaultLimit = 50
+
+// hexKeep is how many hex digits of a long run of changed bytes text
+// prints; csv and jsonl print the whole run.
+const hexKeep = 32
+
 func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	fs := subFlags("diff", stderr)
 	format := addFormat(fs)
 	prefix := addPath(fs)
+	section := fs.String("section", "", "keep only the rows of section S: setting or eeprom")
+	limit := fs.Int("limit", defaultLimit, "text only: print at most N rows (0: all)")
 	if code, done := parse(fs, args, format, stderr); done {
 		return code
+	}
+	switch *section {
+	case "", secSetting, secEEPROM:
+	default:
+		return fail(stderr, 2, "unknown --section %q (setting or eeprom)", *section)
+	}
+	if *limit < 0 {
+		return fail(stderr, 2, "--limit %d: give 0 (all rows) or more", *limit)
+	}
+	if fs.Changed("limit") && *format != "text" {
+		return fail(stderr, 2, "--limit is for --format text; jsonl and csv print every row (use --section or --path to narrow them)")
 	}
 	bks, code := loadBackups(fs.Args(), stderr)
 	if code != 0 {
@@ -26,6 +54,10 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		return fail(stderr, 2, "diff needs exactly two backups, found %d:\n%s", len(bks), strings.Join(found, "\n"))
 	}
 	a, b := &bks[0], &bks[1]
+	if (a.MCu == nil || b.MCu == nil) && (a.MCm == nil || b.MCm == nil) {
+		return fail(stderr, 2, "nothing to compare: a has %s, b %s; give two backups that both have an MCu file or both an MCm file",
+			onlyKind(*a), onlyKind(*b))
+	}
 	for _, x := range []*backup.Backup{a, b} {
 		n := 0
 		if x.MCu != nil {
@@ -38,22 +70,17 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			warn(stderr, "%s: damaged, %s (see levabak check); diffing anyway", shortSrc(x.Src), count(n, "problem"))
 		}
 	}
-	if (a.MCu == nil) != (b.MCu == nil) {
-		warn(stderr, "only one side has an MCu: settings not compared")
-	}
-	if (a.MCm == nil) != (b.MCm == nil) {
-		warn(stderr, "only one side has an MCm: EEPROM not compared")
-	}
 	fw := fwOf(a, firmware)
-	if firmware == "" && a.Firmware != b.Firmware {
-		warn(stderr, "firmware differs (%s, %s): using %s for the layout", a.Firmware, b.Firmware, a.Firmware)
-	}
-	var l backup.Layout
-	var haveLayout bool
-	if a.MCm != nil && b.MCm != nil {
-		l, haveLayout = (&layouts{stderr: stderr}).get(fw)
-	} else {
-		l, haveLayout = backup.LayoutFor(fw)
+	l, haveLayout := backup.LayoutFor(fw)
+	changes := backup.Diff(a, b, l, haveLayout)
+	// The layout only names EEPROM changes: warn about it only then.
+	if a.MCm != nil && b.MCm != nil && *section != secSetting && hasSection(changes, secEEPROM) {
+		if firmware == "" && a.Firmware != b.Firmware {
+			warn(stderr, "firmware differs (%s, %s): using %s for the layout", a.Firmware, b.Firmware, a.Firmware)
+		}
+		if !haveLayout {
+			warn(stderr, "%s: EEPROM changes are shown as raw bytes, without names", noLayout(fw))
+		}
 	}
 	// EEPROM rows carry B's offsets, also for a state block that moved.
 	var entries []backup.Entry
@@ -61,23 +88,100 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		entries = l.At(b.MCm.Image)
 	}
 	t := table{cols: []string{"section", "key", "a", "b", "note"}}
-	for _, c := range backup.Diff(a, b, l, haveLayout) {
-		if !keepChange(c, *prefix, entries) {
+	for _, c := range changes {
+		if *section != "" && c.Section != *section || !keepChange(c, *prefix, entries) {
 			continue
 		}
 		t.rows = append(t.rows, []string{c.Section, c.Key, c.A, c.B, c.Note})
 	}
+	if len(t.rows) == 0 && *prefix != "" {
+		noMatch(stderr, *prefix)
+		return 0
+	}
+	sum := diffSummary(a, b, t.rows, *section, *prefix)
+	if *format != "text" {
+		if err := t.write(stdout, *format); err != nil {
+			return fail(stderr, 1, "%v", err)
+		}
+		warn(stderr, "%s", sum)
+		return 0
+	}
+	all := len(t.rows)
+	if *limit > 0 && all > *limit {
+		t.rows = t.rows[:*limit]
+	}
+	for _, r := range t.rows {
+		if r[0] == secEEPROM {
+			r[2], r[3] = shortHex(r[2]), shortHex(r[3])
+		}
+	}
 	if err := t.write(stdout, *format); err != nil {
 		return fail(stderr, 1, "%v", err)
 	}
-	switch {
-	case len(t.rows) > 0:
-	case *prefix != "":
-		noMatch(stderr, *prefix)
-	default:
-		warn(stderr, "no differences (a: %s, b: %s)", shortSrc(a.Src), shortSrc(b.Src))
+	_, _ = fmt.Fprintln(stdout, sum)
+	if len(t.rows) < all {
+		_, _ = fmt.Fprintf(stdout, "showing the first %d of %d rows: --limit 0 shows all; --section and --path narrow them\n", len(t.rows), all)
 	}
 	return 0
+}
+
+// diffSummary says per section how many rows differ, or why the section
+// was not compared or not shown: "settings: 3 rows differ; EEPROM: not
+// compared: b has no MCm file".
+func diffSummary(a, b *backup.Backup, rows [][]string, section, prefix string) string {
+	part := func(sec, name, kind string, has func(*backup.Backup) bool) string {
+		switch {
+		case section != "" && section != sec:
+			return name + ": not shown (--section " + section + ")"
+		case !has(a) && !has(b):
+			return name + ": not compared: neither backup has an " + kind + " file"
+		case !has(a):
+			return name + ": not compared: a has no " + kind + " file"
+		case !has(b):
+			return name + ": not compared: b has no " + kind + " file"
+		}
+		n := 0
+		for _, r := range rows {
+			if r[0] == sec {
+				n++
+			}
+		}
+		switch n {
+		case 0:
+			return name + ": no differences"
+		case 1:
+			return name + ": 1 row differs"
+		}
+		return fmt.Sprintf("%s: %d rows differ", name, n)
+	}
+	s := part(secSetting, "settings", "MCu", func(x *backup.Backup) bool { return x.MCu != nil }) + "; " +
+		part(secEEPROM, "EEPROM", "MCm", func(x *backup.Backup) bool { return x.MCm != nil })
+	if prefix != "" {
+		s += fmt.Sprintf(" (rows that match --path %q)", prefix)
+	}
+	return s
+}
+
+// hasSection reports whether a change of section sec is in cs.
+func hasSection(cs []backup.Change, sec string) bool {
+	for _, c := range cs {
+		if c.Section == sec {
+			return true
+		}
+	}
+	return false
+}
+
+// shortHex shortens a long run of hex digits for text: its start, then
+// "… (N bytes)". Anything else is returned as it is.
+func shortHex(s string) string {
+	if len(s) <= hexKeep+len("… (000 bytes)") {
+		return s
+	}
+	if _, err := hex.DecodeString(s); err != nil {
+		return s
+	}
+	return fmt.Sprintf("%s… (%d bytes)", s[:hexKeep], len(s)/2)
 }
 
 // keepChange applies --path: a setting row by its key, a section row
@@ -89,7 +193,7 @@ func keepChange(c backup.Change, prefix string, entries []backup.Entry) bool {
 		return true
 	}
 	switch {
-	case c.Section == "eeprom":
+	case c.Section == secEEPROM:
 		if c.Note == "state block moved" || strings.HasPrefix(c.Note, "in the state block") {
 			return false
 		}
@@ -114,4 +218,12 @@ func kinds(b backup.Backup) string {
 		return "MCu only"
 	}
 	return "MCm only"
+}
+
+// onlyKind says which one file b has: "only an MCu file".
+func onlyKind(b backup.Backup) string {
+	if b.MCu != nil {
+		return "only an MCu file"
+	}
+	return "only an MCm file"
 }
