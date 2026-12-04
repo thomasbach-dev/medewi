@@ -564,7 +564,10 @@ levabak diff "$DIR"/*_pre-autotune.* "$DIR"/*_post-autotune.*   # two pairs by s
 
 Name the files explicitly: `levabak diff "$DIR"` works only while DIR holds
 exactly two backups (else a usage error lists them), and a note used twice
-puts more than two there.
+puts more than two there. `diff` ends with a summary of what it compared
+(`settings: 3 rows differ; EEPROM: no differences`); in text it prints at
+most 50 rows (`--limit 0` for all, `--section setting` for the settings
+alone).
 
 Files are named `TIMESTAMP_FIRMWARE[_NOTE].mcu.txt` and `.mcm.hex`. A
 backup that fails `check` is not good for a restore; take another.
