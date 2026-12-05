@@ -133,7 +133,7 @@ An apply is one record. Its states:
 ```
 planned ──confirm──▶ running ──verified──▶ closed (applied)
    │                    │
-   │ 5 min, or a        ├──nothing sent──▶ closed (not applied)
+   │ 15 min, or a       ├──nothing sent──▶ closed (not applied)
    ▼ new plan           │
  gone                   └──anything else──▶ open
                                              │
@@ -141,7 +141,7 @@ planned ──confirm──▶ running ──verified──▶ closed (applied)
                  close ──▶ closed (closed by hand)
 ```
 
-- **planned:** in memory only. Good for 5 minutes. A new plan replaces
+- **planned:** in memory only. Good for 15 minutes. A new plan replaces
   it. Lost at a restart; nothing was done.
 - **running:** from the confirm until the result is known. In the
   database before the first byte goes out.
@@ -404,7 +404,7 @@ A good run at the terminal:
 
 ```
 $ medewictl apply --out private/backups --set 'Eco/Setpoint=79'
-plan k3f9x2 (firmware 3.2), good until 14:32:10
+plan k3f9x2 (firmware 3.2), good until 14:42:10
   Eco/Setpoint   77 °C -> 79 °C
 backup: private/backups/2026-12-04T132710Z_3.2_pre-apply-k3f9x2.{mcu.txt,mcm.hex}
 This resets the controller. The machine is away for about a minute
