@@ -268,8 +268,8 @@ func applyImage() []byte {
 }
 
 // applyLeaf is an MCu leaf cell: the label left, the value right-aligned.
-func applyLeaf(depth int, label, value string) string {
-	return backuptest.Cell(depth, label+strings.Repeat(" ", max(2, 15-len(label)-len(value)))+value)
+func applyLeaf(label, value string) string {
+	return backuptest.Cell(1, label+strings.Repeat(" ", max(2, 15-len(label)-len(value)))+value)
 }
 
 // applyMCuLines is the MCu the machine prints for img under applyLayout:
@@ -287,9 +287,9 @@ func applyMCuLines(img []byte) []string {
 	}
 	return []string{
 		backuptest.Cell(0, "Alpha..."),
-		applyLeaf(1, "Level", val(0x10)),
-		applyLeaf(1, "Gain", val(0x12)+"%"),
-		applyLeaf(1, "Guess", val(0x14)),
+		applyLeaf("Level", val(0x10)),
+		applyLeaf("Gain", val(0x12)+"%"),
+		applyLeaf("Guess", val(0x14)),
 		backuptest.Cell(0, "Cancel"),
 	}
 }
@@ -349,7 +349,8 @@ func applyFixture(t *testing.T) applyFix {
 // MCuLines = applyMCuLines, and the bootloader port on 127.0.0.1 (off
 // limits to the daemon until a confirm). A test that sets
 // cfg.Responses keeps its entries; MC? and MCm are added where missing.
-// The test ends with a check that no forbidden bootloader key arrived.
+// It also gets a tripwire. The test ends with a check that no forbidden
+// bootloader key arrived and that the tripwire saw nothing.
 func applySim(t *testing.T, cfg sim.Config) *sim.Server {
 	t.Helper()
 	f := applyFixture(t)
@@ -377,10 +378,16 @@ func applySim(t *testing.T, cfg sim.Config) *sim.Server {
 	if cfg.BootloaderAddr == "" {
 		cfg.BootloaderAddr = "127.0.0.1:0"
 	}
+	if cfg.TripwireAddr == "" {
+		cfg.TripwireAddr = "127.0.0.1:0"
+	}
 	s := startSim(t, cfg)
 	t.Cleanup(func() {
 		if n := s.BootloaderForbidden(); n != 0 {
 			t.Errorf("BootloaderForbidden = %d, want 0", n)
+		}
+		if n := s.TripwireHits(); n != 0 {
+			t.Errorf("TripwireHits = %d, want 0", n)
 		}
 	})
 	return s
@@ -420,14 +427,40 @@ func applyDaemon(t *testing.T, srv *sim.Server, tune ...func(*tuning)) (*Daemon,
 // lets the daemon see a report (a spec mismatch, no stream).
 func startApplyDaemon(t *testing.T, srv *sim.Server, tune ...func(*tuning)) (*Daemon, *testClock) {
 	t.Helper()
+	e := runApplyDaemon(t, srv, nil, tune...)
+	return e.d, e.clk
+}
+
+// applyEnv is a daemon of the apply tests with its clock, its store and
+// the stop of its Run.
+type applyEnv struct {
+	d    *Daemon
+	clk  *testClock
+	st   *store.Store
+	stop func()
+}
+
+// runApplyDaemon is startApplyDaemon with a change of the Config
+// (cfgFn, may be nil), and it returns the store and the stop too. The
+// daemon's bootloader address is the sim's bootloader port.
+func runApplyDaemon(t *testing.T, srv *sim.Server, cfgFn func(*Config), tune ...func(*tuning)) applyEnv {
+	t.Helper()
 	clk := &testClock{t: time.Now()}
 	base := func(k *tuning) {
 		shortDumps(k)
 		k.now = clk.Now
 		k.layoutFor = func(fw string) (backup.Layout, bool) { return applyLayout, fw == "3.2" }
 	}
-	d, _ := runDaemon(t, daemonConfig(srv.Addr().String(), openStore(t)), append([]func(*tuning){base}, tune...)...)
-	return d, clk
+	st := openStore(t)
+	cfg := daemonConfig(srv.Addr().String(), st)
+	if a := srv.BootloaderAddr(); a != nil {
+		cfg.BootloaderAddr = a.String()
+	}
+	if cfgFn != nil {
+		cfgFn(&cfg)
+	}
+	d, stop := runDaemon(t, cfg, append([]func(*tuning){base}, tune...)...)
+	return applyEnv{d: d, clk: clk, st: st, stop: stop}
 }
 
 // lockedBuffer is an io.Writer safe for concurrent slog use.

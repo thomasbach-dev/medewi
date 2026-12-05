@@ -1,0 +1,617 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/bootloader"
+	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/restore"
+	"github.com/thomasbach-dev/medewi/store"
+	"github.com/thomasbach-dev/medewi/xmodem"
+)
+
+// The refusals of a confirm, beside those of the plan.
+var (
+	ErrPlanStale  = errors.New("daemon: the settings changed since the plan; make a new plan")
+	ErrApplyStore = errors.New("daemon: the apply could not be saved")
+)
+
+// errApplying is the cancel cause of a session ended by an apply.
+var errApplying = errors.New("daemon: session ended by an apply")
+
+// The closing lines of an apply, for people.
+const (
+	msgApplied        = "applied and verified"
+	msgFinding        = "applied, with a finding"
+	msgUnchecked      = "applied; the settings as the machine shows them were not checked"
+	msgRolledBack     = "rolled back and verified"
+	msgNotIdle        = "not applied: nothing was sent (the machine did not go idle)"
+	msgResetUnchanged = "not applied: the controller was reset, the settings are unchanged"
+)
+
+// applyDoc is the record's Doc in the store: the Apply and what the
+// record keeps beside it (the images are columns of their own).
+type applyDoc struct {
+	Apply Apply
+	Sets  []ApplySet
+	MCu   []string
+	MCm   []string
+}
+
+// applyRun is one transfer and the checks after it: an apply, and in
+// Task 7 a retry (img = e.img) or a rollback (img = e.old, no MCu step).
+type applyRun struct {
+	e   *applyEntry // the record; its Apply changes under d.ap.mu only
+	img []byte      // the image to send
+	// prior is the image the machine holds after a "reset only"; nil when
+	// that is not known (then a reset only leaves the record open).
+	prior     []byte
+	expectMCu bool       // check the MCu against the plan's
+	power     PowerState // put back after the transfer; "" for nothing (a restart)
+	verified  string     // the result when the MCm is good: ResultApplied, ResultRolledBack
+	h         *sessionHandle
+	l         backup.Layout
+}
+
+// applyRunning reports whether the record is running.
+func (d *Daemon) applyRunning() bool {
+	d.ap.mu.Lock()
+	defer d.ap.mu.Unlock()
+	return d.ap.rec != nil && d.ap.rec.State == ApplyRunning
+}
+
+// ConfirmApply starts the plan with this id (spec, "Confirm"). It
+// returns once the record is stored as running; the rest runs in the
+// daemon. Errors: ErrNoPlan, ErrPlanStale, the refusals, ErrApplyRunning,
+// ErrApplyOpen, ErrApplyStore.
+func (d *Daemon) ConfirmApply(ctx context.Context, id string) error {
+	var rerr error
+	err := d.do(ctx, func(ctx context.Context, conn *leva.Conn) {
+		rerr = d.confirm(ctx, conn, id)
+	})
+	if err != nil {
+		return err
+	}
+	return rerr
+}
+
+// confirm runs on the worker, so no other request can send between its
+// checks and the hold.
+func (d *Daemon) confirm(ctx context.Context, conn *leva.Conn, id string) error {
+	d.ap.mu.Lock()
+	var state ApplyState
+	if d.ap.rec != nil {
+		state = d.ap.rec.State
+	}
+	p := d.livePlan()
+	d.ap.mu.Unlock()
+	switch {
+	case state == ApplyRunning:
+		return ErrApplyRunning
+	case state == ApplyOpen:
+		return ErrApplyOpen
+	case p == nil || p.ID != id:
+		return ErrNoPlan
+	}
+	if err := d.refuseApply(conn, d.Status()); err != nil {
+		return err
+	}
+	if d.cfg.BootloaderAddr == "" {
+		return errors.New("daemon: no bootloader address; set one in medewid's configuration")
+	}
+	l, ok := d.tn.layoutFor(p.Firmware)
+	if !ok {
+		return fmt.Errorf("%w %q; medewid cannot change settings there", ErrNoLayout, p.Firmware)
+	}
+	lines, err := d.dumpTwice(ctx, conn, "MCm")
+	if err != nil {
+		return err
+	}
+	newest := backup.ParseMCm(lines).Image
+	if n := len(newest); n != bootloader.ImageSize {
+		return fmt.Errorf("daemon: the MCm dump holds %d bytes, want %d; try again", n, bootloader.ImageSize)
+	}
+	if c := restore.CompareLayout(p.old, newest, l, true); !c.Identical && !c.OnlyCounters {
+		return ErrPlanStale
+	}
+	img, _, err := edit(l, backup.ParseMCu(p.mcu), newest, p.sets)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err // the caller gave up: nothing is stored
+	}
+
+	// releaseMu: a Release cannot come between the last check and the
+	// hold, and none can start while the record is running.
+	d.releaseMu.Lock()
+	defer d.releaseMu.Unlock()
+	st := d.Status()
+	if err := d.refuseApply(conn, st); err != nil {
+		return err
+	}
+	e := &applyEntry{
+		Apply: Apply{
+			ID:       p.ID,
+			State:    ApplyRunning,
+			Action:   "apply",
+			Firmware: p.Firmware,
+			Changes:  slices.Clone(p.Changes),
+			Power:    st.Power,
+			Blind:    p.Blind,
+		},
+		sets: p.sets,
+		mcu:  p.mcu,
+		mcm:  p.mcm,
+		old:  newest,
+		img:  img,
+	}
+	if err := d.saveApply(e, e.Apply); err != nil {
+		return fmt.Errorf("%w: %w", ErrApplyStore, err)
+	}
+	d.ap.mu.Lock()
+	d.ap.plan, d.ap.rec = nil, e
+	d.ap.mu.Unlock()
+	d.showApply(e)
+	slog.Info("apply confirmed", "id", e.ID, "changes", len(e.Changes), "power", e.Power)
+	d.startRun(&applyRun{
+		e:         e,
+		img:       img,
+		prior:     newest,
+		expectMCu: true,
+		power:     st.Power,
+		verified:  ResultApplied,
+		h:         d.hold(),
+		l:         l,
+	})
+	return nil
+}
+
+// hold sets the apply's hold and ends the running session with the
+// cause errApplying. From here the worker runs no request, no session
+// starts and the reconnect loop does not dial, until unhold. It returns
+// the session's handle (nil if none was up).
+func (d *Daemon) hold() *sessionHandle {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.applyHold = true
+	h := d.sess
+	if h != nil {
+		h.cancel(errApplying)
+	}
+	return h
+}
+
+// unhold clears the hold and wakes the reconnect loop.
+func (d *Daemon) unhold() {
+	d.mu.Lock()
+	d.applyHold = false
+	d.mu.Unlock()
+	d.signalWake()
+}
+
+// startRun runs a in its own goroutine; Run waits for it. Call it from
+// the worker, with the hold set.
+func (d *Daemon) startRun(a *applyRun) {
+	d.applyWG.Add(1)
+	go func() {
+		defer d.applyWG.Done()
+		d.runApply(a)
+	}()
+}
+
+// runApply is the body shared with retry and rollback: the end of the
+// session, the transfer of a.img, then the checks (spec, "The transfer"
+// and "After the transfer"). It is called with the hold set and clears
+// it. If Run's ctx ends after the transfer started, the record stays
+// running for the start-up to finish.
+func (d *Daemon) runApply(a *applyRun) {
+	ctx := d.runCtx
+	banner := false
+	if a.h != nil {
+		<-a.h.done
+		banner = a.h.banner != nil && *a.h.banner
+	}
+	if !banner || ctx.Err() != nil {
+		d.unhold()
+		msg := msgNotIdle
+		if banner {
+			msg = "not applied: nothing was sent (medewid stopped)"
+		}
+		d.applyEnd(a, ApplyClosed, ResultNotApplied, msg)
+		return
+	}
+	d.applyStep(a, "session ended, entering the bootloader")
+	// Not cut by Run's end: a stop waits for the session (SessionLimit).
+	res := restore.Send(context.WithoutCancel(ctx), d.cfg.BootloaderAddr, a.img, a.e.Firmware, d.tn.restoreOpts)
+	if res.Outcome == bootloader.Sent {
+		d.applyStep(a, fmt.Sprintf("sent %d blocks", res.Blocks))
+	}
+	if ctx.Err() != nil {
+		slog.Warn("medewid stops after a transfer; the apply stays running", "id", a.e.ID, "outcome", res.Outcome)
+		return
+	}
+	expect, what := a.img, "the image sent"
+	switch res.Outcome {
+	case bootloader.NotStarted:
+		d.unhold()
+		d.applyEnd(a, ApplyClosed, ResultNotApplied, "not applied: nothing was sent ("+notStarted(res, a.e.Firmware)+")")
+		return
+	case bootloader.Partial:
+		d.unhold()
+		reason, advice := partial(res.Err)
+		d.applyUpdate(a, func(x *Apply) { x.Advice = advice })
+		d.applyEnd(a, ApplyOpen, reason, reason)
+		return
+	case bootloader.ResetOnly:
+		d.applyStep(a, "reset only: the controller was reset, nothing was written")
+		expect, what = a.prior, "the old image"
+	}
+	start := d.tn.now()
+	d.unhold()
+	if !d.waitBack(ctx, start) {
+		if ctx.Err() == nil {
+			reason := fmt.Sprintf("the machine did not come back within %v", d.tn.backWait)
+			d.applyEnd(a, ApplyOpen, reason, reason)
+		}
+		return
+	}
+	d.applyStep(a, "machine is back")
+	d.powerBack(ctx, a)
+	img, err := d.readImage(ctx)
+	switch {
+	case ctx.Err() != nil:
+		return
+	case err != nil:
+		reason := "MCm: no whole dump (" + err.Error() + ")"
+		d.applyEnd(a, ApplyOpen, reason, reason)
+		return
+	case expect == nil:
+		reason := "reset only: nothing was written; what the machine held before is not known"
+		d.applyEnd(a, ApplyOpen, reason, reason)
+		return
+	}
+	switch c := restore.CompareLayout(expect, img, a.l, true); {
+	case c.Identical:
+		d.applyStep(a, "MCm: identical to "+what)
+	case c.OnlyCounters:
+		d.applyStep(a, "MCm: only counters of the state block differ from "+what)
+	default:
+		reason := fmt.Sprintf("MCm: %s from %s", rowsDiffer(len(c.Rows)), what)
+		d.applyEnd(a, ApplyOpen, reason, reason)
+		return
+	}
+	switch {
+	case res.Outcome == bootloader.ResetOnly:
+		d.applyEnd(a, ApplyClosed, ResultNotApplied, msgResetUnchanged)
+	case a.expectMCu:
+		d.checkMCu(ctx, a, img)
+	case a.verified == ResultRolledBack:
+		d.applyEnd(a, ApplyClosed, ResultRolledBack, msgRolledBack)
+	default:
+		d.applyEnd(a, ApplyClosed, a.verified, msgApplied)
+	}
+}
+
+// rowsDiffer is "1 row differs" or "N rows differ".
+func rowsDiffer(n int) string {
+	if n == 1 {
+		return "1 row differs"
+	}
+	return fmt.Sprintf("%d rows differ", n)
+}
+
+// notStarted says why a session sent nothing.
+func notStarted(res restore.Result, firmware string) string {
+	var de *restore.DialError
+	switch {
+	case errors.As(res.Err, &de):
+		return "the bootloader port did not answer: " + de.Err.Error()
+	case errors.Is(res.Err, bootloader.ErrBusy):
+		return "another client holds the machine"
+	case errors.Is(res.Err, bootloader.ErrFirmware):
+		seen := res.Seen
+		if seen == "" {
+			seen = "unknown"
+		}
+		return fmt.Sprintf("the machine runs firmware %s, the plan is for %s", seen, firmware)
+	case errors.Is(res.Err, bootloader.ErrNoBanner):
+		return "no banner on the bootloader port"
+	case res.Err != nil:
+		return res.Err.Error()
+	}
+	return "no reason given"
+}
+
+// partial is the reason of a partly written transfer and the advice: a
+// transfer the bootloader refused advises the rollback.
+func partial(err error) (reason, advice string) {
+	var te *xmodem.TransferError
+	if !errors.As(err, &te) {
+		return fmt.Sprintf("partly written: the transfer was cut (%v)", err), ""
+	}
+	if errors.Is(err, xmodem.ErrCancelled) {
+		return fmt.Sprintf("partly written: the bootloader refused the image after block %d of %d", te.Acked, te.Blocks), "rollback"
+	}
+	return fmt.Sprintf("partly written: the transfer was cut after block %d of %d", te.Acked, te.Blocks), ""
+}
+
+// waitBack waits until a session reports again, at most tuning.backWait
+// from start on tuning.now. Only a session after the hold can report:
+// the one the hold ended reset Reporting before its handle closed.
+func (d *Daemon) waitBack(ctx context.Context, start time.Time) bool {
+	deadline := start.Add(d.tn.backWait)
+	t := time.NewTicker(pollConn)
+	defer t.Stop()
+	for {
+		if d.Status().Reporting {
+			return true
+		}
+		if !d.tn.now().Before(deadline) {
+			slog.Warn("the machine did not come back after the transfer", "within", d.tn.backWait)
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+		}
+	}
+}
+
+// powerBack puts the noted power state back with the power switch's
+// code. A failed switch does not fail the apply.
+func (d *Daemon) powerBack(ctx context.Context, a *applyRun) {
+	switch a.power {
+	case PowerEco, PowerStandby:
+	case PowerCold:
+		d.applyStep(a, "power: cold mode was lost")
+		return
+	default:
+		return
+	}
+	want := a.power
+	got := d.Status().Power
+	var perr error
+	err := d.doApply(ctx, func(ctx context.Context, conn *leva.Conn) {
+		got, perr = d.setPower(ctx, conn, want, powerCmd[want])
+	})
+	if ctx.Err() != nil {
+		return
+	}
+	if err == nil {
+		err = perr
+	}
+	if err == nil && got == want {
+		d.applyStep(a, "power: back to "+string(want))
+		return
+	}
+	slog.Warn("the apply could not put the power back", "want", want, "got", got, "err", err)
+	d.applyStep(a, "power: still "+string(d.Status().Power))
+}
+
+// readImage takes MCm on the worker, up to dumpTries times, and returns
+// the image of the first whole dump of bootloader.ImageSize bytes.
+func (d *Daemon) readImage(ctx context.Context) ([]byte, error) {
+	var (
+		img  []byte
+		last error
+	)
+	for try := 1; try <= dumpTries && img == nil; try++ {
+		err := d.doApply(ctx, func(ctx context.Context, conn *leva.Conn) {
+			if err := d.refuse(conn, d.Status(), false); err != nil {
+				last = err
+				return
+			}
+			lines, err := conn.CommandOpts(ctx, "MCm", d.tn.dumpFirstLine, d.tn.dumpIdleGap)
+			if err != nil {
+				last = err
+				return
+			}
+			m := backup.ParseMCm(lines)
+			switch {
+			case len(m.Problems) > 0:
+				last = errors.New(problemText(m.Problems[0]))
+			case len(m.Image) != bootloader.ImageSize:
+				last = fmt.Errorf("%d bytes, want %d", len(m.Image), bootloader.ImageSize)
+			default:
+				img = m.Image
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+		if img == nil {
+			slog.Warn("the apply's MCm failed", "try", try, "err", last)
+		}
+	}
+	if img == nil {
+		return nil, last
+	}
+	return img, nil
+}
+
+// checkMCu takes MCu (two tries) and compares it with the plan's: each
+// changed path must show the new value, nothing else may differ.
+func (d *Daemon) checkMCu(ctx context.Context, a *applyRun, img []byte) {
+	var (
+		lines []string
+		derr  error
+	)
+	err := d.doApply(ctx, func(ctx context.Context, conn *leva.Conn) {
+		if derr = d.refuse(conn, d.Status(), false); derr == nil {
+			lines, derr = d.dumpTwice(ctx, conn, "MCu")
+		}
+	})
+	if ctx.Err() != nil {
+		return
+	}
+	if err == nil {
+		err = derr
+	}
+	if err != nil {
+		slog.Warn("the apply's MCu failed", "err", err)
+		d.applyStep(a, "MCu: no whole dump; not checked")
+		d.applyEnd(a, ApplyClosed, ResultAppliedUnchecked, msgUnchecked)
+		return
+	}
+	after := backup.ParseMCu(lines)
+	findings := mcuFindings(a.l, a.e.Changes, backup.ParseMCu(a.e.mcu), after, img)
+	if len(findings) > 0 {
+		for _, f := range findings {
+			d.applyStep(a, "MCu: "+f)
+		}
+		d.applyUpdate(a, func(x *Apply) { x.Findings = findings })
+		d.applyEnd(a, ApplyClosed, ResultAppliedFinding, msgFinding)
+		return
+	}
+	var shown []string
+	for _, c := range a.e.Changes {
+		if !c.AlreadySet {
+			shown = append(shown, c.Path+" shows "+c.New)
+		}
+	}
+	if len(shown) == 0 {
+		d.applyStep(a, "MCu: nothing changed")
+	} else {
+		d.applyStep(a, "MCu: "+strings.Join(shown, ", ")+"; nothing else changed")
+	}
+	d.applyEnd(a, ApplyClosed, ResultApplied, msgApplied)
+}
+
+// mcuFindings compares the MCu after the transfer with the plan's: a
+// finding for a changed path whose value the MCu does not show (the
+// layout's cross-check of the new MCu and img, or no change seen at a
+// compared entry), and one for each other setting that differs. Each
+// names path, asked and shown; one per path.
+func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.MCu, img []byte) []string {
+	changed := map[string]ApplyChange{}
+	for _, c := range changes {
+		if !c.AlreadySet {
+			changed[c.Path] = c
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(path, f string) {
+		if !seen[path] {
+			seen[path] = true
+			out = append(out, f)
+		}
+	}
+	shown := func(path string) string {
+		if s, ok := after.Lookup(path); ok {
+			return strings.TrimSpace(s.Value)
+		}
+		return "nothing"
+	}
+	for _, p := range backup.CrossCheck(after, &backup.MCm{Image: img}, l) {
+		for _, s := range after.Settings {
+			if c, ok := changed[s.Path]; ok && s.Line == p.Line {
+				add(s.Path, fmt.Sprintf("%s: asked %s, shown %s", s.Path, c.New, shown(s.Path)))
+			}
+		}
+	}
+	rows := map[string]bool{}
+	for _, c := range backup.Diff(&backup.Backup{MCu: before}, &backup.Backup{MCu: after}, l, true) {
+		if c.Section != "setting" {
+			continue
+		}
+		rows[c.Key] = true
+		if _, ok := changed[c.Key]; !ok {
+			add(c.Key, fmt.Sprintf("%s: asked no change (%s), shown %s", c.Key, c.A, c.B))
+		}
+	}
+	for _, c := range changes {
+		if c.AlreadySet || rows[c.Path] {
+			continue
+		}
+		for _, e := range l.At(img) {
+			if e.MCuPath == c.Path && e.Compare {
+				add(c.Path, fmt.Sprintf("%s: asked %s, shown %s", c.Path, c.New, shown(c.Path)))
+			}
+		}
+	}
+	return out
+}
+
+// applyStep appends a step to the record.
+func (d *Daemon) applyStep(a *applyRun, text string) {
+	slog.Info("apply", "id", a.e.ID, "step", text)
+	d.applyUpdate(a, func(x *Apply) {
+		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: text})
+	})
+}
+
+// applyEnd ends the record in state with result and message; the
+// message is its last step.
+func (d *Daemon) applyEnd(a *applyRun, state ApplyState, result, message string) {
+	slog.Info("apply ended", "id", a.e.ID, "state", state, "result", result, "message", message)
+	d.applyUpdate(a, func(x *Apply) {
+		x.State, x.Result, x.Message = state, result, message
+		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: message})
+	})
+}
+
+// applyUpdate changes a copy of the record with fn, stores the copy and
+// only then makes it the record and shows it: what Apply() and the
+// status show is never ahead of the store. A failed write is logged; the
+// run goes on. Only the run's goroutine changes a running record.
+func (d *Daemon) applyUpdate(a *applyRun, fn func(*Apply)) {
+	d.ap.mu.Lock()
+	next := a.e.clone()
+	d.ap.mu.Unlock()
+	fn(&next)
+	if err := d.saveApply(a.e, next); err != nil {
+		slog.Error("storing the apply record", "id", next.ID, "err", err)
+	}
+	d.ap.mu.Lock()
+	a.e.Apply = next
+	d.ap.mu.Unlock()
+	d.showApply(a.e)
+}
+
+// saveApply writes e's record with x as its Apply, bounded by
+// storeTimeout.
+func (d *Daemon) saveApply(e *applyEntry, x Apply) error {
+	doc, err := json.Marshal(applyDoc{Apply: x, Sets: e.sets, MCu: e.mcu, MCm: e.mcm})
+	rec := store.ApplyRecord{
+		ID:       x.ID,
+		State:    string(x.State),
+		OldImage: e.old,
+		NewImage: e.img,
+		Doc:      doc,
+		Updated:  d.tn.now().UTC(),
+	}
+	if err != nil {
+		return err
+	}
+	if d.cfg.Store == nil {
+		return errors.New("no store")
+	}
+	sctx, cancel := storeCtx(context.Background())
+	defer cancel()
+	return d.tn.applyStoreWrite(sctx, func(ctx context.Context) error {
+		return d.cfg.Store.SaveApply(ctx, rec)
+	})
+}
+
+// showApply puts the record into the status: its state and one line, the
+// message or, while running, the last step.
+func (d *Daemon) showApply(e *applyEntry) {
+	d.ap.mu.Lock()
+	as := ApplyStatus{ID: e.ID, State: e.State, Message: e.Message}
+	if as.Message == "" && len(e.Steps) > 0 {
+		as.Message = e.Steps[len(e.Steps)-1].Text
+	}
+	d.ap.mu.Unlock()
+	d.update(func(s *Status) { s.Apply = &as })
+}

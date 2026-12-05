@@ -51,7 +51,7 @@ type Apply struct {
 	Action   string // "apply", "retry", "rollback"; "" for a plan
 	Firmware string
 	Changes  []ApplyChange
-	Power    PowerState // when the plan was made
+	Power    PowerState // when the plan was made; a record: at the confirm
 	Blind    bool       // no LCD frame younger than 30 s
 	Expires  time.Time  // planned only
 	Steps    []ApplyStep

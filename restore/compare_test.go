@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strconv"
 	"testing"
+
+	"github.com/thomasbach-dev/medewi/backup"
 )
 
 // image is an invented 4096-byte EEPROM image.
@@ -111,6 +113,66 @@ func TestCompare(t *testing.T) {
 			}
 			if !bytes.Equal(sent, sentCopy) {
 				t.Error("Compare changed the image sent")
+			}
+		})
+	}
+}
+
+// Images of unequal length give no EEPROM rows: that is not "only
+// counters".
+func TestCompareUnequalLength(t *testing.T) {
+	sent := stateImage(0x0021)
+	got := Compare(sent, sent[:2048], "3.2")
+	if got.Identical || got.OnlyCounters {
+		t.Errorf("got %+v, want neither identical nor only counters", got)
+	}
+}
+
+// compareLayout is an invented layout: one entry at 0x10, a state block
+// of 4 bytes in [0x100, 0x120) whose first two bytes are a counter.
+var compareLayout = backup.Layout{
+	Firmware: "9.9",
+	Entries: []backup.Entry{
+		{Offset: 0x10, Type: "u8", Scale: 1, Name: "level", MCuPath: "A/Level", Compare: true, Confidence: "confirmed"},
+	},
+	State: backup.Block{From: 0x100, To: 0x120, Size: 4, Entries: []backup.Entry{
+		{Offset: 0, Type: "u16", Scale: 1, Name: "counter", Confidence: "likely"},
+	}},
+}
+
+func TestCompareLayout(t *testing.T) {
+	sent := make([]byte, 4096)
+	sent[0x10] = 3
+	copy(sent[0x108:], []byte{0x2A, 0x01, 0x05, 0x09})
+	cases := []struct {
+		name       string
+		change     func(img []byte)
+		haveLayout bool
+		want       Comparison
+	}{
+		{"identical", func([]byte) {}, true, Comparison{Identical: true}},
+		{
+			"the counter", func(img []byte) { img[0x108]++ }, true,
+			Comparison{OnlyCounters: true, Rows: []Row{
+				{Key: "0x0108", Label: "counter (likely); a counter in the state block", Sent: "298", Read: "299", Counter: true},
+			}},
+		},
+		{
+			"a setting", func(img []byte) { img[0x10] = 4 }, true,
+			Comparison{Rows: []Row{{Key: "0x0010", Label: "level (confirmed)", Sent: "3", Read: "4"}}},
+		},
+		{
+			"no layout", func(img []byte) { img[0x108]++ }, false,
+			Comparison{Rows: []Row{{Key: "0x0108", Label: "(no known entry)", Sent: "2a", Read: "2b"}}},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := bytes.Clone(sent)
+			c.change(got)
+			cmp := CompareLayout(sent, got, compareLayout, c.haveLayout)
+			if !reflect.DeepEqual(cmp, c.want) {
+				t.Errorf("got\n%+v\nwant\n%+v", cmp, c.want)
 			}
 		})
 	}

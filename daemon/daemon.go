@@ -12,7 +12,10 @@
 //
 // The only strings it sends are the handshake and stream commands "MC?",
 // "MCr" and "MC ", the display mirror "MC@", the dumps "MCu" and "MCm", and
-// the power toggles "MCa", "MCe" and "MCE".
+// the power toggles "MCa", "MCe" and "MCE". The one exception is an apply
+// (ConfirmApply): it ends the session as a release does and hands the
+// edited EEPROM image to restore.Send for the bootloader port; medewid
+// writes no byte to that connection itself.
 package daemon
 
 import (
@@ -30,6 +33,7 @@ import (
 	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/leva"
 	"github.com/thomasbach-dev/medewi/rawlog"
+	"github.com/thomasbach-dev/medewi/restore"
 	"github.com/thomasbach-dev/medewi/store"
 	"github.com/thomasbach-dev/medewi/watch"
 )
@@ -92,6 +96,13 @@ type tuning struct {
 	planTTL, frameMaxAge time.Duration
 	// newID makes the id of a plan.
 	newID func() string
+	// backWait bounds the wait for the machine after an apply's transfer.
+	backWait time.Duration
+	// restoreOpts are the options of the apply's restore.Send; tests
+	// shorten the sender and replace the dial.
+	restoreOpts restore.Options
+	// applyStoreWrite runs an apply record write; tests make it fail.
+	applyStoreWrite func(ctx context.Context, write func(context.Context) error) error
 }
 
 func defaultTuning() tuning {
@@ -114,18 +125,23 @@ func defaultTuning() tuning {
 		planTTL:              15 * time.Minute,
 		frameMaxAge:          30 * time.Second,
 		newID:                newApplyID,
+		backWait:             3 * time.Minute,
+		applyStoreWrite:      func(ctx context.Context, write func(context.Context) error) error { return write(ctx) },
 	}
 }
 
 // Config configures a Daemon. Zero durations and zero Brew/Watch configs
 // select the defaults.
 type Config struct {
-	Addr     string           // machine command port, host:port
-	Spec     *leva.RecordSpec // parsed vendor XML
-	SpecName string           // must equal the machine's MC? "XML=" value
-	Store    *store.Store
-	Brew     brew.Config
-	Watch    watch.Config
+	Addr string // machine command port, host:port
+	// BootloaderAddr is the machine's bootloader port, for an apply
+	// (default: Addr's host with port 2323, restore.BootloaderAddr).
+	BootloaderAddr string
+	Spec           *leva.RecordSpec // parsed vendor XML
+	SpecName       string           // must equal the machine's MC? "XML=" value
+	Store          *store.Store
+	Brew           brew.Config
+	Watch          watch.Config
 	// EventExec, if set, runs via /bin/sh -c for each detector event.
 	EventExec string
 	// Settle is WaitReady's settle time (default 1.5 s).
@@ -160,8 +176,14 @@ type Daemon struct {
 	releaseMu sync.Mutex
 
 	ap applyState // the plan and the apply record
+	// applyHold, under mu, keeps the daemon off port 23 while an apply
+	// hands the machine to the bootloader: no session starts, the
+	// reconnect loop does not dial, the worker runs no request.
+	applyHold bool
+	runCtx    context.Context // Run's ctx; set before the worker starts
+	applyWG   sync.WaitGroup  // the running apply (runApply)
 
-	reqs       chan request  // to the command worker
+	reqs       chan *request // to the command worker
 	workerDone chan struct{} // closed when the worker has exited
 
 	// Owned by the Run goroutine.
@@ -189,6 +211,9 @@ func New(cfg Config) *Daemon {
 		cfg.BackoffMax = defaultMaxBackoff
 	}
 	cfg.BackoffMax = max(cfg.BackoffMax, cfg.BackoffMin)
+	if cfg.BootloaderAddr == "" {
+		cfg.BootloaderAddr, _ = restore.BootloaderAddr(cfg.Addr) // "" if Addr has no port: an apply is refused
+	}
 	if cfg.DisplayFor <= 0 {
 		cfg.DisplayFor = defaultDisplayFor
 	}
@@ -202,7 +227,7 @@ func New(cfg Config) *Daemon {
 		cfg:        cfg,
 		tn:         defaultTuning(),
 		st:         Status{Power: PowerUnknown},
-		reqs:       make(chan request),
+		reqs:       make(chan *request),
 		wake:       make(chan struct{}, 1),
 		workerDone: make(chan struct{}),
 		det:        watch.NewDetector(cfg.Watch),
@@ -246,6 +271,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.update(func(s *Status) { s.ReleasedUntil = &until })
 	}
 	d.releaseMu.Unlock()
+	d.runCtx = ctx
+	// Deferred before the worker's end, so it runs after it: no apply can
+	// start once the worker is gone. A transfer is not cut by ctx; Run
+	// returns after it.
+	defer d.applyWG.Wait()
 	go d.worker(ctx)
 	defer func() { <-d.workerDone }()
 	d.refreshLastBrew(ctx)
@@ -286,15 +316,16 @@ func (d *Daemon) checkFields() {
 
 // session runs one connection from Dial to its end. It reports whether
 // StartReports succeeded, which resets the reconnect backoff. It does not
-// start while released; a Release ends it through sctx's cancel cause
-// (errReleased), and then it sends nothing unless reports had started, in
-// which case it sends "MC " and checks for the idle banner.
+// start while released or while an apply holds the machine; a Release or
+// an apply ends it through sctx's cancel cause (errReleased, errApplying),
+// and then it sends nothing unless reports had started, in which case it
+// sends "MC " and checks for the idle banner.
 func (d *Daemon) session(ctx context.Context) (started bool) {
 	sctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	h := &sessionHandle{cancel: cancel, done: make(chan struct{})}
 	d.mu.Lock()
-	if d.releasedNow() {
+	if d.releasedNow() || d.applyHold {
 		d.mu.Unlock()
 		return false
 	}
@@ -309,6 +340,7 @@ func (d *Daemon) session(ctx context.Context) (started bool) {
 		close(h.done)
 	}()
 	released := func() bool { return errors.Is(context.Cause(sctx), errReleased) }
+	applying := func() bool { return errors.Is(context.Cause(sctx), errApplying) }
 
 	if d.attempts++; d.attempts > 1 {
 		d.met.reconnects.Inc()
@@ -353,7 +385,7 @@ func (d *Daemon) session(ctx context.Context) (started bool) {
 		d.tn.sessionEnding()
 		cut := brew.TruncatedLost
 		switch {
-		case released():
+		case released() || applying():
 			cut = brew.TruncatedReleased
 			if h.banner == nil { // no banner check ran
 				// Before the reports nothing was sent and the banners
@@ -434,8 +466,8 @@ func (d *Daemon) session(ctx context.Context) (started bool) {
 			// A sample still in flight could send MC@ or MCr after "MC "
 			// and leave the machine streaming; the sampler ends with sctx.
 			<-samplerDone
-			if released() {
-				b := d.stopForRelease(ctx, conn)
+			if released() || applying() {
+				b := d.stopForRelease(ctx, conn, applying())
 				h.banner = &b
 			} else {
 				d.stopReports(sctx, conn)

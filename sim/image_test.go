@@ -278,3 +278,36 @@ func TestMCmAfterWrite(t *testing.T) {
 		}
 	}
 }
+
+// SetImage replaces the stored image; MCm answers from it as after a
+// write, and later changes to the caller's slice do not reach it.
+func TestSetImage(t *testing.T) {
+	a, b := testImage(0x5A), testImage(0x33)
+	seen := 0
+	s := start(t, Config{
+		Responses: map[string][]string{"MCm": mcmLines(a)},
+		MCmImage: func(img []byte) []byte {
+			seen++
+			return img
+		},
+	})
+	in := append([]byte(nil), b...)
+	s.SetImage(in)
+	in[0] ^= 0xFF
+	if !bytes.Equal(s.Image(), b) {
+		t.Fatal("Image() is not the image set")
+	}
+	c, r := dial(t, s)
+	readLine(t, r, c)
+	if _, err := c.Write([]byte("MCm\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	for i, w := range mcmLines(b) {
+		if got := readLine(t, r, c); got != w+"\r\n" {
+			t.Fatalf("line %d = %q, want %q", i, got, w)
+		}
+	}
+	if seen != 1 {
+		t.Errorf("MCmImage ran %d times, want 1", seen)
+	}
+}

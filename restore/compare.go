@@ -25,24 +25,33 @@ type Comparison struct {
 // Compare compares the image sent with the image read back, naming the
 // rows with the layout for firmware when there is one.
 func Compare(sent, read []byte, firmware string) Comparison {
+	l, haveLayout := backup.LayoutFor(firmware)
+	return CompareLayout(sent, read, l, haveLayout)
+}
+
+// CompareLayout is Compare with the layout given. OnlyCounters is true
+// only when there is at least one row and every row is a counter: images
+// of unequal length give no rows and are never "only counters".
+func CompareLayout(sent, read []byte, l backup.Layout, haveLayout bool) Comparison {
 	if bytes.Equal(sent, read) {
 		return Comparison{Identical: true}
 	}
-	a := &backup.Backup{MCm: &backup.MCm{Image: sent}}
-	b := &backup.Backup{MCm: &backup.MCm{Image: read}}
-	l, haveLayout := backup.LayoutFor(firmware)
 	if !haveLayout {
 		l = backup.Layout{}
 	}
-	cmp := Comparison{OnlyCounters: true}
+	a := &backup.Backup{MCm: &backup.MCm{Image: sent}}
+	b := &backup.Backup{MCm: &backup.MCm{Image: read}}
+	var cmp Comparison
+	counters := true
 	for _, c := range backup.Diff(a, b, l, haveLayout) {
 		if c.Section != "eeprom" {
 			continue
 		}
 		label, counter := rowLabel(c, l, sent, read)
-		cmp.OnlyCounters = cmp.OnlyCounters && counter
+		counters = counters && counter
 		cmp.Rows = append(cmp.Rows, Row{Key: c.Key, Label: label, Sent: c.A, Read: c.B, Counter: counter})
 	}
+	cmp.OnlyCounters = len(cmp.Rows) > 0 && counters
 	return cmp
 }
 

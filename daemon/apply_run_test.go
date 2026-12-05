@@ -1,0 +1,958 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/thomasbach-dev/medewi/bootloader"
+	"github.com/thomasbach-dev/medewi/fixture"
+	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/sim"
+	"github.com/thomasbach-dev/medewi/store"
+	"github.com/thomasbach-dev/medewi/xmodem"
+)
+
+// These tests run a whole apply against the simulator's bootloader port
+// on 127.0.0.1. applySim checks at the end of each that no forbidden
+// bootloader key arrived and that the tripwire saw nothing.
+
+// startApply runs a daemon for apply tests and waits for a report line.
+func startApply(t *testing.T, s *sim.Server, cfgFn func(*Config), tune ...func(*tuning)) applyEnv {
+	t.Helper()
+	e := runApplyDaemon(t, s, cfgFn, tune...)
+	waitFor(t, "a report line", func() bool { st := e.d.Status(); return st.Reporting && st.SpecOK })
+	return e
+}
+
+// planApply makes a plan and fails the test on an error.
+func planApply(t *testing.T, d *Daemon, sets ...ApplySet) Apply {
+	t.Helper()
+	a, err := d.PlanApply(reqCtx(t), sets)
+	if err != nil {
+		t.Fatalf("PlanApply: %v", err)
+	}
+	return a
+}
+
+// waitApplyEnd waits until the record is closed or open and returns it.
+func waitApplyEnd(t *testing.T, d *Daemon) Apply {
+	t.Helper()
+	var a Apply
+	waitFor(t, "the apply to end", func() bool {
+		a, _ = d.Apply()
+		return a.State == ApplyClosed || a.State == ApplyOpen
+	})
+	return a
+}
+
+// confirmed plans sets, confirms the plan and waits for its end.
+func confirmed(t *testing.T, d *Daemon, sets ...ApplySet) Apply {
+	t.Helper()
+	p := planApply(t, d, sets...)
+	if err := d.ConfirmApply(reqCtx(t), p.ID); err != nil {
+		t.Fatalf("ConfirmApply: %v", err)
+	}
+	return waitApplyEnd(t, d)
+}
+
+// storedApply returns the stored record and the Apply in its Doc.
+func storedApply(t *testing.T, st *store.Store) (Apply, store.ApplyRecord) {
+	t.Helper()
+	rec, ok, err := st.Apply(context.Background())
+	if err != nil || !ok {
+		t.Fatalf("store.Apply: %v, %v", ok, err)
+	}
+	var doc applyDoc
+	if err := json.Unmarshal(rec.Doc, &doc); err != nil {
+		t.Fatalf("the record's doc: %v", err)
+	}
+	return doc.Apply, rec
+}
+
+// sameJSON fails unless a and b encode to the same JSON.
+func sameJSON(t *testing.T, what string, a, b any) {
+	t.Helper()
+	ja, _ := json.Marshal(a)
+	jb, _ := json.Marshal(b)
+	if !bytes.Equal(ja, jb) {
+		t.Errorf("%s differ:\n%s\n%s", what, ja, jb)
+	}
+}
+
+func stepTexts(a Apply) []string {
+	out := make([]string, len(a.Steps))
+	for i, s := range a.Steps {
+		out[i] = s.Text
+	}
+	return out
+}
+
+// imageWith returns a copy of img with b at off and the fixture's
+// checksum byte made again.
+func imageWith(img []byte, off int, b ...byte) []byte {
+	out := slices.Clone(img)
+	copy(out[off:], b)
+	var sum byte
+	for _, v := range out[0x10:0x20] {
+		sum ^= v
+	}
+	out[0x0F] = sum
+	return out
+}
+
+// gain30 is the fixture's image with Alpha/Gain at 30.0 (raw 300).
+func gain30() []byte { return imageWith(applyImage(), 0x12, 0x2C, 0x01) }
+
+// sentBlocks is the step of a transfer of img.
+func sentBlocks(img []byte) string {
+	return fmt.Sprintf("sent %d blocks", (len(bootloader.Text(img))+xmodem.BlockSize-1)/xmodem.BlockSize)
+}
+
+var setGain = ApplySet{Path: "Alpha/Gain", Value: "30"}
+
+// stopCmd is the stream stop, "MC " (a key of sim.Config.Switch).
+const stopCmd = "MC" + " "
+
+func TestApplyGood(t *testing.T) {
+	t.Parallel()
+	f := applyFixture(t)
+	s := applySim(t, sim.Config{})
+	e := startApply(t, s, nil)
+	got := confirmed(t, e.d, setGain)
+
+	if got.State != ApplyClosed || got.Result != ResultApplied || got.Message != "applied and verified" || got.Action != "apply" {
+		t.Errorf("state %q, result %q, message %q, action %q", got.State, got.Result, got.Message, got.Action)
+	}
+	want := gain30()
+	if !bytes.Equal(s.Image(), want) {
+		t.Error("the sim's image is not the fixture with Gain 30.0 and its checksum")
+	}
+	wantSteps := []string{
+		"session ended, entering the bootloader",
+		sentBlocks(want),
+		"machine is back",
+		"MCm: identical to the image sent",
+		"MCu: Alpha/Gain shows 30.0%; nothing else changed",
+		"applied and verified",
+	}
+	if !slices.Equal(stepTexts(got), wantSteps) {
+		t.Errorf("steps\n%q\nwant\n%q", stepTexts(got), wantSteps)
+	}
+	stored, rec := storedApply(t, e.st)
+	sameJSON(t, "the stored record and Apply()", stored, got)
+	if rec.ID != got.ID || rec.State != "closed" || !bytes.Equal(rec.OldImage, f.Image) || !bytes.Equal(rec.NewImage, want) {
+		t.Errorf("stored id %q, state %q, old image ok %v, new image ok %v", rec.ID, rec.State,
+			bytes.Equal(rec.OldImage, f.Image), bytes.Equal(rec.NewImage, want))
+	}
+	st := e.d.Status()
+	if st.Apply == nil || *st.Apply != (ApplyStatus{ID: got.ID, State: ApplyClosed, Message: "applied and verified"}) {
+		t.Errorf("Status().Apply = %+v", st.Apply)
+	}
+	if !st.Reporting {
+		t.Error("the daemon does not report after the apply")
+	}
+	if n := s.BootloaderConns(); n != 1 {
+		t.Errorf("bootloader connections %d, want 1", n)
+	}
+	if mcu, mcm, _, ok := e.d.ApplyBackup(got.ID); !ok || !slices.Equal(mcu, f.MCu) || !slices.Equal(mcm, f.MCm) {
+		t.Error("ApplyBackup of the record does not give the plan's dumps")
+	}
+}
+
+func TestApplyNoSets(t *testing.T) {
+	t.Parallel()
+	f := applyFixture(t)
+	s := applySim(t, sim.Config{})
+	e := startApply(t, s, nil)
+	got := confirmed(t, e.d)
+	if got.State != ApplyClosed || got.Result != ResultApplied {
+		t.Errorf("state %q, result %q", got.State, got.Result)
+	}
+	if !bytes.Equal(s.Image(), f.Image) {
+		t.Error("the image changed")
+	}
+	if !slices.Contains(stepTexts(got), "MCu: nothing changed") {
+		t.Errorf("steps %q", stepTexts(got))
+	}
+}
+
+// noTransfer checks that nothing went to the bootloader and the image
+// is the fixture's.
+func noTransfer(t *testing.T, s *sim.Server) {
+	t.Helper()
+	if n := s.BootloaderConns(); n != 0 {
+		t.Errorf("bootloader connections %d, want 0", n)
+	}
+	if !bytes.Equal(s.Image(), applyImage()) {
+		t.Error("the image changed")
+	}
+}
+
+func TestApplyConfirmWrongID(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	e := startApply(t, s, nil)
+	p := planApply(t, e.d, setGain)
+	if err := e.d.ConfirmApply(reqCtx(t), "zzzzzz"); !errors.Is(err, ErrNoPlan) {
+		t.Errorf("error %v, want ErrNoPlan", err)
+	}
+	if a, ok := e.d.Apply(); !ok || a.ID != p.ID || a.State != ApplyPlanned {
+		t.Errorf("Apply() = %+v, %v; want the plan", a, ok)
+	}
+	noTransfer(t, s)
+}
+
+func TestApplyConfirmExpired(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	e := startApply(t, s, nil)
+	p := planApply(t, e.d, setGain)
+	e.clk.Advance(15*time.Minute + time.Second)
+	if err := e.d.ConfirmApply(reqCtx(t), p.ID); !errors.Is(err, ErrNoPlan) {
+		t.Errorf("error %v, want ErrNoPlan", err)
+	}
+	noTransfer(t, s)
+}
+
+func TestApplyConfirmStale(t *testing.T) {
+	t.Parallel()
+	t.Run("a setting", func(t *testing.T) {
+		t.Parallel()
+		s := applySim(t, sim.Config{})
+		e := startApply(t, s, nil)
+		p := planApply(t, e.d, setGain)
+		s.SetImage(imageWith(applyImage(), 0x10, 4)) // Level 3 -> 4
+		if err := e.d.ConfirmApply(reqCtx(t), p.ID); !errors.Is(err, ErrPlanStale) {
+			t.Errorf("error %v, want ErrPlanStale", err)
+		}
+		if n := s.BootloaderConns(); n != 0 {
+			t.Errorf("bootloader connections %d, want 0", n)
+		}
+		if a, _ := e.d.Apply(); a.State != ApplyPlanned {
+			t.Errorf("state %q, want the plan kept", a.State)
+		}
+	})
+	t.Run("only the counter", func(t *testing.T) {
+		t.Parallel()
+		s := applySim(t, sim.Config{})
+		e := startApply(t, s, nil)
+		p := planApply(t, e.d, setGain)
+		counted := applyImage()
+		counted[applyStateBase]++ // the counter 0x012A -> 0x012B
+		s.SetImage(counted)
+		if err := e.d.ConfirmApply(reqCtx(t), p.ID); err != nil {
+			t.Fatalf("ConfirmApply: %v", err)
+		}
+		got := waitApplyEnd(t, e.d)
+		if got.State != ApplyClosed || got.Result != ResultApplied {
+			t.Errorf("state %q, result %q", got.State, got.Result)
+		}
+		want := gain30()
+		want[applyStateBase]++
+		if !bytes.Equal(s.Image(), want) {
+			t.Error("the new image does not carry the new counter")
+		}
+		if _, rec := storedApply(t, e.st); !bytes.Equal(rec.OldImage, counted) {
+			t.Error("the old image is not the newest MCm")
+		}
+	})
+}
+
+func TestApplyConfirmRefusals(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		cfg     sim.Config
+		prepare func(t *testing.T, e applyEnv)
+		wantErr error
+	}{
+		{
+			name: "brew open",
+			// The plan's MCm starts a shot.
+			cfg: sim.Config{Switch: map[string][]fixture.Event{"MCm": stream(pumpLines(20)...)}},
+			prepare: func(t *testing.T, e applyEnv) {
+				waitFor(t, "brew open", func() bool { return e.d.Status().BrewOpen })
+			},
+			wantErr: ErrBrewOpen,
+		},
+		{
+			name:    "program frame",
+			prepare: func(_ *testing.T, e applyEnv) { showFrame(e.d, warmUpFrame, e.clk.Now()) },
+			wantErr: ErrProgramRunning,
+		},
+		{
+			name: "released",
+			prepare: func(t *testing.T, e applyEnv) {
+				if _, err := e.d.Release(reqCtx(t), time.Now().Add(time.Hour)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: ErrReleased,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := applySim(t, tc.cfg)
+			e := startApply(t, s, nil)
+			p := planApply(t, e.d, setGain)
+			tc.prepare(t, e)
+			if err := e.d.ConfirmApply(reqCtx(t), p.ID); !errors.Is(err, tc.wantErr) {
+				t.Errorf("error %v, want %v", err, tc.wantErr)
+			}
+			noTransfer(t, s)
+			if _, ok, _ := e.st.Apply(context.Background()); ok {
+				t.Error("a refused confirm stored a record")
+			}
+		})
+	}
+}
+
+func TestApplyConfirmTwice(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	e := startApply(t, s, nil)
+	p := planApply(t, e.d, setGain)
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() { errs[i] = e.d.ConfirmApply(reqCtx(t), p.ID) })
+	}
+	wg.Wait()
+	ok, running := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, ErrApplyRunning):
+			running++
+		default:
+			t.Errorf("error %v", err)
+		}
+	}
+	if ok != 1 || running != 1 {
+		t.Errorf("errors %v; want one nil and one ErrApplyRunning", errs)
+	}
+	if a := waitApplyEnd(t, e.d); a.Result != ResultApplied {
+		t.Errorf("result %q", a.Result)
+	}
+	if n := s.BootloaderConns(); n != 1 {
+		t.Errorf("bootloader connections %d, want 1", n)
+	}
+}
+
+func TestApplyStoreFailsBeforeTransfer(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	e := startApply(t, s, nil, func(k *tuning) {
+		k.applyStoreWrite = func(context.Context, func(context.Context) error) error { return errors.New("disk full") }
+	})
+	p := planApply(t, e.d, setGain)
+	mcq := count(s.Received(), "MC?")
+	if err := e.d.ConfirmApply(reqCtx(t), p.ID); !errors.Is(err, ErrApplyStore) {
+		t.Fatalf("error %v, want ErrApplyStore", err)
+	}
+	noTransfer(t, s)
+	st := e.d.Status()
+	if !st.Reporting || st.Apply != nil {
+		t.Errorf("reporting %v, apply %+v; want the session kept and no record", st.Reporting, st.Apply)
+	}
+	if n := count(s.Received(), "MC "); n != 0 {
+		t.Errorf("the stream was stopped %d times", n)
+	}
+	if n := count(s.Received(), "MC?"); n != mcq {
+		t.Errorf("MC? sent %d times, was %d: the session was not kept", n, mcq)
+	}
+	// The session takes commands again.
+	if _, err := e.d.DumpMCu(reqCtx(t)); err != nil {
+		t.Errorf("DumpMCu after the refusal: %v", err)
+	}
+}
+
+func TestApplyNoBanner(t *testing.T) {
+	t.Parallel()
+	// Only the banner on connect: after "MC " no idle banner comes, as when
+	// another client keeps a stream on.
+	s := applySim(t, sim.Config{BannerInterval: time.Hour})
+	e := startApply(t, s, nil, func(k *tuning) { k.releaseBannerTimeout = 300 * time.Millisecond })
+	got := confirmed(t, e.d, setGain)
+	if got.State != ApplyClosed || got.Result != ResultNotApplied ||
+		got.Message != "not applied: nothing was sent (the machine did not go idle)" {
+		t.Errorf("state %q, result %q, message %q", got.State, got.Result, got.Message)
+	}
+	noTransfer(t, s)
+	waitFor(t, "reporting again", func() bool { return e.d.Status().Reporting })
+}
+
+func TestApplyNothingSentWhileAway(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	var (
+		dp                 atomic.Pointer[Daemon]
+		before             atomic.Int64
+		powerErr, dumpErr  error
+		calledDuringSend   atomic.Bool
+		receivedAtTransfer []string
+		dials              atomic.Int64 // the daemon's dials of port 23
+		dialsAtClose       atomic.Int64 // when the bootloader connection closed
+	)
+	e := startApply(t, s, func(c *Config) {
+		c.DisplayEvery, c.DisplayFor = 30*time.Millisecond, 15*time.Millisecond
+	}, func(k *tuning) {
+		k.dial = func(ctx context.Context, addr string) (*leva.Conn, error) {
+			dials.Add(1)
+			return leva.Dial(ctx, addr)
+		}
+		k.restoreOpts.Dial = func(ctx context.Context, addr string) (net.Conn, error) {
+			var nd net.Dialer
+			c, err := nd.DialContext(ctx, "tcp", addr)
+			if err != nil {
+				return nil, err
+			}
+			return &closeHook{Conn: c, closed: func() { dialsAtClose.Store(dials.Load()) }}, nil
+		}
+		k.restoreOpts.Banner = func(string, int) {
+			// Before the first byte to the bootloader.
+			receivedAtTransfer = s.Received()
+			before.Store(int64(len(receivedAtTransfer)))
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, powerErr = dp.Load().SetPower(ctx, PowerEco)
+			_, dumpErr = dp.Load().DumpMCu(ctx)
+			calledDuringSend.Store(true)
+		}
+	})
+	dp.Store(e.d)
+	waitFor(t, "a display sample", func() bool { return count(s.Received(), "MC@") > 0 })
+	p := planApply(t, e.d, setGain)
+	dialsAtConfirm := dials.Load()
+	if err := e.d.ConfirmApply(reqCtx(t), p.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := waitApplyEnd(t, e.d)
+	if got.Result != ResultApplied {
+		t.Fatalf("result %q, steps %q", got.Result, stepTexts(got))
+	}
+	if !calledDuringSend.Load() {
+		t.Fatal("the bootloader banner hook did not run")
+	}
+	if n := dialsAtClose.Load(); n != dialsAtConfirm {
+		t.Errorf("the daemon dialled port 23 %d times between the confirm and the end of the transfer", n-dialsAtConfirm)
+	}
+	if !errors.Is(powerErr, ErrApplyRunning) || !errors.Is(dumpErr, ErrApplyRunning) {
+		t.Errorf("SetPower: %v, DumpMCu: %v; want ErrApplyRunning", powerErr, dumpErr)
+	}
+	n := int(before.Load())
+	if n == 0 || receivedAtTransfer[n-1] != "MC " {
+		t.Fatalf("the last command before the transfer is not \"MC \": %q", receivedAtTransfer)
+	}
+	after := s.Received()[n:]
+	if len(after) == 0 || after[0] != "MC?" {
+		t.Errorf("after the stop, port 23 first got %q, want the reconnect's MC?", after)
+	}
+}
+
+// closeHook is a net.Conn that calls closed on its first Close.
+type closeHook struct {
+	net.Conn
+	once   sync.Once
+	closed func()
+}
+
+func (c *closeHook) Close() error {
+	c.once.Do(c.closed)
+	return c.Conn.Close()
+}
+
+// fakeBootloader returns a restore dial to a local peer that runs peer
+// on the connection; the sim's bootloader port is not touched.
+func fakeBootloader(t *testing.T, peer func(c net.Conn)) func(context.Context, string) (net.Conn, error) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		peer(c)
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-done
+	})
+	return func(ctx context.Context, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", ln.Addr().String())
+	}
+}
+
+func TestApplyOutcomes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		cfg     sim.Config
+		tune    func(t *testing.T, k *tuning)
+		state   ApplyState
+		result  string // closed: the result; open: in the reason
+		message string // in the message
+		image   []byte // the sim's image afterwards
+	}{
+		{
+			name: "busy line",
+			tune: func(t *testing.T, k *tuning) {
+				k.restoreOpts.Dial = fakeBootloader(t, func(c net.Conn) {
+					_, _ = c.Write([]byte("{ - PID   93.0}\r\n"))
+					_, _ = io.Copy(io.Discard, c)
+				})
+			},
+			state: ApplyClosed, result: ResultNotApplied,
+			message: "not applied: nothing was sent (another client holds the machine)",
+			image:   applyImage(),
+		},
+		{
+			name: "other firmware",
+			tune: func(t *testing.T, k *tuning) {
+				k.restoreOpts.Dial = fakeBootloader(t, func(c net.Conn) {
+					_, _ = c.Write([]byte("$id: leva! (3.1)\r\n"))
+					_, _ = io.Copy(io.Discard, c)
+				})
+			},
+			state: ApplyClosed, result: ResultNotApplied,
+			message: "not applied: nothing was sent (the machine runs firmware 3.1, the plan is for 3.2)",
+			image:   applyImage(),
+		},
+		{
+			name: "reset only",
+			tune: func(t *testing.T, k *tuning) {
+				k.restoreOpts.Dial = fakeBootloader(t, func(c net.Conn) {
+					_, _ = c.Write([]byte("$id: leva! (3.2)\r\n"))
+					b := make([]byte, 2)
+					_, _ = io.ReadFull(c, b) // the CR LF; then it closes
+				})
+			},
+			state: ApplyClosed, result: ResultNotApplied,
+			message: "not applied: the controller was reset, the settings are unchanged",
+			image:   applyImage(),
+		},
+		{
+			name: "cut transfer",
+			cfg: sim.Config{XmodemFault: func(block, _ int) xmodem.Fault {
+				if block == 5 {
+					return xmodem.FaultNAK
+				}
+				return xmodem.FaultNone
+			}},
+			tune: func(_ *testing.T, k *tuning) {
+				k.restoreOpts.Sender = xmodem.Sender{Retries: 2}
+			},
+			state:   ApplyOpen,
+			result:  "partly written: the transfer was cut after block 4 of ",
+			message: "partly written",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := applySim(t, tc.cfg)
+			e := startApply(t, s, nil, func(k *tuning) { tc.tune(t, k) })
+			got := confirmed(t, e.d, setGain)
+			if got.State != tc.state || !strings.Contains(got.Result, tc.result) || !strings.Contains(got.Message, tc.message) {
+				t.Errorf("state %q, result %q, message %q; want %q, %q, %q", got.State, got.Result, got.Message, tc.state, tc.result, tc.message)
+			}
+			if tc.image != nil && !bytes.Equal(s.Image(), tc.image) {
+				t.Error("the sim's image is not the old one")
+			}
+			stored, rec := storedApply(t, e.st)
+			sameJSON(t, "the stored record and Apply()", stored, got)
+			if rec.State != string(tc.state) {
+				t.Errorf("stored state %q", rec.State)
+			}
+		})
+	}
+}
+
+func TestApplyReadBack(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		mcm    func(img []byte) []byte
+		state  ApplyState
+		result string // closed: the result; open: in the reason
+		mcm2   int    // MCm sent after the transfer
+	}{
+		{
+			name:  "only the counter differs",
+			mcm:   func(img []byte) []byte { img[applyStateBase]++; return img },
+			state: ApplyClosed, result: ResultApplied, mcm2: 1,
+		},
+		{
+			name:  "a setting differs",
+			mcm:   func(img []byte) []byte { img[0x10] = 9; return img },
+			state: ApplyOpen, result: "MCm: 1 row differs from the image sent", mcm2: 1,
+		},
+		{
+			name:  "no whole MCm twice",
+			mcm:   func(img []byte) []byte { return img[:2048] },
+			state: ApplyOpen, result: "MCm: no whole dump", mcm2: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := applySim(t, sim.Config{MCmImage: tc.mcm})
+			e := startApply(t, s, nil)
+			p := planApply(t, e.d, setGain)
+			if err := e.d.ConfirmApply(reqCtx(t), p.ID); err != nil {
+				t.Fatal(err)
+			}
+			_, m0 := dumpsSent(s)
+			got := waitApplyEnd(t, e.d)
+			if got.State != tc.state || !strings.Contains(got.Result, tc.result) {
+				t.Errorf("state %q, result %q; want %q, %q", got.State, got.Result, tc.state, tc.result)
+			}
+			if _, m := dumpsSent(s); m-m0 != tc.mcm2 {
+				t.Errorf("MCm sent %d times after the confirm, want %d", m-m0, tc.mcm2)
+			}
+			if !bytes.Equal(s.Image(), gain30()) {
+				t.Error("the sim does not hold the new image")
+			}
+		})
+	}
+}
+
+// changedMCu is an MCuLines hook that prints line i as line, once the
+// image differs from the fixture's (after the transfer).
+func changedMCu(i int, line string) func([]byte) []string {
+	return func(img []byte) []string {
+		lines := applyMCuLines(img)
+		if !bytes.Equal(img, applyImage()) {
+			lines[i] = line
+		}
+		return lines
+	}
+}
+
+func TestApplyMCu(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		hook     func(n *atomic.Int32) func([]byte) []string
+		damage   int32 // damaged MCu replies after the plan
+		result   string
+		findings []string
+		mcu      int // MCu sent after the transfer
+	}{
+		{
+			name:     "another value on a changed path",
+			hook:     func(*atomic.Int32) func([]byte) []string { return changedMCu(2, applyLeaf("Gain", "31.0%")) },
+			result:   ResultAppliedFinding,
+			findings: []string{"Alpha/Gain: asked 30.0%, shown 31.0%"},
+			mcu:      1,
+		},
+		{
+			name:     "a change on another path",
+			hook:     func(*atomic.Int32) func([]byte) []string { return changedMCu(1, applyLeaf("Level", "9")) },
+			result:   ResultAppliedFinding,
+			findings: []string{"Alpha/Level: asked no change (3), shown 9"},
+			mcu:      1,
+		},
+		{
+			name:   "damaged twice",
+			hook:   func(n *atomic.Int32) func([]byte) []string { return damagedMCu(n, applyMCuLines) },
+			damage: 2,
+			result: ResultAppliedUnchecked,
+			mcu:    2,
+		},
+		{
+			name:   "damaged once, then good",
+			hook:   func(n *atomic.Int32) func([]byte) []string { return damagedMCu(n, applyMCuLines) },
+			damage: 1,
+			result: ResultApplied,
+			mcu:    2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var n atomic.Int32
+			s := applySim(t, sim.Config{MCuLines: tc.hook(&n)})
+			e := startApply(t, s, nil)
+			p := planApply(t, e.d, setGain)
+			n.Store(tc.damage)
+			if err := e.d.ConfirmApply(reqCtx(t), p.ID); err != nil {
+				t.Fatal(err)
+			}
+			u0, _ := dumpsSent(s)
+			got := waitApplyEnd(t, e.d)
+			if got.State != ApplyClosed || got.Result != tc.result || !slices.Equal(got.Findings, tc.findings) {
+				t.Errorf("state %q, result %q, findings %q; want closed, %q, %q", got.State, got.Result, got.Findings, tc.result, tc.findings)
+			}
+			if u, _ := dumpsSent(s); u-u0 != tc.mcu {
+				t.Errorf("MCu sent %d times after the confirm, want %d", u-u0, tc.mcu)
+			}
+			if tc.result == ResultAppliedUnchecked && got.Message != "applied; the settings as the machine shows them were not checked" {
+				t.Errorf("message %q", got.Message)
+			}
+		})
+	}
+}
+
+func standbyLines(n int) [][]byte { return repeat(n, line('?', "???", 0, 0, 0, 0, 0, 0)) }
+
+func TestApplyPower(t *testing.T) {
+	t.Parallel()
+	active := stream(idleLines(20)...)
+	for _, tc := range []struct {
+		name  string
+		lines [][]byte
+		sw    map[string][]fixture.Event
+		tune  func(*tuning)
+		step  string // "" for no power step
+		sent  map[string]int
+		power PowerState // after the apply
+	}{
+		{
+			name:  "eco",
+			lines: ecoLines(20),
+			sw:    map[string][]fixture.Event{stopCmd: active, "MCe": stream(ecoLines(10)...)},
+			step:  "power: back to eco",
+			sent:  map[string]int{"MCe": 1, "MCE": 0, "MCa": 0},
+			power: PowerEco,
+		},
+		{
+			name:  "standby",
+			lines: standbyLines(20),
+			sw:    map[string][]fixture.Event{stopCmd: active, "MCE": stream(standbyLines(20)...)},
+			step:  "power: back to standby",
+			sent:  map[string]int{"MCe": 0, "MCE": 1, "MCa": 0},
+			power: PowerStandby,
+		},
+		{
+			name:  "active",
+			lines: idleLines(20),
+			sent:  map[string]int{"MCe": 0, "MCE": 0, "MCa": 0},
+			power: PowerActive,
+		},
+		{
+			name:  "switch not verified",
+			lines: ecoLines(20),
+			sw:    map[string][]fixture.Event{stopCmd: active},
+			tune:  func(k *tuning) { k.verifyTimeout, k.verifyPoll = 300*time.Millisecond, 20*time.Millisecond },
+			step:  "power: still active",
+			sent:  map[string]int{"MCe": 1, "MCE": 0, "MCa": 0},
+			power: PowerActive,
+		},
+		{
+			name:  "cold",
+			lines: coldLines(10),
+			sw:    map[string][]fixture.Event{stopCmd: active},
+			step:  "power: cold mode was lost",
+			sent:  map[string]int{"MCe": 0, "MCE": 0, "MCa": 0},
+			power: PowerActive,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := applySim(t, sim.Config{Stream: stream(tc.lines...), Switch: tc.sw})
+			var tune []func(*tuning)
+			if tc.tune != nil {
+				tune = append(tune, tc.tune)
+			}
+			e := startApply(t, s, nil, tune...)
+			got := confirmed(t, e.d, setGain)
+			if got.State != ApplyClosed || got.Result != ResultApplied {
+				t.Errorf("state %q, result %q, steps %q", got.State, got.Result, stepTexts(got))
+			}
+			var power []string
+			for _, st := range stepTexts(got) {
+				if strings.HasPrefix(st, "power:") {
+					power = append(power, st)
+				}
+			}
+			var want []string
+			if tc.step != "" {
+				want = []string{tc.step}
+			}
+			if !slices.Equal(power, want) {
+				t.Errorf("power steps %q, want %q", power, want)
+			}
+			for cmd, n := range tc.sent {
+				if c := count(s.Received(), cmd); c != n {
+					t.Errorf("%s sent %d times, want %d", cmd, c, n)
+				}
+			}
+			if p := e.d.Status().Power; p != tc.power {
+				t.Errorf("power %q, want %q", p, tc.power)
+			}
+		})
+	}
+}
+
+func TestApplyMachineNotBack(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	var (
+		clk    atomic.Pointer[testClock]
+		closed atomic.Bool
+	)
+	e := startApply(t, s, nil, func(k *tuning) {
+		k.dial = func(ctx context.Context, addr string) (*leva.Conn, error) {
+			if s.BootloaderConns() == 0 {
+				return leva.Dial(ctx, addr)
+			}
+			// After the transfer port 23 stays closed; the first try
+			// finds the limit run out.
+			if closed.CompareAndSwap(false, true) {
+				clk.Load().Advance(3*time.Minute + time.Second)
+			}
+			return nil, errors.New("test: port 23 stays closed")
+		}
+	})
+	clk.Store(e.clk)
+	got := confirmed(t, e.d, setGain)
+	if got.State != ApplyOpen || got.Result != "the machine did not come back within 3m0s" {
+		t.Errorf("state %q, result %q", got.State, got.Result)
+	}
+	if !bytes.Equal(s.Image(), gain30()) {
+		t.Error("the sim does not hold the new image")
+	}
+	_, rec := storedApply(t, e.st)
+	if rec.State != "open" {
+		t.Errorf("stored state %q", rec.State)
+	}
+}
+
+func TestApplyShutdownDuringTransfer(t *testing.T) {
+	t.Parallel()
+	reached := make(chan struct{})
+	var once sync.Once
+	s := applySim(t, sim.Config{XmodemFault: func(block, try int) xmodem.Fault {
+		if block == 5 && try == 1 {
+			once.Do(func() { close(reached) })
+			return xmodem.FaultDrop // the sender waits for the ACK, then sends again
+		}
+		return xmodem.FaultNone
+	}})
+	e := startApply(t, s, nil, func(k *tuning) {
+		k.restoreOpts.Sender = xmodem.Sender{AckTimeout: 500 * time.Millisecond}
+	})
+	p := planApply(t, e.d, setGain)
+	if err := e.d.ConfirmApply(reqCtx(t), p.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reached:
+	case <-time.After(waitLong):
+		t.Fatal("the transfer did not reach block 5")
+	}
+	e.stop() // Run returns only after the bootloader session ended
+	if !bytes.Equal(s.Image(), gain30()) {
+		t.Error("the transfer was cut: the sim does not hold the whole new image")
+	}
+	stored, rec := storedApply(t, e.st)
+	if rec.State != "running" || stored.State != ApplyRunning {
+		t.Errorf("stored state %q, %q; want running", rec.State, stored.State)
+	}
+	if a, _ := e.d.Apply(); a.State != ApplyRunning {
+		t.Errorf("Apply().State = %q", a.State)
+	}
+	if want := sentBlocks(gain30()); !slices.Contains(stepTexts(stored), want) {
+		t.Errorf("stored steps %q lack %q", stepTexts(stored), want)
+	}
+}
+
+// The record is stored before Apply() shows it: at every write the
+// record in memory has not yet ended.
+func TestApplyStoredBeforeShown(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	var (
+		dp     atomic.Pointer[Daemon]
+		mu     sync.Mutex
+		writes []ApplyState
+	)
+	e := startApply(t, s, nil, func(k *tuning) {
+		k.applyStoreWrite = func(ctx context.Context, write func(context.Context) error) error {
+			if d := dp.Load(); d != nil {
+				a, _ := d.Apply()
+				mu.Lock()
+				writes = append(writes, a.State)
+				mu.Unlock()
+			}
+			return write(ctx)
+		}
+	})
+	dp.Store(e.d)
+	if got := confirmed(t, e.d, setGain); got.State != ApplyClosed {
+		t.Fatalf("state %q", got.State)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(writes) < 2 {
+		t.Fatalf("%d writes", len(writes))
+	}
+	for i, st := range writes {
+		if st != ApplyPlanned && st != ApplyRunning {
+			t.Errorf("write %d: memory already shows %q", i, st)
+		}
+	}
+}
+
+// While an apply runs, Release and Reclaim are refused, and so are the
+// public machine calls.
+func TestApplyRunningRefusals(t *testing.T) {
+	t.Parallel()
+	gate := make(chan struct{})
+	entered := make(chan struct{})
+	s := applySim(t, sim.Config{})
+	e := startApply(t, s, nil, func(k *tuning) {
+		k.restoreOpts.Banner = func(string, int) {
+			close(entered)
+			<-gate
+		}
+	})
+	p := planApply(t, e.d, setGain)
+	if err := e.d.ConfirmApply(reqCtx(t), p.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(waitLong):
+		t.Fatal("the transfer did not start")
+	}
+	if _, err := e.d.Release(reqCtx(t), time.Now().Add(time.Hour)); !errors.Is(err, ErrApplyRunning) {
+		t.Errorf("Release: %v", err)
+	}
+	if err := e.d.Reclaim(reqCtx(t)); !errors.Is(err, ErrApplyRunning) {
+		t.Errorf("Reclaim: %v", err)
+	}
+	if _, err := e.d.DumpMCm(reqCtx(t)); !errors.Is(err, ErrApplyRunning) {
+		t.Errorf("DumpMCm: %v", err)
+	}
+	if _, err := e.d.PlanApply(reqCtx(t), nil); !errors.Is(err, ErrApplyRunning) {
+		t.Errorf("PlanApply: %v", err)
+	}
+	if err := e.d.ConfirmApply(reqCtx(t), p.ID); !errors.Is(err, ErrApplyRunning) {
+		t.Errorf("ConfirmApply: %v", err)
+	}
+	if st := e.d.Status(); st.Apply == nil || st.Apply.State != ApplyRunning {
+		t.Errorf("Status().Apply = %+v", st.Apply)
+	}
+	close(gate)
+	if a := waitApplyEnd(t, e.d); a.Result != ResultApplied {
+		t.Errorf("result %q", a.Result)
+	}
+}

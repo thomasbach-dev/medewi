@@ -149,6 +149,7 @@ type Server struct {
 	bootShown bool
 	seqStop   chan struct{}
 	forbidden int
+	bootConns int // connections the bootloader port accepted
 	recv      *xmodem.Receiver
 	hex       *hexStream
 
@@ -346,6 +347,9 @@ func (s *Server) acceptLoop(ln net.Listener, boot bool) {
 			return // listener closed
 		}
 		s.mu.Lock()
+		if boot {
+			s.bootConns++
+		}
 		if s.stopped || len(s.clients) >= s.cfg.MaxClients {
 			s.mu.Unlock()
 			_ = conn.Close()

@@ -48,15 +48,21 @@ func releasedErr(until time.Time) error {
 // ErrReleaseStore. A running session then stops the report stream, checks
 // for the idle banner (bounded by tuning.releaseBannerTimeout) and closes, and only
 // then does Release return. If ctx ends first it returns ctx's error; the
-// release stays in effect.
+// release stays in effect. While an apply runs it refuses with
+// ErrApplyRunning, changing nothing.
 func (d *Daemon) Release(ctx context.Context, until time.Time) (ReleaseResult, error) {
 	if !until.After(time.Now()) {
 		return ReleaseResult{}, ErrInvalidRelease
 	}
 	until = until.UTC()
 	// releaseMu keeps the store and the state in step against a concurrent
-	// Release or Reclaim; it is not held while waiting for the session.
+	// Release, Reclaim or ConfirmApply; it is not held while waiting for
+	// the session.
 	d.releaseMu.Lock()
+	if d.applyRunning() {
+		d.releaseMu.Unlock()
+		return ReleaseResult{}, ErrApplyRunning
+	}
 	if err := d.storeRelease(ctx, func(ctx context.Context) error {
 		return d.cfg.Store.SetRelease(ctx, until)
 	}); err != nil {
@@ -95,9 +101,14 @@ func (d *Daemon) Release(ctx context.Context, until time.Time) (ReleaseResult, e
 // wait for the reconnect. It is no error when nothing is released (the wake
 // it leaves buffered then just skips one backoff, which is harmless). If the
 // persisted release cannot be cleared the daemon stays released and the
-// error wraps ErrReleaseStore.
+// error wraps ErrReleaseStore. While an apply runs it refuses with
+// ErrApplyRunning.
 func (d *Daemon) Reclaim(ctx context.Context) error {
 	d.releaseMu.Lock()
+	if d.applyRunning() {
+		d.releaseMu.Unlock()
+		return ErrApplyRunning
+	}
 	if err := d.storeRelease(ctx, d.cfg.Store.ClearRelease); err != nil {
 		d.releaseMu.Unlock()
 		return err
@@ -143,36 +154,52 @@ func (d *Daemon) releasedNow() bool {
 	return r != nil && r.After(time.Now())
 }
 
-// waitReleased returns once no release is in effect: at once if none is,
-// else at its end or a reclaim. An expired release is cleared from the
-// status (not from the store: a past end has no effect). waited says
-// whether it had to wait; ok is false when ctx ended first.
+// waitReleased returns once no release is in effect and no apply holds
+// the machine: at once if neither does, else at the release's end, a
+// reclaim or the end of the hold (both signal d.wake). An expired release
+// is cleared from the status (not from the store: a past end has no
+// effect). waited says whether it had to wait; ok is false when ctx ended
+// first.
 func (d *Daemon) waitReleased(ctx context.Context) (waited, ok bool) {
 	for {
 		d.mu.Lock()
-		r := d.st.ReleasedUntil
-		if r == nil || !r.After(time.Now()) {
-			if r != nil {
-				d.st.ReleasedUntil = nil
-				d.met.status(d.st)
-				slog.Info("machine release ended")
-			}
-			d.mu.Unlock()
+		var r *time.Time // a copy of the release's end
+		hold := d.applyHold
+		if u := d.st.ReleasedUntil; u != nil && u.After(time.Now()) {
+			end := *u
+			r = &end
+		} else if u != nil {
+			d.st.ReleasedUntil = nil
+			d.met.status(d.st)
+			slog.Info("machine release ended")
+		}
+		d.mu.Unlock()
+		if r == nil && !hold {
 			return waited, true
 		}
-		until := *r
-		d.mu.Unlock()
 		waited = true
-		t := time.NewTimer(time.Until(until))
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		if !d.waitWake(ctx, r) {
 			return waited, false
-		case <-t.C:
-		case <-d.wake:
-			t.Stop()
 		}
 	}
+}
+
+// waitWake waits for a wake-up, or for until if it is set; false means
+// ctx ended first.
+func (d *Daemon) waitWake(ctx context.Context, until *time.Time) bool {
+	var end <-chan time.Time
+	if until != nil {
+		t := time.NewTimer(time.Until(*until))
+		defer t.Stop()
+		end = t.C
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-end:
+	case <-d.wake:
+	}
+	return true
 }
 
 // sleepWake is sleepCtx that also ends early on a wake-up (a reclaim must
@@ -197,8 +224,9 @@ func (d *Daemon) sleepWake(ctx context.Context, dur time.Duration) bool {
 
 // stopForRelease sends "MC " and waits up to tuning.releaseBannerTimeout for a new
 // idle banner, the sign that the machine is back to idle and free for the
-// next client. It reports whether the banner came.
-func (d *Daemon) stopForRelease(ctx context.Context, conn *leva.Conn) bool {
+// next client. It reports whether the banner came. A release goes on
+// without it; an apply (apply true) does not.
+func (d *Daemon) stopForRelease(ctx context.Context, conn *leva.Conn, apply bool) bool {
 	n := conn.Banners()
 	d.stopReports(ctx, conn)
 	deadline := time.NewTimer(d.tn.releaseBannerTimeout)
@@ -218,6 +246,10 @@ wait:
 	if conn.Banners() > n {
 		return true
 	}
-	slog.Warn("idle banner did not return after MC ; releasing anyway")
+	if apply {
+		slog.Warn("idle banner did not return after MC ; the apply sends nothing to the bootloader")
+	} else {
+		slog.Warn("idle banner did not return after MC ; releasing anyway")
+	}
 	return false
 }

@@ -83,6 +83,16 @@ func (s *Server) Image() []byte {
 	return append([]byte(nil), s.image...)
 }
 
+// SetImage replaces the stored image with a copy of img, as a write
+// would: from then on MCm answers from it (through Config.MCmImage, if
+// set). For tests of an image that changes between two reads.
+func (s *Server) SetImage(img []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.image = append([]byte(nil), img...)
+	s.imageWritten = true
+}
+
 // writeImage feeds p to h and writes the records into the image. Once
 // something was written, MCm answers from the image.
 func (s *Server) writeImage(p []byte, h *hexStream) {
