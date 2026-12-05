@@ -91,7 +91,9 @@ prompt, and agents did not use `--yes` against the machine. That first
 run happened on 2026-12-04: a fresh, unedited backup, read back
 identical ([machine-behaviour.md](../machine-behaviour.md), section
 "Bootloader port (2323)"). The condition is met, and `CLAUDE.md` no
-longer carries it.
+longer carries it for `levarestore`. medewid's apply has its own first
+run: until it is recorded, `CLAUDE.md` says that agents do not use
+`medewictl apply` with `--yes` against the machine.
 
 ## Consequences
 

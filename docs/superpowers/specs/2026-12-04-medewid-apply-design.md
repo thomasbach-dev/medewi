@@ -358,8 +358,9 @@ transfer: open.
 
 medewid works as usual in what it reads: reports, brews, the exporter,
 the status. It refuses every action on the machine with "an apply is
-open" and the three commands below. Today that is the power switch and
-a new plan.
+open; see: medewictl apply --status". Today that is the power switch
+and a new plan. `medewictl apply` and `--status` show the three
+commands below.
 
 Allowed while open: status, backup (it only reads, and it shows what
 the machine holds), release and reclaim (`levarestore` by hand needs

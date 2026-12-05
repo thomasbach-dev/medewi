@@ -371,7 +371,7 @@ applied and verified
 ```
 
 The display goes black while the image is sent (about 20 s). The whole
-run takes about two minutes. If medewictl goes away (Ctrl-C, a lost
+run takes about two minutes. If medewictl stops (Ctrl-C, a lost
 network), the apply runs on in medewid; `medewictl apply --status`
 shows it later.
 
@@ -394,7 +394,7 @@ Exit code 1:
   value, or a number differs from the image, or another setting
   changed. Nothing is restored: the image on the machine is the one
   that was sent, and the finding is about medewi's table of the EEPROM.
-  Keep the lines for an issue. To go back, restore the pre-apply backup
+  Keep the lines and tell the operator. To go back, restore the pre-apply backup
   with `levarestore` (the first part).
 - For a setting that the menu shows as a word (not a number), medewid
   sees only that the word changed, not that it changed to the right
@@ -424,8 +424,9 @@ An agent may make a plan and read the status freely. It never confirms
 by itself:
 
 1. It runs `medewictl apply --dry-run --set ...`. That makes the plan,
-   saves the backup, prints the plan with its id and the cost, and
-   stops.
+   prints the plan with its id and the cost, and stops. It saves the
+   backup only with `--out DIR` or `MEDEWICTL_BACKUP_DIR`; otherwise it
+   prints `backup: kept in medewid; ...`.
 2. It shows the barista the changes and the cost, and asks.
 3. Only after her own yes for this plan: `medewictl apply --confirm ID
    --yes`. Without `--yes`, `--confirm ID` asks at the terminal.
@@ -449,8 +450,9 @@ What you see:
 - medewictl ends with `The apply ID is open.` and three commands.
 - `medewictl status` and the ops panel show the apply's line.
 - The metric `medewid_apply_open` is 1, and the alert
-  `MedewidApplyOpen` fires (if you set it up, `docs/deployment.md`).
-- medewid refuses the power switch and new plans: `an apply is open`.
+  `MedewidApplyOpen` goes off (if you set it up, `docs/deployment.md`).
+- medewid refuses the power switch and new plans: `an apply is open;
+  see: medewictl apply --status`.
   It still reads: reports, brews, status, backup. Release and reclaim
   work.
 
@@ -1055,7 +1057,9 @@ systemd tries again every few seconds.
    levabak check "$D"/*_post-repair.*
    ```
 
-Keep the journal lines and the copy of the database for an issue.
+Keep the journal lines and the copy of the database, and tell the
+operator. The copy holds the machine's settings and its license key:
+it stays private.
 
 ### A wrong key was typed (by hand)
 

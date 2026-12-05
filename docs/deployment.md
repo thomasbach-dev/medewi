@@ -684,8 +684,8 @@ The plan's body is read with Go's standard JSON decoder: a key that
 appears twice is not an error, the last one wins. A value that is not a
 string gets 400. A wrong id gets 404 and does not name the right one. A
 refused confirm, retry or rollback answers 409 with "the apply was not
-started: …; nothing was sent", or with the refusal (an apply is open, a
-brew is open, a program runs, the settings changed since the plan, no
+started: …; nothing was sent", or with the refusal ("an apply is open; see:
+medewictl apply --status", a brew is open, a program runs, the settings changed since the plan, no
 bootloader address). `GET /api/status` carries the apply's id, state
 and one line; the ops panel shows that line while an apply runs or is
 open.
