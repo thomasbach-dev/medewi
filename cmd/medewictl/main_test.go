@@ -57,8 +57,21 @@ func tlsArgs(t *testing.T, srv *httptest.Server) []string {
 	return []string{"--url", srv.URL, "--cert", cert, "--key", keyf, "--ca", ca}
 }
 
+// exec runs medewictl against srv, isolated from the caller's environment:
+// an old MEDEWID_CTL_* name or MEDEWICTL_BACKUP_DIR in the shell does not
+// count.
 func exec(t *testing.T, srv *httptest.Server, args ...string) (int, string, string) {
 	t.Helper()
+	return execEnv(t, srv, nil, args...)
+}
+
+// execEnv is exec with vars set after the clearing.
+func execEnv(t *testing.T, srv *httptest.Server, vars map[string]string, args ...string) (int, string, string) {
+	t.Helper()
+	clearEnv(t)
+	for k, v := range vars {
+		t.Setenv(k, v)
+	}
 	var out, errb bytes.Buffer
 	code := run(append(tlsArgs(t, srv), args...), &out, &errb)
 	return code, out.String(), errb.String()
@@ -508,8 +521,7 @@ func TestBackupOutFromEnv(t *testing.T) {
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
 	dir := t.TempDir()
-	t.Setenv("MEDEWICTL_BACKUP_DIR", dir)
-	code, _, stderr := exec(t, srv, "backup")
+	code, _, stderr := execEnv(t, srv, map[string]string{envBackupDir: dir}, "backup")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
@@ -522,8 +534,7 @@ func TestBackupOutFlagWins(t *testing.T) {
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
 	a, b := t.TempDir(), t.TempDir()
-	t.Setenv("MEDEWICTL_BACKUP_DIR", a)
-	if code, _, stderr := exec(t, srv, "backup", "--out", b); code != 0 {
+	if code, _, stderr := execEnv(t, srv, map[string]string{envBackupDir: a}, "backup", "--out", b); code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
 	if n := dirNames(t, a); len(n) != 0 {
@@ -538,8 +549,7 @@ func TestBackupOutDashWithEnv(t *testing.T) {
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
 	dir := t.TempDir()
-	t.Setenv("MEDEWICTL_BACKUP_DIR", dir)
-	code, stdout, stderr := exec(t, srv, "backup", "--out", "-")
+	code, stdout, stderr := execEnv(t, srv, map[string]string{envBackupDir: dir}, "backup", "--out", "-")
 	if code != 0 || !strings.Contains(stdout, mcuBody) {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
@@ -551,11 +561,21 @@ func TestBackupOutDashWithEnv(t *testing.T) {
 func TestBackupNoOut(t *testing.T) {
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
-	t.Setenv("MEDEWICTL_BACKUP_DIR", "")
+	t.Setenv(envBackupDir, t.TempDir()) // the caller's shell: exec clears it
 	code, _, stderr := exec(t, srv, "backup")
 	want := "backup needs --out DIR (or --out -), or MEDEWICTL_BACKUP_DIR"
 	if code != 2 || !strings.Contains(stderr, want) {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+// A shell with an old variable name set does not break the tests.
+func TestExecIgnoresOldNames(t *testing.T) {
+	t.Setenv("MEDEWID_CTL_CERT", "/nonexistent/old")
+	srv := backupServer(http.StatusOK)
+	defer srv.Close()
+	if code, _, stderr := exec(t, srv, "backup", "--out", t.TempDir()); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, stderr)
 	}
 }
 

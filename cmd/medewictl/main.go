@@ -60,6 +60,22 @@ func usage(w io.Writer) {
                              become _)
   release [--until TIME]     free the machine (default +1h; e.g. +1h30min, 15:00)
   reclaim                    take it back now
+  apply --set 'PATH=VALUE' [--set ...] [--dry-run] [--out DIR]
+  apply --json FILE [--dry-run] [--out DIR]
+                             change settings: shows the plan and its cost,
+                             saves a backup (--out, default
+                             $MEDEWICTL_BACKUP_DIR), asks on the terminal;
+                             FILE (- for stdin) is one JSON object of strings,
+                             {"PATH": "VALUE"}; a key given twice: the last wins
+  apply --confirm ID [--yes] confirm a plan (--yes: the barista said yes to it)
+  apply --retry ID [--yes]   open apply: send the new settings again
+  apply --rollback ID [--yes]
+                             open apply: send the old settings
+  apply --close              close an open apply without a restore
+  apply --status [--out DIR] show the current or last apply; save its dumps
+
+  e.g. medewictl apply --out ~/backups --set 'Eco/Setpoint=79'
+       medewictl apply --dry-run --set 'Eco/Setpoint=79'
 
 Defaults come from $MEDEWID_URL (e.g. https://brewhost:8443),
 $MEDEWICTL_CERT, $MEDEWICTL_KEY and $MEDEWICTL_CA; unset cert,
@@ -87,7 +103,40 @@ func refuseOldNames(getenv func(string) string) error {
 	return nil
 }
 
+// env is what the command takes from outside, so tests can replace it.
+type env struct {
+	stdout, stderr io.Writer
+	stdin          io.Reader                          // for apply --json -
+	stdoutTerminal bool                               // standard output is a terminal
+	tty            func() (io.ReadWriteCloser, error) // opens /dev/tty
+	pollEvery      time.Duration                      // apply: time between two polls
+	now            func() time.Time
+}
+
+// run is the command with the real terminal and clock.
 func run(args []string, stdout, stderr io.Writer) int {
+	f, ok := stdout.(*os.File)
+	return runEnv(args, env{
+		stdout:         stdout,
+		stderr:         stderr,
+		stdin:          os.Stdin,
+		stdoutTerminal: ok && isTerminal(f),
+		tty: func() (io.ReadWriteCloser, error) {
+			return os.OpenFile("/dev/tty", os.O_RDWR, 0)
+		},
+		pollEvery: time.Second,
+		now:       time.Now,
+	})
+}
+
+// isTerminal reports whether f is a character device, as a terminal is.
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+func runEnv(args []string, e env) int {
+	stdout, stderr := e.stdout, e.stderr
 	cfg := &config{
 		url:  os.Getenv("MEDEWID_URL"),
 		cert: os.Getenv("MEDEWICTL_CERT"),
@@ -116,6 +165,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	sub, rest := rest[0], rest[1:]
+	if sub == "apply" {
+		return applyMain(cfg, rest, e)
+	}
 	sfs := pflag.NewFlagSet(sub, pflag.ContinueOnError)
 	sfs.SetOutput(stderr)
 	sfs.SetInterspersed(false) // mark TEXT... keeps dashes in its text
@@ -357,6 +409,11 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 			VolumeML  *float64 `json:"volume_ml"`
 			Notes     string   `json:"notes"`
 		} `json:"last_brew"`
+		Apply *struct {
+			ID      string `json:"id"`
+			State   string `json:"state"`
+			Message string `json:"message"`
+		} `json:"apply"`
 	}
 	if err := json.Unmarshal(body, &s); err != nil {
 		_, _ = fmt.Fprintf(stderr, "medewictl: decode status: %v\n", err)
@@ -394,6 +451,9 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 		for _, r := range s.Display.Rows {
 			_, _ = fmt.Fprintf(stdout, "display: |%s|\n", r)
 		}
+	}
+	if a := s.Apply; a != nil {
+		_, _ = fmt.Fprintf(stdout, "apply: %s %s: %s\n", a.ID, a.State, a.Message)
 	}
 	return 0
 }

@@ -1,0 +1,786 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const testID = "k3f9x2"
+
+// The JSON of the apply API, as the tests write it.
+type tStep struct {
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
+}
+
+type tChange struct {
+	Path       string `json:"path"`
+	Old        string `json:"old"`
+	New        string `json:"new"`
+	AlreadySet bool   `json:"already_set"`
+}
+
+type tApply struct {
+	ID       string     `json:"id"`
+	State    string     `json:"state"`
+	Action   string     `json:"action"`
+	Firmware string     `json:"firmware"`
+	Changes  []tChange  `json:"changes"`
+	Power    string     `json:"power"`
+	Blind    bool       `json:"blind"`
+	Expires  *time.Time `json:"expires"`
+	Steps    []tStep    `json:"steps"`
+	Result   string     `json:"result"`
+	Message  string     `json:"message"`
+	Findings []string   `json:"findings"`
+	Advice   string     `json:"advice"`
+}
+
+func testPlan() tApply {
+	exp := time.Date(2026, 12, 4, 13, 42, 10, 0, time.UTC)
+	return tApply{
+		ID: testID, State: "planned", Firmware: "3.2",
+		Changes:  []tChange{{Path: "Eco/Setpoint", Old: "77 °C", New: "79 °C"}},
+		Power:    "eco",
+		Expires:  &exp,
+		Steps:    []tStep{},
+		Findings: []string{},
+	}
+}
+
+// record is the apply after a confirm with the given steps; a closed or
+// open one carries message as its last step, as medewid stores it.
+func record(state, result, message string, steps ...string) tApply {
+	a := testPlan()
+	a.State, a.Action, a.Expires, a.Result, a.Message = state, "apply", nil, result, message
+	for _, s := range steps {
+		a.Steps = append(a.Steps, tStep{At: time.Date(2026, 12, 4, 13, 28, 0, 0, time.UTC), Text: s})
+	}
+	if message != "" {
+		a.Steps = append(a.Steps, tStep{At: time.Date(2026, 12, 4, 13, 29, 0, 0, time.UTC), Text: message})
+	}
+	return a
+}
+
+var goodSteps = []string{
+	"session ended, entering the bootloader",
+	"sent 91 blocks",
+	"machine is back",
+	"power: back to eco",
+	"MCm: identical to the image sent",
+	"MCu: Eco/Setpoint shows 79 °C; nothing else changed",
+}
+
+// goodPolls is a run seen by three polls: running, running, closed.
+func goodPolls() []any {
+	return []any{
+		record("running", "", "", goodSteps[:2]...),
+		record("running", "", "", goodSteps[:4]...),
+		record("closed", "applied", "applied and verified", goodSteps...),
+	}
+}
+
+// fakeAPI plays medewid's apply API.
+type fakeAPI struct {
+	t        *testing.T
+	mu       sync.Mutex
+	calls    []string
+	planBody []byte
+	plan     tApply
+	planCode int    // 0: 200
+	confirm  int    // 0: 202
+	confErr  string // the error text of a refused confirm
+	polls    []any  // GET /api/apply in order (tApply or a status code); the last repeats
+	closed   tApply // answer of close
+}
+
+func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	writeJ := func(code int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/api/apply/plan":
+		if r.Header.Get("Content-Type") != "application/json" {
+			f.t.Errorf("plan content type %q", r.Header.Get("Content-Type"))
+		}
+		f.planBody, _ = io.ReadAll(r.Body)
+		if f.planCode != 0 {
+			writeJ(f.planCode, map[string]any{"ok": false, "error": "Alpha/Gain: unknown path"})
+			return
+		}
+		writeJ(http.StatusOK, f.plan)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/apply/"+testID+"/backup/"):
+		w.Header().Set("X-Medewi-Firmware", "3.2")
+		w.Header().Set("X-Medewi-Lines", "2")
+		w.Header().Set("Content-Type", "text/plain; charset=iso-8859-1")
+		if strings.HasSuffix(r.URL.Path, "/mcu") {
+			_, _ = w.Write([]byte(mcuBody))
+		} else {
+			_, _ = w.Write([]byte(mcmBody))
+		}
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/apply/") &&
+		(strings.HasSuffix(r.URL.Path, "/confirm") || strings.HasSuffix(r.URL.Path, "/retry") || strings.HasSuffix(r.URL.Path, "/rollback")):
+		if f.confirm != 0 {
+			writeJ(f.confirm, map[string]any{"ok": false, "error": f.confErr})
+			return
+		}
+		writeJ(http.StatusAccepted, map[string]any{"ok": true})
+	case r.Method == http.MethodPost && r.URL.Path == "/api/apply/close":
+		writeJ(http.StatusOK, f.closed)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/apply":
+		if len(f.polls) == 0 {
+			writeJ(http.StatusNotFound, map[string]any{"ok": false, "error": "no apply"})
+			return
+		}
+		p := f.polls[0]
+		if len(f.polls) > 1 {
+			f.polls = f.polls[1:]
+		}
+		if code, ok := p.(int); ok {
+			writeJ(code, map[string]any{"ok": false, "error": "boom"})
+			return
+		}
+		writeJ(http.StatusOK, p)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *fakeAPI) seen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func newFake(t *testing.T) (*fakeAPI, *httptest.Server) {
+	t.Helper()
+	f := &fakeAPI{t: t, plan: testPlan(), polls: goodPolls()}
+	srv := httptest.NewTLSServer(f)
+	t.Cleanup(srv.Close)
+	return f, srv
+}
+
+// fakeTTY answers with in and records each write.
+type fakeTTY struct {
+	in     io.Reader
+	mu     sync.Mutex
+	writes []string
+	opened int
+}
+
+func (f *fakeTTY) Read(p []byte) (int, error) { return f.in.Read(p) }
+
+func (f *fakeTTY) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writes = append(f.writes, string(p))
+	return len(p), nil
+}
+
+func (f *fakeTTY) Close() error { return nil }
+
+func newTTY(answer string) *fakeTTY { return &fakeTTY{in: strings.NewReader(answer)} }
+
+var testNow = time.Date(2026, 12, 4, 13, 27, 10, 0, time.UTC)
+
+// execApply runs medewictl against srv with tty as the terminal (nil:
+// none), an instant poll and a fixed clock, isolated from the caller's
+// environment.
+func execApply(t *testing.T, srv *httptest.Server, tty *fakeTTY, args ...string) (int, string, string) {
+	t.Helper()
+	return execApplyIn(t, srv, tty, "", args...)
+}
+
+func execApplyIn(t *testing.T, srv *httptest.Server, tty *fakeTTY, stdin string, args ...string) (int, string, string) {
+	t.Helper()
+	clearEnv(t)
+	var out, errb bytes.Buffer
+	e := env{
+		stdout: &out, stderr: &errb, stdin: strings.NewReader(stdin),
+		tty: func() (io.ReadWriteCloser, error) {
+			if tty == nil {
+				return nil, errors.New("no tty")
+			}
+			tty.opened++
+			return tty, nil
+		},
+		pollEvery: 0,
+		now:       func() time.Time { return testNow },
+	}
+	code := runEnv(append(tlsArgs(t, srv), args...), e)
+	return code, out.String(), errb.String()
+}
+
+// inOrder fails unless each of want occurs in s after the one before.
+func inOrder(t *testing.T, s string, want ...string) {
+	t.Helper()
+	rest := s
+	for _, w := range want {
+		i := strings.Index(rest, w)
+		if i < 0 {
+			t.Fatalf("missing (in order) %q in:\n%s", w, s)
+		}
+		rest = rest[i+len(w):]
+	}
+}
+
+const stem = "2026-12-04T132710Z_3.2_pre-apply-" + testID
+
+func TestApplyGoodRun(t *testing.T) {
+	f, srv := newFake(t)
+	out := t.TempDir()
+	code, stdout, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--out", out, "--set", "Eco/Setpoint=79")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	want := []string{
+		"plan " + testID + " (firmware 3.2), good until ",
+		"  Eco/Setpoint   77 °C -> 79 °C\n",
+		"backup: " + filepath.Join(out, stem) + ".{mcu.txt,mcm.hex}\n",
+		"Power is eco now; medewid switches back to eco afterwards.\n",
+	}
+	for _, s := range goodSteps {
+		want = append(want, s+"\n")
+	}
+	want = append(want, "applied and verified\n")
+	inOrder(t, stdout, want...)
+	if n := strings.Count(stdout, "applied and verified"); n != 1 {
+		t.Errorf("closing message printed %d times:\n%s", n, stdout)
+	}
+	for _, s := range goodSteps {
+		if n := strings.Count(stdout, s); n != 1 {
+			t.Errorf("step %q printed %d times", s, n)
+		}
+	}
+	for ext, body := range map[string]string{"mcu.txt": mcuBody, "mcm.hex": mcmBody} {
+		b, err := os.ReadFile(filepath.Join(out, stem+"."+ext))
+		if err != nil || string(b) != body {
+			t.Errorf("%s: %q, %v", ext, b, err)
+		}
+	}
+	calls := f.seen()
+	wantCalls := []string{
+		"POST /api/apply/plan",
+		"GET /api/apply/" + testID + "/backup/mcu",
+		"GET /api/apply/" + testID + "/backup/mcm",
+		"POST /api/apply/" + testID + "/confirm",
+		"GET /api/apply",
+	}
+	if len(calls) < len(wantCalls) {
+		t.Fatalf("calls %v", calls)
+	}
+	for i, w := range wantCalls {
+		if calls[i] != w {
+			t.Fatalf("call %d = %q, want %q (all: %v)", i, calls[i], w, calls)
+		}
+	}
+	for _, c := range calls[len(wantCalls):] {
+		if c != "GET /api/apply" {
+			t.Errorf("after the confirm: %q", c)
+		}
+	}
+	var body map[string]string
+	if err := json.Unmarshal(f.planBody, &body); err != nil || len(body) != 1 || body["Eco/Setpoint"] != "79" {
+		t.Errorf("plan body %s (%v)", f.planBody, err)
+	}
+}
+
+func TestApplyOneWriteToTTY(t *testing.T) {
+	_, srv := newFake(t)
+	tty := newTTY("apply\n")
+	code, _, stderr := execApply(t, srv, tty, "apply", "--set", "Eco/Setpoint=79")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	if len(tty.writes) != 1 {
+		t.Fatalf("%d writes to the tty, want 1: %q", len(tty.writes), tty.writes)
+	}
+	w := tty.writes[0]
+	inOrder(t, w, "plan "+testID, "Eco/Setpoint", "This resets the controller.",
+		"If it fails, nothing is restored by itself: you choose retry, rollback\nor close.\n")
+	if !strings.HasSuffix(w, `Type "apply" to go on: `) {
+		t.Errorf("the write does not end in the question: %q", w)
+	}
+}
+
+func TestApplyNo(t *testing.T) {
+	f, srv := newFake(t)
+	code, _, stderr := execApply(t, srv, newTTY("yes\n"), "apply", "--set", "Eco/Setpoint=79")
+	if code != 1 || !strings.Contains(stderr, "not applied: no yes") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	for _, c := range f.seen() {
+		if strings.HasSuffix(c, "/confirm") {
+			t.Errorf("confirm sent after no: %v", f.seen())
+		}
+	}
+}
+
+func TestApplyNoTTY(t *testing.T) {
+	f, srv := newFake(t)
+	code, stdout, stderr := execApply(t, srv, nil, "apply", "--set", "Eco/Setpoint=79")
+	if code != 1 || !strings.Contains(stderr, "--dry-run") || !strings.Contains(stderr, "--confirm "+testID+" --yes") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "plan "+testID) {
+		t.Errorf("stdout lacks the plan: %q", stdout)
+	}
+	for _, c := range f.seen() {
+		if strings.HasSuffix(c, "/confirm") {
+			t.Errorf("confirm sent: %v", f.seen())
+		}
+	}
+}
+
+func TestApplyAnswerAfterExpiry(t *testing.T) {
+	f, srv := newFake(t)
+	f.confirm, f.confErr = http.StatusNotFound, "daemon: no such plan"
+	code, _, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--set", "Eco/Setpoint=79")
+	if code != 1 || !strings.Contains(stderr, "ran out") || !strings.Contains(stderr, "run the command again") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestApplyConfirmRefused(t *testing.T) {
+	f, srv := newFake(t)
+	f.confirm, f.confErr = http.StatusConflict, "the apply was not started; nothing was sent: a brew is open"
+	code, _, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
+	if code != 1 || !strings.Contains(stderr, f.confErr) || strings.Contains(stderr, "ran out") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestApplyDryRun(t *testing.T) {
+	f, srv := newFake(t)
+	out := t.TempDir()
+	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--out", out, "--set", "Eco/Setpoint=79")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	inOrder(t, stdout, "plan "+testID, "Eco/Setpoint   77 °C -> 79 °C", "backup: ", "This resets the controller.",
+		"medewictl apply --confirm "+testID+" --yes")
+	if n := dirNames(t, out); len(n) != 2 {
+		t.Errorf("backup files %v", n)
+	}
+	for _, c := range f.seen() {
+		if strings.HasSuffix(c, "/confirm") || c == "GET /api/apply" {
+			t.Errorf("dry run sent %q", c)
+		}
+	}
+}
+
+func TestApplyConfirmYes(t *testing.T) {
+	f, srv := newFake(t)
+	tty := newTTY("")
+	code, stdout, stderr := execApply(t, srv, tty, "apply", "--confirm", testID, "--yes")
+	if code != 0 || !strings.Contains(stdout, "applied and verified\n") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if tty.opened != 0 {
+		t.Errorf("tty opened %d times", tty.opened)
+	}
+	if c := f.seen(); c[0] != "POST /api/apply/"+testID+"/confirm" {
+		t.Errorf("calls %v", c)
+	}
+}
+
+// --confirm ID without --yes shows the plan medewid holds and asks.
+func TestApplyConfirmAsks(t *testing.T) {
+	f, srv := newFake(t)
+	f.polls = append([]any{testPlan()}, goodPolls()...)
+	tty := newTTY("apply\n")
+	code, _, stderr := execApply(t, srv, tty, "apply", "--confirm", testID)
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if len(tty.writes) != 1 || !strings.Contains(tty.writes[0], "Eco/Setpoint   77 °C -> 79 °C") {
+		t.Errorf("tty writes %q", tty.writes)
+	}
+	// No plan with that id: it ran out.
+	f.polls = nil
+	code, _, stderr = execApply(t, srv, newTTY("apply\n"), "apply", "--confirm", testID)
+	if code != 1 || !strings.Contains(stderr, "ran out") {
+		t.Errorf("no plan: exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestApplyUsage(t *testing.T) {
+	notShape := filepath.Join(t.TempDir(), "list.json")
+	if err := os.WriteFile(notShape, []byte(`["a","b"]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"yes with set", []string{"--set", "a=1", "--yes"}, "--yes needs --confirm ID, --retry ID or --rollback ID: a yes covers a plan that was shown"},
+		{"yes with close", []string{"--close", "--yes"}, "--yes needs --confirm ID"},
+		{"set and json", []string{"--set", "a=1", "--json", notShape}, "--set"},
+		{"no equals", []string{"--set", "novalue"}, "novalue"},
+		{"empty path", []string{"--set", "=1"}, "--set"},
+		{"json not the shape", []string{"--json", notShape}, notShape},
+		{"json missing", []string{"--json", filepath.Join(t.TempDir(), "none.json")}, "none.json"},
+		{"confirm dry-run", []string{"--confirm", testID, "--dry-run"}, "--dry-run"},
+		{"two forms", []string{"--close", "--status"}, "--set"},
+		{"three forms", []string{"--confirm", testID, "--retry", testID}, "--set"},
+		{"none", nil, "--set"},
+		{"out with close", []string{"--close", "--out", "x"}, "--out"},
+		{"arguments", []string{"--status", "extra"}, "extra"},
+		{"empty id", []string{"--confirm", ""}, "ID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, srv := newFake(t)
+			code, _, stderr := execApply(t, srv, newTTY("apply\n"), append([]string{"apply"}, tc.args...)...)
+			if code != 2 || !strings.Contains(stderr, tc.want) {
+				t.Errorf("exit %d, stderr %q, want 2 and %q", code, stderr, tc.want)
+			}
+			if c := f.seen(); len(c) != 0 {
+				t.Errorf("sent %v", c)
+			}
+		})
+	}
+}
+
+func TestApplySetAndJSONSame(t *testing.T) {
+	planBody := func(stdin string, args ...string) map[string]string {
+		t.Helper()
+		f, srv := newFake(t)
+		code, _, stderr := execApplyIn(t, srv, nil, stdin, append([]string{"apply", "--dry-run"}, args...)...)
+		if code != 0 {
+			t.Fatalf("%v: exit %d, stderr %s", args, code, stderr)
+		}
+		var m map[string]string
+		if err := json.Unmarshal(f.planBody, &m); err != nil {
+			t.Fatalf("%v: body %s: %v", args, f.planBody, err)
+		}
+		return m
+	}
+	file := filepath.Join(t.TempDir(), "set.json")
+	if err := os.WriteFile(file, []byte(`{"A/B":"1","C":"x=y"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"A/B": "1", "C": "x=y"}
+	for name, got := range map[string]map[string]string{
+		"set":   planBody("", "--set", "A/B=1", "--set", "C=x=y"),
+		"json":  planBody("", "--json", file),
+		"stdin": planBody(`{"A/B":"1","C":"x=y"}`, "--json", "-"),
+	} {
+		if len(got) != len(want) || got["A/B"] != "1" || got["C"] != "x=y" {
+			t.Errorf("%s: body %v, want %v", name, got, want)
+		}
+	}
+	// A value with a comma stays one value.
+	if got := planBody("", "--set", "A=1,2"); got["A"] != "1,2" {
+		t.Errorf("comma: %v", got)
+	}
+	// No --set at all is not a form, but an empty file is: {} plans no change.
+	empty := filepath.Join(t.TempDir(), "empty.json")
+	if err := os.WriteFile(empty, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := planBody("", "--json", empty); len(got) != 0 {
+		t.Errorf("empty: %v", got)
+	}
+	// A repeated key in a file: the last one wins, as in medewid.
+	dup := filepath.Join(t.TempDir(), "dup.json")
+	if err := os.WriteFile(dup, []byte(`{"A":"1","A":"2"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := planBody("", "--json", dup); got["A"] != "2" {
+		t.Errorf("dup: %v", got)
+	}
+
+	f, srv := newFake(t)
+	if code, _, stderr := execApply(t, srv, nil, "apply", "--set", "a=1", "--set", "a=2"); code != 2 || !strings.Contains(stderr, `"a"`) {
+		t.Errorf("twice: exit %d, stderr %q", code, stderr)
+	}
+	num := filepath.Join(t.TempDir(), "num.json")
+	if err := os.WriteFile(num, []byte(`{"A":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := execApply(t, srv, nil, "apply", "--json", num); code != 2 || !strings.Contains(stderr, "strings") {
+		t.Errorf("number: exit %d, stderr %q", code, stderr)
+	}
+	if c := f.seen(); len(c) != 0 {
+		t.Errorf("sent %v", c)
+	}
+}
+
+func TestApplyPlanRefused(t *testing.T) {
+	f, srv := newFake(t)
+	f.planCode = http.StatusBadRequest
+	code, _, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--set", "Alpha/Gain=3")
+	if code != 1 || !strings.Contains(stderr, "Alpha/Gain: unknown path") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestApplyPlanLines(t *testing.T) {
+	f, srv := newFake(t)
+	f.plan.Changes = []tChange{
+		{Path: "Eco/Setpoint", Old: "77 °C", New: "77 °C", AlreadySet: true},
+		{Path: "Profile/Slot", Old: "Lever", New: "3"},
+		{Path: "Alpha/New", Old: "", New: "12"},
+	}
+	f.plan.Power, f.plan.Blind = "cold", true
+	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "x=1")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	inOrder(t, stdout,
+		"  Eco/Setpoint   77 °C (already set)\n",
+		"  Profile/Slot   Lever -> 3\n",
+		"  Alpha/New      (not shown) -> 12\n",
+		"The machine is in cold mode; cold mode will be lost.\n",
+		"medewid cannot see whether a program runs.\n",
+	)
+	if strings.Contains(stdout, "nothing changes") {
+		t.Errorf("real changes, but says nothing changes:\n%s", stdout)
+	}
+
+	f.plan.Changes = []tChange{{Path: "Eco/Setpoint", Old: "77 °C", New: "77 °C", AlreadySet: true}}
+	f.plan.Power, f.plan.Blind = "active", false
+	_, stdout, _ = execApply(t, srv, nil, "apply", "--dry-run", "--set", "x=1")
+	inOrder(t, stdout, "(already set)", "nothing changes; the image is written back as it is\n", "This resets")
+	if strings.Contains(stdout, "Power is") || strings.Contains(stdout, "cold mode will be lost") || strings.Contains(stdout, "cannot see") {
+		t.Errorf("active, not blind:\n%s", stdout)
+	}
+	f.plan.Changes = []tChange{}
+	_, stdout, _ = execApply(t, srv, nil, "apply", "--dry-run", "--set", "x=1")
+	if !strings.Contains(stdout, "nothing changes; the image is written back as it is\n") {
+		t.Errorf("no changes:\n%s", stdout)
+	}
+}
+
+func TestApplyOpenEnd(t *testing.T) {
+	f, srv := newFake(t)
+	reason := "partly written: the bootloader refused the image at block 40"
+	open := record("open", reason, reason, goodSteps[:2]...)
+	open.Advice = "rollback"
+	f.polls = []any{record("running", "", "", goodSteps[:1]...), open}
+	out := t.TempDir()
+	code, stdout, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--out", out, "--set", "Eco/Setpoint=79")
+	if code != 1 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if n := strings.Count(stdout+stderr, reason); n != 1 {
+		t.Errorf("reason printed %d times:\nstdout %s\nstderr %s", n, stdout, stderr)
+	}
+	inOrder(t, stderr,
+		"The apply "+testID+" is open. The machine may show wrong settings.\n",
+		"medewictl apply --rollback "+testID, "the bootloader refused the image",
+		"medewictl apply --retry "+testID,
+		"medewictl apply --close",
+		"The old image: "+filepath.Join(out, stem)+".mcm.hex\n",
+	)
+
+	// Without advice the retry comes first; without a backup no old image.
+	open.Advice = ""
+	f.polls = []any{open}
+	code, _, stderr = execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
+	if code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	inOrder(t, stderr, "--retry "+testID, "--rollback "+testID, "--close")
+	if strings.Contains(stderr, "The old image") || strings.Contains(stderr, "refused") {
+		t.Errorf("stderr %q", stderr)
+	}
+}
+
+func TestApplyExitCodes(t *testing.T) {
+	for _, tc := range []struct {
+		result, message string
+		findings        []string
+		code            int
+		stdout, stderr  string
+	}{
+		{"applied", "applied and verified", nil, 0, "applied and verified\n", ""},
+		{"applied-unchecked", "applied; the settings as the machine shows them were not checked", nil, 0, "were not checked\n", "warning"},
+		{"rolled-back", "rolled back and verified", nil, 0, "rolled back and verified\n", ""},
+		{"applied-finding", "applied, with a finding", []string{"Eco/Setpoint: asked 79 °C, shown 78 °C"}, 1, "Eco/Setpoint: asked 79 °C, shown 78 °C\n", ""},
+		{"not-applied", "not applied: nothing was sent (busy)", nil, 1, "not applied: nothing was sent (busy)\n", ""},
+	} {
+		t.Run(tc.result, func(t *testing.T) {
+			f, srv := newFake(t)
+			r := record("closed", tc.result, tc.message, goodSteps[:1]...)
+			if tc.findings != nil {
+				r.Findings = tc.findings
+			}
+			f.polls = []any{r}
+			code, stdout, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
+			if code != tc.code || !strings.Contains(stdout, tc.stdout) || !strings.Contains(stderr, tc.stderr) {
+				t.Errorf("exit %d (want %d)\nstdout %q\nstderr %q", code, tc.code, stdout, stderr)
+			}
+			if tc.stderr == "" && stderr != "" {
+				t.Errorf("stderr %q", stderr)
+			}
+		})
+	}
+}
+
+func TestApplyRetryRollback(t *testing.T) {
+	for _, form := range []string{"retry", "rollback"} {
+		t.Run(form, func(t *testing.T) {
+			f, srv := newFake(t)
+			tty := newTTY("apply\n")
+			code, _, stderr := execApply(t, srv, tty, "apply", "--"+form, testID)
+			if code != 0 {
+				t.Fatalf("exit %d, stderr %q", code, stderr)
+			}
+			image := map[string]string{"retry": "the new image", "rollback": "the old image"}[form]
+			if len(tty.writes) != 1 || !strings.Contains(tty.writes[0], image) ||
+				!strings.Contains(tty.writes[0], "This resets the controller.") {
+				t.Errorf("tty %q", tty.writes)
+			}
+			if c := f.seen(); c[0] != "POST /api/apply/"+testID+"/"+form {
+				t.Errorf("calls %v", c)
+			}
+			// No: nothing is sent.
+			f2, srv2 := newFake(t)
+			if code, _, _ := execApply(t, srv2, newTTY("no\n"), "apply", "--"+form, testID); code != 1 || len(f2.seen()) != 0 {
+				t.Errorf("no: exit %d, calls %v", code, f2.seen())
+			}
+			// --yes asks nothing.
+			f3, srv3 := newFake(t)
+			tty3 := newTTY("")
+			if code, _, _ := execApply(t, srv3, tty3, "apply", "--"+form, testID, "--yes"); code != 0 || tty3.opened != 0 {
+				t.Errorf("--yes: exit %d, tty opened %d, calls %v", code, tty3.opened, f3.seen())
+			}
+		})
+	}
+}
+
+func TestApplyLostDaemon(t *testing.T) {
+	f, srv := newFake(t)
+	f.polls = []any{record("running", "", "", goodSteps[:1]...), 500, 500, 500, record("closed", "applied", "applied and verified")}
+	code, _, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
+	if code != 1 || !strings.Contains(stderr, "lost medewid; the apply runs on: medewictl apply --status") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	// Two failures in a row are not three.
+	f.polls = []any{500, 500, record("closed", "applied", "applied and verified")}
+	if code, _, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes"); code != 0 {
+		t.Errorf("two failures: exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestApplyClose(t *testing.T) {
+	f, srv := newFake(t)
+	f.closed = record("closed", "closed-by-hand", "the machine holds the old settings")
+	tty := newTTY("")
+	code, stdout, stderr := execApply(t, srv, tty, "apply", "--close")
+	if code != 0 || stdout != "the machine holds the old settings\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if tty.opened != 0 {
+		t.Error("close asked")
+	}
+	if c := f.seen(); len(c) != 1 || c[0] != "POST /api/apply/close" {
+		t.Errorf("calls %v", c)
+	}
+}
+
+func TestApplyStatus(t *testing.T) {
+	f, srv := newFake(t)
+	reason := "MCm: 3 rows differ from the new image"
+	f.polls = []any{record("open", reason, reason, goodSteps[:2]...)}
+	out := t.TempDir()
+	code, stdout, stderr := execApply(t, srv, nil, "apply", "--status", "--out", out)
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	inOrder(t, stdout, "apply "+testID+" (firmware 3.2): open", "Eco/Setpoint   77 °C -> 79 °C",
+		goodSteps[0], goodSteps[1], reason,
+		"--retry "+testID, "--rollback "+testID, "--close",
+		"backup: "+filepath.Join(out, stem)+".{mcu.txt,mcm.hex}")
+	if n := dirNames(t, out); len(n) != 2 {
+		t.Errorf("files %v", n)
+	}
+
+	// A plan shows as the plan.
+	f.polls = []any{testPlan()}
+	_, stdout, _ = execApply(t, srv, nil, "apply", "--status")
+	inOrder(t, stdout, "plan "+testID+" (firmware 3.2), good until", "Eco/Setpoint   77 °C -> 79 °C")
+
+	// None.
+	f.polls = nil
+	code, stdout, _ = execApply(t, srv, nil, "apply", "--status")
+	if code != 0 || stdout != "no apply\n" {
+		t.Errorf("none: exit %d, stdout %q", code, stdout)
+	}
+}
+
+func TestApplyNoOutDir(t *testing.T) {
+	f, srv := newFake(t)
+	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "Eco/Setpoint=79")
+	if code != 0 || !strings.Contains(stdout, "backup: kept in medewid; save it with medewictl apply --status --out DIR\n") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	for _, c := range f.seen() {
+		if strings.Contains(c, "/backup/") {
+			t.Errorf("fetched %q", c)
+		}
+	}
+}
+
+func TestApplyOutFromEnv(t *testing.T) {
+	_, srv := newFake(t)
+	dir := t.TempDir()
+	clearEnv(t)
+	t.Setenv(envBackupDir, dir)
+	var out, errb bytes.Buffer
+	e := env{
+		stdout: &out, stderr: &errb, stdin: strings.NewReader(""), now: func() time.Time { return testNow },
+		tty: func() (io.ReadWriteCloser, error) { return nil, errors.New("no tty") },
+	}
+	if code := runEnv(append(tlsArgs(t, srv), "apply", "--dry-run", "--set", "a=1"), e); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, errb.String())
+	}
+	if n := dirNames(t, dir); len(n) != 2 {
+		t.Errorf("files %v", n)
+	}
+	// --status saves only with --out, not from the variable.
+	errb.Reset()
+	e.now = func() time.Time { return testNow.Add(time.Hour) } // a write would add files
+	if code := runEnv(append(tlsArgs(t, srv), "apply", "--status"), e); code != 0 {
+		t.Fatalf("status: exit %d, stderr %s", code, errb.String())
+	}
+	if n := dirNames(t, dir); len(n) != 2 {
+		t.Errorf("status wrote: %v", n)
+	}
+}
+
+func TestStatusShowsApply(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"connected":true,"power":"eco","firmware":"3.2","last_brew":null,` +
+			`"apply":{"id":"k3f9x2","state":"open","message":"partly written"}}`))
+	}))
+	defer srv.Close()
+	code, stdout, stderr := exec(t, srv, "status")
+	if code != 0 || !strings.Contains(stdout, "apply: k3f9x2 open: partly written\n") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	srv2 := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"connected":true,"apply":null}`))
+	}))
+	defer srv2.Close()
+	if _, stdout, _ := exec(t, srv2, "status"); strings.Contains(stdout, "apply") {
+		t.Errorf("no apply, but: %q", stdout)
+	}
+}

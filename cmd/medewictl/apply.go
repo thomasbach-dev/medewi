@@ -1,0 +1,602 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/pflag"
+)
+
+// confirmWord is the word the person types to go on.
+const confirmWord = "apply"
+
+// applyForms names the forms of apply, for a usage error.
+const applyForms = "apply needs exactly one of --set PATH=VALUE (or --json FILE), --confirm ID, --retry ID, --rollback ID, --close, --status"
+
+// applyRec is an apply as GET /api/apply shows it: a plan or a record.
+type applyRec struct {
+	ID       string        `json:"id"`
+	State    string        `json:"state"`
+	Action   string        `json:"action"`
+	Firmware string        `json:"firmware"`
+	Changes  []applyChange `json:"changes"`
+	Power    string        `json:"power"`
+	Blind    bool          `json:"blind"`
+	Expires  *time.Time    `json:"expires"`
+	Steps    []applyStep   `json:"steps"`
+	Result   string        `json:"result"`
+	Message  string        `json:"message"`
+	Findings []string      `json:"findings"`
+	Advice   string        `json:"advice"`
+}
+
+type applyChange struct {
+	Path       string `json:"path"`
+	Old        string `json:"old"`
+	New        string `json:"new"`
+	AlreadySet bool   `json:"already_set"`
+}
+
+type applyStep struct {
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
+}
+
+// applyOpts is the parsed command line of apply.
+type applyOpts struct {
+	sets   map[string]string // the plan's body (from --set or --json)
+	plan   bool              // --set or --json
+	dryRun bool
+	outDir string
+	action string // "confirm", "retry", "rollback"
+	id     string
+	close  bool
+	status bool
+	yes    bool
+}
+
+// applyMain parses and runs apply.
+func applyMain(cfg *config, args []string, e env) int {
+	o, code, done := parseApply(cfg, args, e)
+	if done {
+		return code
+	}
+	client, err := cfg.client()
+	if err != nil {
+		return applyFail(e.stderr, 2, "%v", err)
+	}
+	c := &applyClient{client: client, base: strings.TrimRight(cfg.url, "/"), e: e}
+	switch {
+	case o.plan:
+		return c.plan(o)
+	case o.close:
+		return c.closeOpen()
+	case o.status:
+		return c.status(o.outDir)
+	case o.action == "confirm":
+		return c.confirm(o.id, o.yes)
+	default:
+		return c.restart(o.action, o.id, o.yes)
+	}
+}
+
+func applyFail(w io.Writer, code int, format string, a ...any) int {
+	_, _ = fmt.Fprintf(w, "medewictl: "+format+"\n", a...)
+	return code
+}
+
+// parseApply parses the command line. done is true when the caller
+// returns code.
+func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done bool) {
+	fs := pflag.NewFlagSet("apply", pflag.ContinueOnError)
+	fs.SetOutput(e.stderr)
+	cfg.register(fs)
+	var sets []string
+	var jsonFile, confirmID, retryID, rollbackID string
+	fs.StringArrayVar(&sets, "set", nil, "change the setting PATH to VALUE ('PATH=VALUE', split at the first =); repeatable")
+	fs.StringVar(&jsonFile, "json", "", "send FILE (- for stdin) as the plan: one flat JSON object of strings, {\"PATH\": \"VALUE\"}; a key given twice: the last one wins")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "make the plan, show it, save the backup, and stop")
+	fs.StringVar(&o.outDir, "out", "", "directory for the backup of the plan's dumps (env "+envBackupDir+")")
+	fs.StringVar(&confirmID, "confirm", "", "confirm the plan ID")
+	fs.StringVar(&retryID, "retry", "", "open apply ID: send the new image again")
+	fs.StringVar(&rollbackID, "rollback", "", "open apply ID: send the old image")
+	fs.BoolVar(&o.close, "close", false, "close the open apply without a restore")
+	fs.BoolVar(&o.status, "status", false, "show the current or last apply")
+	fs.BoolVar(&o.yes, "yes", false, "do not ask: the barista has said yes to this plan (needs --confirm, --retry or --rollback)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return o, 0, true
+		}
+		return o, applyFail(e.stderr, 2, "%v", err), true
+	}
+	if fs.NArg() != 0 {
+		return o, applyFail(e.stderr, 2, "apply takes no arguments, got %q", fs.Args()), true
+	}
+	usageErr := func(format string, a ...any) (applyOpts, int, bool) {
+		return o, applyFail(e.stderr, 2, format, a...), true
+	}
+	if fs.Changed("set") && fs.Changed("json") {
+		return usageErr("give --set or --json, not both")
+	}
+	o.plan = fs.Changed("set") || fs.Changed("json")
+	forms := 0
+	for _, on := range []bool{o.plan, fs.Changed("confirm"), fs.Changed("retry"), fs.Changed("rollback"), o.close, o.status} {
+		if on {
+			forms++
+		}
+	}
+	if forms != 1 {
+		return usageErr("%s", applyForms)
+	}
+	for _, f := range []struct{ name, id string }{{"confirm", confirmID}, {"retry", retryID}, {"rollback", rollbackID}} {
+		if fs.Changed(f.name) {
+			if f.id == "" {
+				return usageErr("--%s needs an ID (the plan's id)", f.name)
+			}
+			o.action, o.id = f.name, f.id
+		}
+	}
+	if o.yes && o.action == "" {
+		return usageErr("--yes needs --confirm ID, --retry ID or --rollback ID: a yes covers a plan that was shown")
+	}
+	if o.dryRun && !o.plan {
+		return usageErr("--dry-run goes with --set or --json only")
+	}
+	if fs.Changed("out") && !o.plan && !o.status {
+		return usageErr("--out goes with --set, --json or --status only")
+	}
+	if o.plan && o.outDir == "" {
+		o.outDir = os.Getenv(envBackupDir) // --status saves only with --out
+	}
+	if o.plan || o.status {
+		if o.outDir == "-" {
+			return usageErr("apply --out takes a directory; - is not taken here")
+		}
+	}
+	switch {
+	case fs.Changed("set"):
+		o.sets = map[string]string{}
+		for _, s := range sets {
+			path, value, ok := strings.Cut(s, "=")
+			if !ok || path == "" {
+				return usageErr("--set %q: want PATH=VALUE", s)
+			}
+			if _, dup := o.sets[path]; dup {
+				return usageErr("--set: the path %q is given twice; give each path once", path)
+			}
+			o.sets[path] = value
+		}
+	case fs.Changed("json"):
+		var err error
+		if o.sets, err = readPlanFile(jsonFile, e.stdin); err != nil {
+			return usageErr("--json %s: %v", jsonFile, err)
+		}
+	}
+	return o, 0, false
+}
+
+// readPlanFile reads a plan's body: one flat JSON object of strings.
+func readPlanFile(name string, stdin io.Reader) (map[string]string, error) {
+	var b []byte
+	var err error
+	if name == "-" {
+		b, err = io.ReadAll(stdin)
+	} else {
+		b, err = os.ReadFile(name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]string
+	if err := json.Unmarshal(b, &m); err != nil || m == nil {
+		return nil, errors.New(`want one JSON object of strings, {"PATH": "VALUE", ...}`)
+	}
+	return m, nil
+}
+
+// applyClient talks to medewid's apply API.
+type applyClient struct {
+	client *http.Client
+	base   string
+	e      env
+}
+
+func (c *applyClient) fail(format string, a ...any) int {
+	return applyFail(c.e.stderr, 1, format, a...)
+}
+
+func (c *applyClient) out(s string) { _, _ = io.WriteString(c.e.stdout, s) }
+
+// apiError is the daemon's error text of an answer, or the body.
+func apiError(body []byte) string {
+	var r struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &r) != nil || r.Error == "" {
+		return string(bytes.TrimSpace(body))
+	}
+	return r.Error
+}
+
+func idPath(id string) string { return "/api/apply/" + url.PathEscape(id) }
+
+// plan makes a plan, saves its backup, shows it, and with a yes confirms it.
+func (c *applyClient) plan(o applyOpts) int {
+	resp, body, err := postJSON(c.client, c.base+"/api/apply/plan", o.sets)
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return c.fail("plan refused (%s): %s", resp.Status, apiError(body))
+	}
+	var p applyRec
+	if err := json.Unmarshal(body, &p); err != nil || p.ID == "" {
+		return c.fail("plan: cannot read the answer: %s", bytes.TrimSpace(body))
+	}
+	backupLine, oldImage, code := c.saveBackup(p.ID, o.outDir)
+	if code != 0 {
+		return code
+	}
+	sum := planText(p) + backupLine + costText(p)
+	if o.dryRun {
+		c.out(sum)
+		c.out(fmt.Sprintf("dry run: nothing applied. After a yes: medewictl apply --confirm %s --yes\n", p.ID))
+		return 0
+	}
+	hint := fmt.Sprintf("no terminal to ask on: plan %s was not applied. "+
+		"Run with --dry-run, show the plan, and after a yes run: medewictl apply --confirm %s --yes", p.ID, p.ID)
+	if code := c.ask(sum, hint); code != 0 {
+		return code
+	}
+	return c.start("confirm", p.ID, oldImage)
+}
+
+// saveBackup fetches the plan's two dumps and writes them into dir. It
+// returns the backup line and the old image's path ("" without dir).
+func (c *applyClient) saveBackup(id, dir string) (line, oldImage string, code int) {
+	if dir == "" {
+		return "backup: kept in medewid; save it with medewictl apply --status --out DIR\n", "", 0
+	}
+	type dump struct {
+		ext, fw string
+		body    []byte
+	}
+	var dumps []dump
+	for _, k := range []struct{ name, ext string }{{"mcu", "mcu.txt"}, {"mcm", "mcm.hex"}} {
+		resp, body, err := get(c.client, c.base+idPath(id)+"/backup/"+k.name)
+		if err != nil {
+			return "", "", c.fail("backup %s: %v", k.name, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return "", "", c.fail("backup %s (%s): %s", k.name, resp.Status, apiError(body))
+		}
+		dumps = append(dumps, dump{k.ext, resp.Header.Get("X-Medewi-Firmware"), body})
+	}
+	now := c.e.now()
+	var stem string
+	for _, d := range dumps {
+		name := backupName(now, d.fw, "pre-apply-"+id, d.ext)
+		path := filepath.Join(dir, name)
+		if err := writeAtomic(path, d.body); err != nil {
+			return "", "", c.fail("backup: %v", err)
+		}
+		stem = strings.TrimSuffix(path, "."+d.ext)
+		if d.ext == "mcm.hex" {
+			oldImage = path
+		}
+	}
+	return "backup: " + stem + ".{mcu.txt,mcm.hex}\n", oldImage, 0
+}
+
+// planText is the plan: its id, firmware, run-out time and changes.
+func planText(p applyRec) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "plan %s (firmware %s)", p.ID, p.Firmware)
+	if p.Expires != nil {
+		fmt.Fprintf(&b, ", good until %s", p.Expires.Local().Format(time.TimeOnly))
+	}
+	b.WriteString("\n")
+	b.WriteString(changesText(p.Changes))
+	return b.String()
+}
+
+// changesText lists the changes, one per line, and says so when none of
+// them changes anything.
+func changesText(cs []applyChange) string {
+	width := 0
+	for _, ch := range cs {
+		width = max(width, len([]rune(ch.Path)))
+	}
+	var b strings.Builder
+	changed := false
+	for _, ch := range cs {
+		pad := strings.Repeat(" ", width-len([]rune(ch.Path)))
+		if ch.AlreadySet {
+			fmt.Fprintf(&b, "  %s%s   %s (already set)\n", ch.Path, pad, ch.New)
+			continue
+		}
+		changed = true
+		old := ch.Old
+		if old == "" {
+			old = "(not shown)"
+		}
+		fmt.Fprintf(&b, "  %s%s   %s -> %s\n", ch.Path, pad, old, ch.New)
+	}
+	if !changed {
+		b.WriteString("nothing changes; the image is written back as it is\n")
+	}
+	return b.String()
+}
+
+// resetText is what any restore costs.
+const resetText = `This resets the controller. The machine is away for about a minute
+and comes back as after a power-on: it heats, and cold mode is lost.
+`
+
+// costText is what the plan costs.
+func costText(p applyRec) string {
+	s := resetText
+	switch p.Power {
+	case "eco", "standby":
+		s += fmt.Sprintf("Power is %s now; medewid switches back to %s afterwards.\n", p.Power, p.Power)
+	case "cold":
+		s += "The machine is in cold mode; cold mode will be lost.\n"
+	}
+	if p.Blind {
+		s += "medewid cannot see whether a program runs.\n"
+	}
+	return s + "If it fails, nothing is restored by itself: you choose retry, rollback\nor close.\n"
+}
+
+// ask shows sum and the question on the terminal in one write. Standard
+// output gets sum too, after the answer, unless it is the terminal. It
+// returns 0 for a yes. noTTY is the refusal when there is no terminal.
+func (c *applyClient) ask(sum, noTTY string) int {
+	t, err := c.e.tty()
+	if err != nil {
+		c.out(sum)
+		return c.fail("%s", noTTY)
+	}
+	defer func() { _ = t.Close() }()
+	_, werr := fmt.Fprintf(t, "%sType %q to go on: ", sum, confirmWord)
+	if !c.e.stdoutTerminal {
+		c.out(sum)
+	}
+	if werr != nil {
+		return c.fail("write to the terminal: %v: not applied", werr)
+	}
+	line, _ := bufio.NewReader(t).ReadString('\n')
+	if strings.TrimSpace(line) != confirmWord {
+		return c.fail("not applied: no yes")
+	}
+	return 0
+}
+
+// getApply fetches the current or last apply; nil with a nil error for none.
+func (c *applyClient) getApply() (*applyRec, error) {
+	resp, body, err := get(c.client, c.base+"/api/apply")
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: %s", resp.Status, apiError(body))
+	}
+	var a applyRec
+	if err := json.Unmarshal(body, &a); err != nil {
+		return nil, fmt.Errorf("cannot read the answer: %w", err)
+	}
+	return &a, nil
+}
+
+// ranOut is the refusal of a plan that medewid no longer holds.
+func (c *applyClient) ranOut(id string) int {
+	return c.fail("plan %s is gone: it ran out (a plan is good for 15 minutes) or a newer plan replaced it; run the command again for a new plan", id)
+}
+
+// confirm confirms the plan id; without yes it shows the plan medewid
+// holds and asks first.
+func (c *applyClient) confirm(id string, yes bool) int {
+	if !yes {
+		p, err := c.getApply()
+		if err != nil {
+			return c.fail("%v", err)
+		}
+		if p == nil || p.State != "planned" || p.ID != id {
+			return c.ranOut(id)
+		}
+		hint := fmt.Sprintf("no terminal to ask on: plan %s was not applied. "+
+			"After a yes to the plan shown by --dry-run, run: medewictl apply --confirm %s --yes", id, id)
+		if code := c.ask(planText(*p)+costText(*p), hint); code != 0 {
+			return code
+		}
+	}
+	return c.start("confirm", id, "")
+}
+
+// restart is retry or rollback of the open apply id.
+func (c *applyClient) restart(action, id string, yes bool) int {
+	what := "the new image again (the settings of the plan)"
+	if action == "rollback" {
+		what = "the old image (the settings before the apply)"
+	}
+	sum := fmt.Sprintf("%s %s: medewid sends %s.\n", action, id, what) + resetText
+	if yes {
+		c.out(sum)
+	} else {
+		hint := fmt.Sprintf("no terminal to ask on: nothing was sent. After a yes, run: medewictl apply --%s %s --yes", action, id)
+		if code := c.ask(sum, hint); code != 0 {
+			return code
+		}
+	}
+	return c.start(action, id, "")
+}
+
+// start posts confirm, retry or rollback and follows the apply to its end.
+func (c *applyClient) start(action, id, oldImage string) int {
+	resp, body, err := postJSON(c.client, c.base+idPath(id)+"/"+action, struct{}{})
+	if err != nil {
+		return c.fail("%s: %v", action, err)
+	}
+	if resp.StatusCode != http.StatusAccepted {
+		code := c.fail("%s refused (%s): %s", action, resp.Status, apiError(body))
+		if action == "confirm" && resp.StatusCode == http.StatusNotFound {
+			return c.ranOut(id)
+		}
+		return code
+	}
+	return c.follow(id, oldImage)
+}
+
+// follow polls the apply, prints each new step once, and ends when it is
+// closed or open.
+func (c *applyClient) follow(id, oldImage string) int {
+	printed, fails := 0, 0
+	for first := true; ; first = false {
+		if !first {
+			time.Sleep(c.e.pollEvery)
+		}
+		a, err := c.getApply()
+		if err == nil && a == nil {
+			err = errors.New("no apply")
+		}
+		if err != nil {
+			if fails++; fails >= 3 {
+				return c.fail("lost medewid; the apply runs on: medewictl apply --status")
+			}
+			continue
+		}
+		fails = 0
+		if a.ID != id {
+			return c.fail("medewid shows apply %s, not %s; see medewictl apply --status", a.ID, id)
+		}
+		printed = min(printed, len(a.Steps))
+		for _, s := range a.Steps[printed:] {
+			c.out(s.Text + "\n")
+		}
+		printed = len(a.Steps)
+		switch a.State {
+		case "closed":
+			c.message(*a)
+			return c.closedEnd(*a)
+		case "open":
+			c.message(*a)
+			c.openEnd(c.e.stderr, *a, oldImage)
+			return 1
+		}
+	}
+}
+
+// message prints the closing message unless it is the last step already.
+func (c *applyClient) message(a applyRec) {
+	if a.Message == "" || (len(a.Steps) > 0 && a.Steps[len(a.Steps)-1].Text == a.Message) {
+		return
+	}
+	c.out(a.Message + "\n")
+}
+
+// closedEnd maps a closed apply's result to the exit code.
+func (c *applyClient) closedEnd(a applyRec) int {
+	for _, f := range a.Findings {
+		c.out("finding: " + f + "\n")
+	}
+	switch a.Result {
+	case "applied", "rolled-back":
+		return 0
+	case "applied-unchecked":
+		_, _ = fmt.Fprintln(c.e.stderr, "medewictl: warning: the image was sent and read back, but the settings as the machine shows them were not checked; look at them with medewictl backup and levabak show")
+		return 0
+	}
+	return 1
+}
+
+// openEnd says that the apply is open and what to do.
+func (c *applyClient) openEnd(w io.Writer, a applyRec, oldImage string) {
+	retry := fmt.Sprintf("  medewictl apply --retry %s      send the new settings again\n", a.ID)
+	rollback := fmt.Sprintf("  medewictl apply --rollback %s   send the old settings\n", a.ID)
+	lines := retry + rollback
+	if a.Advice == "rollback" {
+		rollback = fmt.Sprintf("  medewictl apply --rollback %s   send the old settings (advised: the bootloader refused the image)\n", a.ID)
+		lines = rollback + retry
+	}
+	_, _ = fmt.Fprintf(w, "The apply %s is open. The machine may show wrong settings.\n%s"+
+		"  medewictl apply --close             close it, after a repair by other means\n", a.ID, lines)
+	if oldImage != "" {
+		_, _ = fmt.Fprintf(w, "The old image: %s\n", oldImage)
+	}
+}
+
+// closeOpen closes the open apply without a restore.
+func (c *applyClient) closeOpen() int {
+	resp, body, err := postJSON(c.client, c.base+"/api/apply/close", struct{}{})
+	if err != nil {
+		return c.fail("close: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return c.fail("close refused (%s): %s", resp.Status, apiError(body))
+	}
+	var a applyRec
+	if err := json.Unmarshal(body, &a); err != nil {
+		return c.fail("close: cannot read the answer: %s", bytes.TrimSpace(body))
+	}
+	c.out(a.Message + "\n")
+	return 0
+}
+
+// status prints the current or last apply; with dir it saves its dumps.
+func (c *applyClient) status(dir string) int {
+	a, err := c.getApply()
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	if a == nil {
+		c.out("no apply\n")
+		return 0
+	}
+	if a.State == "planned" {
+		c.out(planText(*a) + costText(*a))
+	} else {
+		var b strings.Builder
+		fmt.Fprintf(&b, "apply %s (firmware %s): %s", a.ID, a.Firmware, a.State)
+		if a.Action != "" {
+			fmt.Fprintf(&b, ", %s", a.Action)
+		}
+		if a.Result != "" && a.State == "closed" {
+			fmt.Fprintf(&b, ", %s", a.Result)
+		}
+		b.WriteString("\n" + changesText(a.Changes))
+		for _, s := range a.Steps {
+			fmt.Fprintf(&b, "%s %s\n", s.At.Local().Format(time.TimeOnly), s.Text)
+		}
+		if a.Message != "" && (len(a.Steps) == 0 || a.Steps[len(a.Steps)-1].Text != a.Message) {
+			b.WriteString(a.Message + "\n")
+		}
+		for _, f := range a.Findings {
+			b.WriteString("finding: " + f + "\n")
+		}
+		c.out(b.String())
+		if a.State == "open" {
+			c.openEnd(c.e.stdout, *a, "")
+		}
+	}
+	if dir != "" {
+		line, _, code := c.saveBackup(a.ID, dir)
+		if code != 0 {
+			return code
+		}
+		c.out(line)
+	}
+	return 0
+}
