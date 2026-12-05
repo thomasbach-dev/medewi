@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/bootloader"
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/leva"
@@ -394,37 +395,51 @@ func TestApplyNoBanner(t *testing.T) {
 	waitFor(t, "reporting again", func() bool { return e.d.Status().Reporting })
 }
 
+// The daemon writes no byte to port 23 from the "MC " of its stop until
+// restore.Send has returned, and does not dial it: every byte the
+// daemon writes to port 23 is counted on the wire.
 func TestApplyNothingSentWhileAway(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	var (
-		dp                 atomic.Pointer[Daemon]
-		before             atomic.Int64
-		powerErr, dumpErr  error
-		calledDuringSend   atomic.Bool
-		receivedAtTransfer []string
-		dials              atomic.Int64 // the daemon's dials of port 23
-		dialsAtClose       atomic.Int64 // when the bootloader connection closed
+		dp                atomic.Pointer[Daemon]
+		powerErr, dumpErr error
+		calledDuringSend  atomic.Bool
+		out               wireLog      // every byte the daemon wrote to port 23
+		dials             atomic.Int64 // the daemon's dials of port 23
+		atDial, atClose   atomic.Int64 // bytes written when the bootloader connection opened, closed
+		tailAtDial        atomic.Value // the last bytes written before it opened
+		dialsAtClose      atomic.Int64
 	)
 	e := startApply(t, s, func(c *Config) {
 		c.DisplayEvery, c.DisplayFor = 30*time.Millisecond, 15*time.Millisecond
 	}, func(k *tuning) {
 		k.dial = func(ctx context.Context, addr string) (*leva.Conn, error) {
 			dials.Add(1)
-			return leva.Dial(ctx, addr)
+			var nd net.Dialer
+			nc, err := nd.DialContext(ctx, "tcp", addr)
+			if err != nil {
+				return nil, err
+			}
+			return leva.NewConn(&countingConn{Conn: nc, log: &out}), nil
 		}
 		k.restoreOpts.Dial = func(ctx context.Context, addr string) (net.Conn, error) {
+			n, tail := out.snapshot()
+			atDial.Store(int64(n))
+			tailAtDial.Store(tail)
 			var nd net.Dialer
 			c, err := nd.DialContext(ctx, "tcp", addr)
 			if err != nil {
 				return nil, err
 			}
-			return &closeHook{Conn: c, closed: func() { dialsAtClose.Store(dials.Load()) }}, nil
+			return &closeHook{Conn: c, closed: func() {
+				n, _ := out.snapshot()
+				atClose.Store(int64(n))
+				dialsAtClose.Store(dials.Load())
+			}}, nil
 		}
 		k.restoreOpts.Banner = func(string, int) {
 			// Before the first byte to the bootloader.
-			receivedAtTransfer = s.Received()
-			before.Store(int64(len(receivedAtTransfer)))
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			_, powerErr = dp.Load().SetPower(ctx, PowerEco)
@@ -446,20 +461,46 @@ func TestApplyNothingSentWhileAway(t *testing.T) {
 	if !calledDuringSend.Load() {
 		t.Fatal("the bootloader banner hook did not run")
 	}
-	if n := dialsAtClose.Load(); n != dialsAtConfirm {
-		t.Errorf("the daemon dialled port 23 %d times between the confirm and the end of the transfer", n-dialsAtConfirm)
-	}
 	if !errors.Is(powerErr, ErrApplyRunning) || !errors.Is(dumpErr, ErrApplyRunning) {
 		t.Errorf("SetPower: %v, DumpMCu: %v; want ErrApplyRunning", powerErr, dumpErr)
 	}
-	n := int(before.Load())
-	if n == 0 || receivedAtTransfer[n-1] != "MC " {
-		t.Fatalf("the last command before the transfer is not \"MC \": %q", receivedAtTransfer)
+	tail, _ := tailAtDial.Load().(string)
+	if !strings.HasSuffix(strings.TrimRight(tail, "\r\n"), "MC ") {
+		t.Errorf("the last bytes on port 23 before the transfer are %q, want the stop's \"MC \"", tail)
 	}
-	after := s.Received()[n:]
-	if len(after) == 0 || after[0] != "MC?" {
-		t.Errorf("after the stop, port 23 first got %q, want the reconnect's MC?", after)
+	if a, c := atDial.Load(), atClose.Load(); c != a {
+		t.Errorf("the daemon wrote %d bytes to port 23 during the transfer", c-a)
 	}
+	if n := dialsAtClose.Load(); n != dialsAtConfirm {
+		t.Errorf("the daemon dialled port 23 %d times between the confirm and the end of the transfer", n-dialsAtConfirm)
+	}
+}
+
+// wireLog keeps every byte written through a countingConn.
+type wireLog struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+// snapshot returns the number of bytes written and the last 16 of them.
+func (w *wireLog) snapshot() (int, string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.buf), string(w.buf[max(0, len(w.buf)-16):])
+}
+
+// countingConn is a net.Conn that logs what is written to it.
+type countingConn struct {
+	net.Conn
+	log *wireLog
+}
+
+func (c *countingConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.log.mu.Lock()
+	c.log.buf = append(c.log.buf, p[:n]...)
+	c.log.mu.Unlock()
+	return n, err
 }
 
 // closeHook is a net.Conn that calls closed on its first Close.
@@ -565,6 +606,21 @@ func TestApplyOutcomes(t *testing.T) {
 			result:  "partly written: the transfer was cut after block 4 of ",
 			message: "partly written",
 		},
+		{
+			name: "cut at the first block",
+			cfg: sim.Config{XmodemFault: func(block, _ int) xmodem.Fault {
+				if block == 1 {
+					return xmodem.FaultNAK
+				}
+				return xmodem.FaultNone
+			}},
+			tune: func(_ *testing.T, k *tuning) {
+				k.restoreOpts.Sender = xmodem.Sender{Retries: 2}
+			},
+			state:   ApplyOpen,
+			result:  "partly written: the transfer was cut before the first block was acknowledged",
+			message: "partly written",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -654,8 +710,17 @@ func TestApplyMCu(t *testing.T) {
 		damage   int32 // damaged MCu replies after the plan
 		result   string
 		findings []string
-		mcu      int // MCu sent after the transfer
+		mcu      int  // MCu sent after the transfer
+		noCmp    bool // Alpha/Gain's entry is not compared (no cross-check)
 	}{
+		{
+			name:     "another value on a changed path, not compared",
+			hook:     func(*atomic.Int32) func([]byte) []string { return changedMCu(2, applyLeaf("Gain", "31.0%")) },
+			noCmp:    true,
+			result:   ResultAppliedFinding,
+			findings: []string{"Alpha/Gain: asked 30.0%, shown 31.0%"},
+			mcu:      1,
+		},
 		{
 			name:     "another value on a changed path",
 			hook:     func(*atomic.Int32) func([]byte) []string { return changedMCu(2, applyLeaf("Gain", "31.0%")) },
@@ -689,7 +754,16 @@ func TestApplyMCu(t *testing.T) {
 			t.Parallel()
 			var n atomic.Int32
 			s := applySim(t, sim.Config{MCuLines: tc.hook(&n)})
-			e := startApply(t, s, nil)
+			var tune []func(*tuning)
+			if tc.noCmp {
+				tune = append(tune, func(k *tuning) {
+					l := applyLayout
+					l.Entries = slices.Clone(l.Entries)
+					l.Entries[1].Compare = false
+					k.layoutFor = func(fw string) (backup.Layout, bool) { return l, fw == "3.2" }
+				})
+			}
+			e := startApply(t, s, nil, tune...)
 			p := planApply(t, e.d, setGain)
 			n.Store(tc.damage)
 			if err := e.d.ConfirmApply(reqCtx(t), p.ID); err != nil {
@@ -954,5 +1028,141 @@ func TestApplyRunningRefusals(t *testing.T) {
 	close(gate)
 	if a := waitApplyEnd(t, e.d); a.Result != ResultApplied {
 		t.Errorf("result %q", a.Result)
+	}
+}
+
+// A session that the hold ends inside StartReports (MCr sent, no report
+// yet) may leave the stream on: it claims no banner, and the apply sends
+// nothing to the bootloader, although banners came before.
+func TestApplyCancelInStartReports(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	var (
+		dp    atomic.Pointer[Daemon]
+		ready = make(chan struct{})
+		held  = make(chan *sessionHandle, 1)
+		once  sync.Once
+	)
+	e := runApplyDaemon(t, s, nil, func(k *tuning) {
+		k.startReports = func(ctx context.Context, conn *leva.Conn) (<-chan []byte, error) {
+			first := false
+			once.Do(func() { first = true })
+			if !first {
+				return conn.StartReports(ctx)
+			}
+			<-ready
+			if _, err := conn.StartReports(ctx); err != nil { // MCr goes out
+				t.Errorf("StartReports: %v", err)
+			}
+			held <- dp.Load().hold() // cancels ctx with errApplying
+			return nil, ctx.Err()
+		}
+	})
+	dp.Store(e.d)
+	close(ready)
+	h := <-held
+	if h == nil {
+		t.Fatal("no session was up")
+	}
+	<-h.done
+	if h.banner == nil || *h.banner {
+		t.Fatalf("banner %v, want false", h.banner)
+	}
+	if n := count(s.Received(), "MCr"); n != 1 {
+		t.Fatalf("MCr sent %d times, want 1", n)
+	}
+
+	img := applyImage()
+	rec := &applyEntry{Apply: Apply{ID: "test", State: ApplyRunning, Action: "apply", Firmware: "3.2"}, old: img, img: gain30()}
+	e.d.ap.mu.Lock()
+	e.d.ap.rec = rec
+	e.d.ap.mu.Unlock()
+	e.d.startRun(&applyRun{e: rec, img: rec.img, prior: img, expectMCu: true, verified: ResultApplied, h: h, l: applyLayout})
+	got := waitApplyEnd(t, e.d)
+	if got.State != ApplyClosed || got.Result != ResultNotApplied || got.Message != msgNotIdle {
+		t.Errorf("state %q, result %q, message %q", got.State, got.Result, got.Message)
+	}
+	noTransfer(t, s)
+}
+
+// A failed record write is tried once more; if that fails too, the
+// message says so, in Apply() and in the status.
+func TestApplyStoreWriteFails(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		fail    func(call int) bool // call 1 is the confirm's write
+		message string
+		stored  string // the state in the store at the end
+	}{
+		{
+			name:    "every write after the confirm",
+			fail:    func(call int) bool { return call > 1 },
+			message: "applied and verified; the record could not be saved",
+			stored:  "running",
+		},
+		{
+			name:    "the first try of each",
+			fail:    func(call int) bool { return call > 1 && call%2 == 0 },
+			message: "applied and verified",
+			stored:  "closed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := applySim(t, sim.Config{})
+			var calls atomic.Int64
+			e := startApply(t, s, nil, func(k *tuning) {
+				k.applyStoreWrite = func(ctx context.Context, write func(context.Context) error) error {
+					if tc.fail(int(calls.Add(1))) {
+						return errors.New("disk full")
+					}
+					return write(ctx)
+				}
+			})
+			got := confirmed(t, e.d, setGain)
+			if got.State != ApplyClosed || got.Result != ResultApplied || got.Message != tc.message {
+				t.Errorf("state %q, result %q, message %q; want closed, applied, %q", got.State, got.Result, got.Message, tc.message)
+			}
+			if st := e.d.Status(); st.Apply == nil || st.Apply.Message != tc.message {
+				t.Errorf("Status().Apply = %+v, want message %q", st.Apply, tc.message)
+			}
+			if n, want := calls.Load(), int64(1+2*len(got.Steps)); n != want {
+				t.Errorf("%d writes, want %d (the confirm's, then two per step)", n, want)
+			}
+			if _, rec := storedApply(t, e.st); rec.State != tc.stored {
+				t.Errorf("stored state %q, want %q", rec.State, tc.stored)
+			}
+		})
+	}
+}
+
+// A confirm whose newest MCm is not whole was not started; it reads so.
+func TestApplyConfirmShortMCm(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{MCmImage: func(img []byte) []byte { return img[:2048] }})
+	e := startApply(t, s, nil)
+	p := planApply(t, e.d, setGain)
+	s.SetImage(applyImage()) // MCm answers through MCmImage from here
+	err := e.d.ConfirmApply(reqCtx(t), p.ID)
+	if !errors.Is(err, ErrApplyNotStarted) || errors.Is(err, ErrApplyInvalid) ||
+		err.Error() != "daemon: the apply was not started: the MCm dump holds 2048 bytes, want 4096; nothing was sent" {
+		t.Errorf("error %v", err)
+	}
+	if n := s.BootloaderConns(); n != 0 {
+		t.Errorf("bootloader connections %d", n)
+	}
+}
+
+// The confirm's wording of a dump that failed on every try.
+func TestConfirmDumpErrText(t *testing.T) {
+	t.Parallel()
+	err := notStartedErr(&dumpError{text: "the MCm dump is damaged: MCm line 3: bad", damaged: true})
+	if want := "daemon: the apply was not started: the MCm dump is damaged: MCm line 3: bad; nothing was sent"; err.Error() != want {
+		t.Errorf("%q, want %q", err, want)
+	}
+	if pe := planDumpErr(&dumpError{text: "the MCu dump is damaged: x", damaged: true}); !errors.Is(pe, ErrApplyInvalid) ||
+		pe.Error() != "daemon: the plan cannot be made: the MCu dump is damaged: x" {
+		t.Errorf("plan: %v", pe)
 	}
 }

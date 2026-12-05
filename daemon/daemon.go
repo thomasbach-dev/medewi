@@ -81,6 +81,9 @@ type tuning struct {
 	// sessionEnding runs as a session's end is derived; tests land a
 	// release there.
 	sessionEnding func()
+	// startReports starts the report stream of a session; tests cancel
+	// the session inside it.
+	startReports func(ctx context.Context, conn *leva.Conn) (<-chan []byte, error)
 	// releaseStoreWrite runs a release store write; tests make it fail.
 	releaseStoreWrite func(ctx context.Context, write func(context.Context) error) error
 	// afterReleaseWrite runs between a release store write and the
@@ -118,6 +121,7 @@ func defaultTuning() tuning {
 		dialTimeout:          time.Minute,
 		dial:                 func(ctx context.Context, addr string) (*leva.Conn, error) { return leva.Dial(ctx, addr) },
 		sessionEnding:        func() {},
+		startReports:         func(ctx context.Context, conn *leva.Conn) (<-chan []byte, error) { return conn.StartReports(ctx) },
 		releaseStoreWrite:    func(ctx context.Context, write func(context.Context) error) error { return write(ctx) },
 		afterReleaseWrite:    func() {},
 		now:                  time.Now,
@@ -390,7 +394,9 @@ func (d *Daemon) session(ctx context.Context) (started bool) {
 			if h.banner == nil { // no banner check ran
 				// Before the reports nothing was sent and the banners
 				// tell; after them no "MC " went out, so none is claimed.
-				b := !reporting && conn.Banners() > 0
+				// An apply goes on only on the banner its own stop saw:
+				// a cancel inside StartReports may leave a stream on.
+				b := !reporting && conn.Banners() > 0 && !applying()
 				h.banner = &b
 			}
 		case ctx.Err() != nil:
@@ -436,7 +442,7 @@ func (d *Daemon) session(ctx context.Context) (started bool) {
 	}
 	d.update(func(s *Status) { s.SpecOK = true })
 
-	reports, err := conn.StartReports(sctx)
+	reports, err := d.tn.startReports(sctx, conn)
 	if err != nil {
 		if sctx.Err() == nil {
 			slog.Warn("starting reports failed", "err", err)

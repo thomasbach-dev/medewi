@@ -22,6 +22,9 @@ import (
 var (
 	ErrPlanStale  = errors.New("daemon: the settings changed since the plan; make a new plan")
 	ErrApplyStore = errors.New("daemon: the apply could not be saved")
+	// ErrApplyNotStarted: the confirm's own checks failed after the plan's
+	// refusals passed (the newest MCm, the edit); nothing was sent.
+	ErrApplyNotStarted = errors.New("daemon: the apply was not started")
 )
 
 // errApplying is the cancel cause of a session ended by an apply.
@@ -105,7 +108,7 @@ func (d *Daemon) confirm(ctx context.Context, conn *leva.Conn, id string) error 
 		return err
 	}
 	if d.cfg.BootloaderAddr == "" {
-		return errors.New("daemon: no bootloader address; set one in medewid's configuration")
+		return errors.New("daemon: no bootloader address; give medewid --bootloader HOST:PORT (or MEDEWID_BOOTLOADER_ADDR)")
 	}
 	l, ok := d.tn.layoutFor(p.Firmware)
 	if !ok {
@@ -113,18 +116,21 @@ func (d *Daemon) confirm(ctx context.Context, conn *leva.Conn, id string) error 
 	}
 	lines, err := d.dumpTwice(ctx, conn, "MCm")
 	if err != nil {
-		return err
+		if ctx.Err() != nil {
+			return err
+		}
+		return notStartedErr(err)
 	}
 	newest := backup.ParseMCm(lines).Image
 	if n := len(newest); n != bootloader.ImageSize {
-		return fmt.Errorf("daemon: the MCm dump holds %d bytes, want %d; try again", n, bootloader.ImageSize)
+		return fmt.Errorf("%w: the MCm dump holds %d bytes, want %d; nothing was sent", ErrApplyNotStarted, n, bootloader.ImageSize)
 	}
 	if c := restore.CompareLayout(p.old, newest, l, true); !c.Identical && !c.OnlyCounters {
 		return ErrPlanStale
 	}
 	img, _, err := edit(l, backup.ParseMCu(p.mcu), newest, p.sets)
 	if err != nil {
-		return err
+		return notStartedErr(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err // the caller gave up: nothing is stored
@@ -175,6 +181,12 @@ func (d *Daemon) confirm(ctx context.Context, conn *leva.Conn, id string) error 
 	return nil
 }
 
+// notStartedErr words a confirm's own failure after the plan's refusals
+// passed: the apply was not started and nothing was sent.
+func notStartedErr(err error) error {
+	return fmt.Errorf("%w: %w; nothing was sent", ErrApplyNotStarted, err)
+}
+
 // hold sets the apply's hold and ends the running session with the
 // cause errApplying. From here the worker runs no request, no session
 // starts and the reconnect loop does not dial, until unhold. It returns
@@ -223,7 +235,7 @@ func (d *Daemon) runApply(a *applyRun) {
 	if !banner || ctx.Err() != nil {
 		d.unhold()
 		msg := msgNotIdle
-		if banner {
+		if ctx.Err() != nil { // a stop ended the session: its banner says nothing
 			msg = "not applied: nothing was sent (medewid stopped)"
 		}
 		d.applyEnd(a, ApplyClosed, ResultNotApplied, msg)
@@ -338,10 +350,14 @@ func partial(err error) (reason, advice string) {
 	if !errors.As(err, &te) {
 		return fmt.Sprintf("partly written: the transfer was cut (%v)", err), ""
 	}
-	if errors.Is(err, xmodem.ErrCancelled) {
-		return fmt.Sprintf("partly written: the bootloader refused the image after block %d of %d", te.Acked, te.Blocks), "rollback"
+	where := fmt.Sprintf("after block %d of %d", te.Acked, te.Blocks)
+	if te.Acked == 0 {
+		where = "before the first block was acknowledged"
 	}
-	return fmt.Sprintf("partly written: the transfer was cut after block %d of %d", te.Acked, te.Blocks), ""
+	if errors.Is(err, xmodem.ErrCancelled) {
+		return "partly written: the bootloader refused the image " + where, "rollback"
+	}
+	return "partly written: the transfer was cut " + where, ""
 }
 
 // waitBack waits until a session reports again, at most tuning.backWait
@@ -399,7 +415,10 @@ func (d *Daemon) powerBack(ctx context.Context, a *applyRun) {
 }
 
 // readImage takes MCm on the worker, up to dumpTries times, and returns
-// the image of the first whole dump of bootloader.ImageSize bytes.
+// the image of the first whole dump of bootloader.ImageSize bytes. An
+// error of the worker itself (Run's end, the caller's ctx) ends it at
+// once, without the second try: then no request can run at all, and the
+// record stays running for the start-up to finish.
 func (d *Daemon) readImage(ctx context.Context) ([]byte, error) {
 	var (
 		img  []byte
@@ -489,9 +508,10 @@ func (d *Daemon) checkMCu(ctx context.Context, a *applyRun, img []byte) {
 
 // mcuFindings compares the MCu after the transfer with the plan's: a
 // finding for a changed path whose value the MCu does not show (the
-// layout's cross-check of the new MCu and img, or no change seen at a
-// compared entry), and one for each other setting that differs. Each
-// names path, asked and shown; one per path.
+// layout's cross-check of the new MCu and img, or a value other than the
+// plan's New, whether or not the entry is compared), and one for each
+// other setting that differs. Each names path, asked and shown; one per
+// path.
 func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.MCu, img []byte) []string {
 	changed := map[string]ApplyChange{}
 	for _, c := range changes {
@@ -520,24 +540,14 @@ func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.M
 			}
 		}
 	}
-	rows := map[string]bool{}
-	for _, c := range backup.Diff(&backup.Backup{MCu: before}, &backup.Backup{MCu: after}, l, true) {
-		if c.Section != "setting" {
-			continue
-		}
-		rows[c.Key] = true
-		if _, ok := changed[c.Key]; !ok {
-			add(c.Key, fmt.Sprintf("%s: asked no change (%s), shown %s", c.Key, c.A, c.B))
+	for _, c := range changes {
+		if !c.AlreadySet && shown(c.Path) != strings.TrimSpace(c.New) {
+			add(c.Path, fmt.Sprintf("%s: asked %s, shown %s", c.Path, c.New, shown(c.Path)))
 		}
 	}
-	for _, c := range changes {
-		if c.AlreadySet || rows[c.Path] {
-			continue
-		}
-		for _, e := range l.At(img) {
-			if e.MCuPath == c.Path && e.Compare {
-				add(c.Path, fmt.Sprintf("%s: asked %s, shown %s", c.Path, c.New, shown(c.Path)))
-			}
+	for _, c := range backup.Diff(&backup.Backup{MCu: before}, &backup.Backup{MCu: after}, l, true) {
+		if _, ok := changed[c.Key]; !ok && c.Section == "setting" {
+			add(c.Key, fmt.Sprintf("%s: asked no change (%s), shown %s", c.Key, c.A, c.B))
 		}
 	}
 	return out
@@ -561,22 +571,47 @@ func (d *Daemon) applyEnd(a *applyRun, state ApplyState, result, message string)
 	})
 }
 
+// msgUnsaved is added to the record's message while its last write
+// failed.
+const msgUnsaved = "the record could not be saved"
+
 // applyUpdate changes a copy of the record with fn, stores the copy and
 // only then makes it the record and shows it: what Apply() and the
-// status show is never ahead of the store. A failed write is logged; the
-// run goes on. Only the run's goroutine changes a running record.
+// status show is never ahead of a write that worked. A failed write is
+// tried once more; if it fails again it is logged, the message says
+// msgUnsaved (in the record and Status.Apply), and the run goes on. Only
+// the run's goroutine changes a running record.
 func (d *Daemon) applyUpdate(a *applyRun, fn func(*Apply)) {
 	d.ap.mu.Lock()
 	next := a.e.clone()
 	d.ap.mu.Unlock()
 	fn(&next)
-	if err := d.saveApply(a.e, next); err != nil {
-		slog.Error("storing the apply record", "id", next.ID, "err", err)
+	next.Message = withUnsaved(next.Message, false)
+	err := d.saveApply(a.e, next)
+	if err != nil {
+		slog.Warn("storing the apply record failed; trying once more", "id", next.ID, "err", err)
+		err = d.saveApply(a.e, next)
+	}
+	if err != nil {
+		slog.Error("the apply record could not be saved; the store is behind", "id", next.ID, "state", next.State, "err", err)
+		next.Message = withUnsaved(next.Message, true)
 	}
 	d.ap.mu.Lock()
 	a.e.Apply = next
 	d.ap.mu.Unlock()
 	d.showApply(a.e)
+}
+
+// withUnsaved returns msg with msgUnsaved at its end (on) or without it.
+func withUnsaved(msg string, on bool) string {
+	msg = strings.TrimSuffix(strings.TrimSuffix(msg, msgUnsaved), "; ")
+	switch {
+	case !on:
+		return msg
+	case msg == "":
+		return msgUnsaved
+	}
+	return msg + "; " + msgUnsaved
 }
 
 // saveApply writes e's record with x as its Apply, bounded by

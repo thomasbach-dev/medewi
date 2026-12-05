@@ -281,10 +281,10 @@ const dumpTries = 2
 // bootloader.ImageSize bytes is ErrApplyInvalid with the first problem.
 func (d *Daemon) takeBackup(ctx context.Context, conn *leva.Conn, l backup.Layout) (mcu, mcm []string, b *backup.Backup, err error) {
 	if mcu, err = d.dumpTwice(ctx, conn, "MCu"); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, planDumpErr(err)
 	}
 	if mcm, err = d.dumpTwice(ctx, conn, "MCm"); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, planDumpErr(err)
 	}
 	b = &backup.Backup{MCu: backup.ParseMCu(mcu), MCm: backup.ParseMCm(mcm)}
 	if ps := b.Problems(l, true); len(ps) > 0 {
@@ -296,8 +296,34 @@ func (d *Daemon) takeBackup(ctx context.Context, conn *leva.Conn, l backup.Layou
 	return mcu, mcm, b, nil
 }
 
+// dumpError is a dump that failed on every try. Its text is the reason
+// only ("the MCu dump is damaged: …"); the caller words the refusal.
+type dumpError struct {
+	text    string
+	damaged bool  // the reply came, with a problem
+	err     error // the command's error, if it failed
+}
+
+func (e *dumpError) Error() string { return e.text }
+
+func (e *dumpError) Unwrap() error { return e.err }
+
+// planDumpErr words a failed dump of a plan: a damaged one is
+// ErrApplyInvalid, a failed command a plain error.
+func planDumpErr(err error) error {
+	var de *dumpError
+	switch {
+	case !errors.As(err, &de):
+		return err // ctx's error
+	case de.damaged:
+		return fmt.Errorf("%w: %w", ErrApplyInvalid, err)
+	}
+	return fmt.Errorf("daemon: %w", err)
+}
+
 // dumpTwice runs cmd with the dump timings until its reply has no
-// problem, at most dumpTries times. The lines are as the machine sent them.
+// problem, at most dumpTries times. The lines are as the machine sent
+// them. A failure is a *dumpError, or ctx's error.
 func (d *Daemon) dumpTwice(ctx context.Context, conn *leva.Conn, cmd string) ([]string, error) {
 	var last error
 	for try := 1; try <= dumpTries; try++ {
@@ -306,9 +332,9 @@ func (d *Daemon) dumpTwice(ctx context.Context, conn *leva.Conn, cmd string) ([]
 			return nil, ctx.Err()
 		}
 		if err != nil {
-			last = fmt.Errorf("daemon: %s dump: %w", cmd, err)
+			last = &dumpError{text: fmt.Sprintf("the %s dump failed: %v", cmd, err), err: err}
 		} else if ps := backup.CheckDump(cmd, lines); len(ps) > 0 {
-			last = fmt.Errorf("%w: the %s dump is damaged: %s", ErrApplyInvalid, cmd, problemText(ps[0]))
+			last = &dumpError{text: fmt.Sprintf("the %s dump is damaged: %s", cmd, problemText(ps[0])), damaged: true}
 		} else {
 			return lines, nil
 		}

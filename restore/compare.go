@@ -30,8 +30,11 @@ func Compare(sent, read []byte, firmware string) Comparison {
 }
 
 // CompareLayout is Compare with the layout given. OnlyCounters is true
-// only when there is at least one row and every row is a counter: images
-// of unequal length give no rows and are never "only counters".
+// only when there is at least one row and every row is a counter. The
+// "at least one row" is a guard: backup.Diff gives a row for every
+// difference today (also "only in A/B" rows for images of unequal
+// length), but images that differ must never pass as "only counters"
+// should a difference ever yield no row.
 func CompareLayout(sent, read []byte, l backup.Layout, haveLayout bool) Comparison {
 	if bytes.Equal(sent, read) {
 		return Comparison{Identical: true}

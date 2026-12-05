@@ -118,8 +118,9 @@ func TestCompare(t *testing.T) {
 	}
 }
 
-// Images of unequal length give no EEPROM rows: that is not "only
-// counters".
+// A guard: images of unequal length are never "only counters". (backup.Diff
+// gives them "only in A" rows today, so this held before the "at least
+// one row" rule too; it keeps the rule's intent tested.)
 func TestCompareUnequalLength(t *testing.T) {
 	sent := stateImage(0x0021)
 	got := Compare(sent, sent[:2048], "3.2")
