@@ -236,6 +236,11 @@ func (a *api) reclaim(w http.ResponseWriter, r *http.Request) {
 // statusFor maps a daemon refusal or failure to its HTTP status.
 func statusFor(err error) int {
 	switch {
+	case errors.Is(err, ErrApplyNotStarted):
+		// First: a confirm's own check failed on a request that was fine
+		// (the machine changed), so it is a conflict even when it wraps
+		// ErrApplyInvalid ("fix your input" would mislead).
+		return http.StatusConflict
 	case errors.Is(err, ErrInvalidPower), errors.Is(err, ErrInvalidMark), errors.Is(err, ErrInvalidRelease),
 		errors.Is(err, ErrApplyInvalid):
 		return http.StatusBadRequest
@@ -244,7 +249,7 @@ func statusFor(err error) int {
 	case errors.Is(err, ErrBrewOpen), errors.Is(err, ErrSpecMismatch), errors.Is(err, ErrNoRawLog), errors.Is(err, ErrReleased),
 		errors.Is(err, ErrColdMode), errors.Is(err, ErrPowerUnknown),
 		errors.Is(err, ErrApplyRunning), errors.Is(err, ErrApplyOpen), errors.Is(err, ErrProgramRunning),
-		errors.Is(err, ErrPlanStale), errors.Is(err, ErrNoLayout):
+		errors.Is(err, ErrPlanStale), errors.Is(err, ErrNoLayout), errors.Is(err, ErrNoBootloader):
 		return http.StatusConflict
 	case errors.Is(err, ErrDisconnected):
 		return http.StatusServiceUnavailable
@@ -254,9 +259,6 @@ func statusFor(err error) int {
 		return http.StatusBadGateway
 	case errors.Is(err, ErrApplyStore):
 		return http.StatusInternalServerError
-	case errors.Is(err, ErrApplyNotStarted):
-		// Last: it wraps the reason, and a more specific one above wins.
-		return http.StatusConflict
 	}
 	return http.StatusInternalServerError
 }

@@ -122,7 +122,7 @@ func TestAPIApplyPlanBody(t *testing.T) {
 		for name, body := range map[string]string{
 			"a number":        `{"Alpha/Gain": 30}`,
 			"a nested object": `{"Alpha/Gain": {"v": "30"}}`,
-			"a null array":    `{"Alpha/Gain": ["30"]}`,
+			"an array value":  `{"Alpha/Gain": ["30"]}`,
 			"the old form":    `{"set": [{"path": "Alpha/Gain", "value": "30"}]}`,
 			"an array":        `[]`,
 			"not JSON":        `Alpha/Gain=30`,
@@ -378,8 +378,9 @@ func TestAPIApplyStatusCodes(t *testing.T) {
 		{"ErrPlanStale", ErrPlanStale, 409},
 		{"ErrNoLayout", wrap(ErrNoLayout), 409},
 		{"ErrApplyNotStarted", wrap(ErrApplyNotStarted), 409},
-		{"not started, for a damaged set", fmt.Errorf("%w: %w", ErrApplyNotStarted, ErrApplyInvalid), 400},
-		{"not started, disconnected", fmt.Errorf("%w: %w", ErrApplyNotStarted, ErrDisconnected), 503},
+		{"not started, for a damaged set", fmt.Errorf("%w: %w", ErrApplyNotStarted, ErrApplyInvalid), 409},
+		{"not started, disconnected", fmt.Errorf("%w: %w", ErrApplyNotStarted, ErrDisconnected), 409},
+		{"ErrNoBootloader", ErrNoBootloader, 409},
 		{"ErrApplyStore", fmt.Errorf("%w: %w", ErrApplyStore, errors.New("disk full")), 500},
 		{"ErrBrewOpen", ErrBrewOpen, 409},
 		{"ErrReleased", ErrReleased, 409},
@@ -479,4 +480,39 @@ func TestEditOrder(t *testing.T) {
 	if want := []string{"Alpha/Level", "Alpha/Gain", "Alpha/Temp"}; !slices.Equal(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
+}
+
+// A 202 means the apply is stored and started.
+func TestAPIApplyAcceptedMeansStarted(t *testing.T) {
+	t.Parallel()
+	_, h, _ := applyAPI(t)
+	p := apiPlan(t, h, `{"Alpha/Gain": "30"}`)
+	if rec := apiDo(t, h, "POST", "/api/apply/"+p.ID+"/confirm", `{}`); rec.Code != 202 {
+		t.Fatalf("confirm: code %d, body %s", rec.Code, rec.Body)
+	}
+	rec := apiDo(t, h, "GET", "/api/apply", "")
+	got := decode[planWire](t, rec)
+	if rec.Code != 200 || got.ID != p.ID || (got.State != "running" && got.State != "closed") {
+		t.Errorf("right after the 202: code %d, state %q", rec.Code, got.State)
+	}
+}
+
+func TestAPIApplyWrongIDWhileOpen(t *testing.T) {
+	t.Parallel()
+	o := openApply(t, sim.Config{})
+	h := NewHandler(o.d, nil)
+	for path, want := range map[string]int{
+		"/api/apply/zzzzzz/retry":    404,
+		"/api/apply/zzzzzz/rollback": 404,
+		"/api/apply/zzzzzz/confirm":  409,
+	} {
+		rec := apiDo(t, h, "POST", path, `{}`)
+		if rec.Code != want {
+			t.Errorf("%s: code %d, want %d", path, rec.Code, want)
+		}
+		if strings.Contains(rec.Body.String(), o.id) {
+			t.Errorf("%s: the answer names the open apply's id: %s", path, rec.Body)
+		}
+	}
+	stillOpen(t, o.applyEnv, o.id)
 }

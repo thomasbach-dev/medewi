@@ -30,8 +30,8 @@ var (
 // errApplying is the cancel cause of a session ended by an apply.
 var errApplying = errors.New("daemon: session ended by an apply")
 
-// errNoBootloader refuses a transfer without a bootloader address.
-var errNoBootloader = errors.New("daemon: no bootloader address; give medewid --bootloader HOST:PORT (or MEDEWID_BOOTLOADER_ADDR)")
+// ErrNoBootloader refuses a transfer without a bootloader address.
+var ErrNoBootloader = errors.New("daemon: no bootloader address; give medewid --bootloader HOST:PORT (or MEDEWID_BOOTLOADER_ADDR)")
 
 // The closing lines of an apply, for people.
 const (
@@ -148,7 +148,7 @@ func (d *Daemon) confirm(ctx context.Context, conn *leva.Conn, id string) error 
 		return err
 	}
 	if d.cfg.BootloaderAddr == "" {
-		return errNoBootloader
+		return ErrNoBootloader
 	}
 	l, ok := d.tn.layoutFor(p.Firmware)
 	if !ok {

@@ -71,7 +71,7 @@ func (d *Daemon) resend(ctx context.Context, conn *leva.Conn, id string, rollbac
 		return err
 	}
 	if d.cfg.BootloaderAddr == "" {
-		return errNoBootloader
+		return ErrNoBootloader
 	}
 	l, ok := d.tn.layoutFor(e.Firmware)
 	if !ok {
