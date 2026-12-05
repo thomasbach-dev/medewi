@@ -469,6 +469,9 @@ An apply is open when a restore started and its result is not
 `MCm` read back differs, or the machine did not come back within 3
 minutes. The machine may hold the old image, the new one, or a mix. A
 mix can mean factory defaults. medewid never restores by itself.
+Meanwhile it keeps dialling port 23. It sends nothing there until it
+sees a banner or a report stream, so a bootloader still up gets no keys
+from it (`docs/machine-behaviour.md`, "Connection").
 
 What you see:
 

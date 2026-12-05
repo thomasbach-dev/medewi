@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -422,5 +423,89 @@ func TestDefaultMaxBackoff(t *testing.T) {
 	t.Parallel()
 	if got := New(Config{}).cfg.BackoffMax; got != 10*time.Second {
 		t.Errorf("default BackoffMax = %v, want 10s", got)
+	}
+}
+
+func TestDefaultReadyTimeout(t *testing.T) {
+	t.Parallel()
+	if got := defaultTuning().readyTimeout; got != 10*time.Second {
+		t.Errorf("default readyTimeout = %v, want 10s", got)
+	}
+}
+
+// With no banner, the daemon stops a possibly running stream only when
+// the connection showed stream lines. A silent port 23, or one that shows
+// other text (a bootloader left up by a cut transfer shares the serial
+// line), gets no byte: each would press a bootloader menu key.
+func TestReconnectBlindStop(t *testing.T) {
+	t.Parallel()
+	report := string(line('-', "PID", 93, 93, 0, -1, 0, 0)) + "\r\n"
+	for _, tc := range []struct {
+		name string
+		// serve plays the machine on the first connection; later ones
+		// stay silent.
+		serve func(c net.Conn)
+		want  string // the bytes the daemon wrote on the first connection
+	}{
+		{"silent", func(net.Conn) {}, ""},
+		{"other text", func(c net.Conn) {
+			_, _ = io.WriteString(c, "\r\nboot menu v1\r\ne - write eeprom\r\nr - reset\r\n")
+		}, ""},
+		{"stream without banner", func(c net.Conn) {
+			for {
+				if _, err := io.WriteString(c, report); err != nil {
+					return
+				}
+				time.Sleep(20 * time.Millisecond) // the stream's pace
+			}
+		}, "MC \r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = l.Close() })
+			var accepted atomic.Int64
+			go func() {
+				for {
+					c, err := l.Accept()
+					if err != nil {
+						return
+					}
+					t.Cleanup(func() { _ = c.Close() })
+					if accepted.Add(1) == 1 {
+						go tc.serve(c)
+					}
+				}
+			}()
+			var (
+				out      wireLog
+				dials    atomic.Int64
+				atRedial atomic.Value // the bytes written when the second dial began
+			)
+			_, stop := runDaemon(t, daemonConfig(l.Addr().String(), openStore(t)), func(k *tuning) {
+				k.readyTimeout = 200 * time.Millisecond
+				k.dial = func(ctx context.Context, addr string) (*leva.Conn, error) {
+					if dials.Add(1) == 2 {
+						out.mu.Lock()
+						atRedial.Store(string(out.buf))
+						out.mu.Unlock()
+					}
+					var nd net.Dialer
+					nc, err := nd.DialContext(ctx, "tcp", addr)
+					if err != nil {
+						return nil, err
+					}
+					return leva.NewConn(&countingConn{Conn: nc, log: &out}), nil
+				}
+			})
+			waitFor(t, "a second dial", func() bool { return atRedial.Load() != nil })
+			stop()
+			if got := atRedial.Load().(string); got != tc.want {
+				t.Errorf("first connection got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

@@ -44,7 +44,6 @@ const (
 	defaultMaxBackoff = 10 * time.Second
 	defaultDisplayFor = 500 * time.Millisecond
 
-	readyTimeout = 10 * time.Second       // bound on WaitReady per attempt
 	stopTimeout  = 2 * time.Second        // bound on the final "MC "
 	storeTimeout = 5 * time.Second        // bound on each store call
 	mcqIdleGap   = 300 * time.Millisecond // MC? reply collection gap
@@ -60,6 +59,8 @@ type tuning struct {
 	// first-line timeout).
 	mcqTries   int
 	mcqSpacing time.Duration
+	// readyTimeout bounds WaitReady per connection attempt.
+	readyTimeout time.Duration
 	// reportStallTimeout ends a session whose report stream has gone
 	// silent: the stream runs ~4/s in every power state, so silence means a
 	// dead link, a power-cycled machine or another client's "MC " (stream
@@ -112,6 +113,7 @@ func defaultTuning() tuning {
 	return tuning{
 		mcqTries:             3,
 		mcqSpacing:           2 * time.Second,
+		readyTimeout:         10 * time.Second,
 		reportStallTimeout:   10 * time.Second,
 		verifyTimeout:        10 * time.Second,
 		verifyPoll:           250 * time.Millisecond,
@@ -418,7 +420,7 @@ func (d *Daemon) session(ctx context.Context) (started bool) {
 		d.disconnected(ctx, conn, cut)
 	}()
 
-	rctx, rcancel := context.WithTimeout(sctx, readyTimeout)
+	rctx, rcancel := context.WithTimeout(sctx, d.tn.readyTimeout)
 	err = leva.WaitReady(rctx, conn, d.cfg.Settle)
 	rcancel()
 	switch {
@@ -426,8 +428,15 @@ func (d *Daemon) session(ctx context.Context) (started bool) {
 		return false
 	case errors.Is(err, context.DeadlineExceeded):
 		// Banners are silent while reporting: the stream may still be on
-		// from a daemon killed without "MC ".
-		slog.Warn("machine not ready; stopping a possibly running stream and reconnecting")
+		// from a daemon killed without "MC ". But a bootloader left up by
+		// a cut transfer shares the serial line and shows no banner
+		// either: there each byte presses a menu key. So "MC " goes out
+		// only when this connection saw report records or display frames.
+		if conn.StreamLines() == 0 {
+			slog.Warn("machine not ready: no banner and no stream: sending nothing; reconnecting")
+			return false
+		}
+		slog.Warn("machine not ready: no banner, but a stream: stopping it and reconnecting")
 		d.stopReports(sctx, conn)
 		return false
 	case err != nil:
