@@ -471,10 +471,10 @@ func runApplyDaemon(t *testing.T, srv *sim.Server, cfgFn func(*Config), tune ...
 		cfg.BootloaderAddr = a.String()
 	}
 	if cfgFn != nil {
-		cfgFn(&cfg)
+		cfgFn(&cfg) // may give a store of its own
 	}
 	d, stop := runDaemon(t, cfg, append([]func(*tuning){base}, tune...)...)
-	return applyEnv{d: d, clk: clk, st: st, stop: stop}
+	return applyEnv{d: d, clk: clk, st: cfg.Store, stop: stop}
 }
 
 // lockedBuffer is an io.Writer safe for concurrent slog use.

@@ -52,7 +52,7 @@ type Apply struct {
 	Action   string // "apply", "retry", "rollback"; "" for a plan
 	Firmware string
 	Changes  []ApplyChange
-	Power    PowerState // when the plan was made; a record: at the confirm
+	Power    PowerState // when the plan was made; a record: at the confirm, retry or rollback
 	Blind    bool       // no LCD frame younger than 30 s
 	Expires  time.Time  // planned only
 	Steps    []ApplyStep
@@ -160,12 +160,9 @@ func (d *Daemon) PlanApply(ctx context.Context, sets []ApplySet) (Apply, error) 
 	return p.clone(), nil
 }
 
-// plan runs on the worker: the refusals, the backup, the edit.
+// plan runs on the worker: the refusals, the backup, the edit. An open
+// apply is refused first, whatever the connection.
 func (d *Daemon) plan(ctx context.Context, conn *leva.Conn, sets []ApplySet) (*applyEntry, error) {
-	st := d.Status()
-	if err := d.refuseApply(conn, st); err != nil {
-		return nil, err
-	}
 	d.ap.mu.Lock()
 	rec := d.ap.rec
 	var state ApplyState
@@ -178,6 +175,10 @@ func (d *Daemon) plan(ctx context.Context, conn *leva.Conn, sets []ApplySet) (*a
 		return nil, ErrApplyRunning
 	case ApplyOpen:
 		return nil, ErrApplyOpen
+	}
+	st := d.Status()
+	if err := d.refuseApply(conn, st); err != nil {
+		return nil, err
 	}
 	l, ok := d.tn.layoutFor(st.Firmware)
 	if !ok {

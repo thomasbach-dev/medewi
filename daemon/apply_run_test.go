@@ -1136,6 +1136,9 @@ func TestApplyCancelInStartReports(t *testing.T) {
 	if h.banner == nil || *h.banner {
 		t.Fatalf("banner %v, want false", h.banner)
 	}
+	// StartReports returns once MCr is written; the sim reads it on its
+	// own goroutine.
+	waitFor(t, "the sim to read MCr", func() bool { return count(s.Received(), "MCr") > 0 })
 	if n := count(s.Received(), "MCr"); n != 1 {
 		t.Fatalf("MCr sent %d times, want 1", n)
 	}
@@ -1160,20 +1163,37 @@ func TestApplyStoreWriteFails(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		fail    func(call int) bool // call 1 is the confirm's write
+		result  string
 		message string
 		stored  string // the state in the store at the end
+		boot    int    // bootloader connections
+		writes  int64  // store writes; 0: the confirm's, then two per step
 	}{
 		{
+			// The step before the transfer is not stored: nothing is
+			// sent, and the store keeps "running" without that step,
+			// which the start-up reads as "nothing was sent".
 			name:    "every write after the confirm",
 			fail:    func(call int) bool { return call > 1 },
-			message: "applied and verified; the record could not be saved",
+			result:  ResultNotApplied,
+			message: msgNotSaved + "; the record could not be saved",
 			stored:  "running",
+		},
+		{
+			name:    "the step before the transfer",
+			fail:    func(call int) bool { return call == 2 || call == 3 },
+			result:  ResultNotApplied,
+			message: msgNotSaved,
+			stored:  "closed",
+			writes:  4, // the confirm's, two for the step, one for the end
 		},
 		{
 			name:    "the first try of each",
 			fail:    func(call int) bool { return call > 1 && call%2 == 0 },
+			result:  ResultApplied,
 			message: "applied and verified",
 			stored:  "closed",
+			boot:    1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1189,14 +1209,21 @@ func TestApplyStoreWriteFails(t *testing.T) {
 				}
 			})
 			got := confirmed(t, e.d, setGain)
-			if got.State != ApplyClosed || got.Result != ResultApplied || got.Message != tc.message {
-				t.Errorf("state %q, result %q, message %q; want closed, applied, %q", got.State, got.Result, got.Message, tc.message)
+			if got.State != ApplyClosed || got.Result != tc.result || got.Message != tc.message {
+				t.Errorf("state %q, result %q, message %q; want closed, %q, %q", got.State, got.Result, got.Message, tc.result, tc.message)
 			}
 			if st := e.d.Status(); st.Apply == nil || st.Apply.Message != tc.message {
 				t.Errorf("Status().Apply = %+v, want message %q", st.Apply, tc.message)
 			}
-			if n, want := calls.Load(), int64(1+2*len(got.Steps)); n != want {
-				t.Errorf("%d writes, want %d (the confirm's, then two per step)", n, want)
+			want := tc.writes
+			if want == 0 {
+				want = int64(1 + 2*len(got.Steps))
+			}
+			if n := calls.Load(); n != want {
+				t.Errorf("%d writes, want %d", n, want)
+			}
+			if n := s.BootloaderConns(); n != tc.boot {
+				t.Errorf("bootloader connections %d, want %d", n, tc.boot)
 			}
 			if _, rec := storedApply(t, e.st); rec.State != tc.stored {
 				t.Errorf("stored state %q, want %q", rec.State, tc.stored)

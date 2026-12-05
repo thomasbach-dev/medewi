@@ -241,14 +241,15 @@ func New(cfg Config) *Daemon {
 	}
 }
 
-// Run closes brews left open by a crash, reads the persisted release, then
-// connects and reconnects until ctx is done, waiting out any release before
-// each dial. Before returning it stops the report stream (bounded by 2 s),
-// closes the connection, stores any brew Recorder.Abort returns and waits
-// for running event hooks. Store errors are logged, never fatal, with one
-// exception: Run fails when it cannot read the release (it never dials
-// while the release state is unknown), and on a config without Spec or
-// Store.
+// Run closes brews left open by a crash, reads the persisted release and
+// the apply record (see loadApply), then connects and reconnects until
+// ctx is done, waiting out any release before each dial. Before
+// returning it stops the report stream (bounded by 2 s), closes the
+// connection, stores any brew Recorder.Abort returns and waits for
+// running event hooks. Store errors are logged, never fatal, with one
+// exception: Run fails when it cannot read the release or the apply
+// record (it never dials while either is unknown), and on a config
+// without Spec or Store.
 func (d *Daemon) Run(ctx context.Context) error {
 	if d.cfg.Spec == nil || d.cfg.Store == nil {
 		close(d.workerDone) // requests fail instead of waiting for a worker
@@ -275,6 +276,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.update(func(s *Status) { s.ReleasedUntil = &until })
 	}
 	d.releaseMu.Unlock()
+	// The apply record: an open one stays open; a running one is picked
+	// up once the first session reports. Nothing goes to the bootloader.
+	sctx, cancel = storeCtx(ctx)
+	resume, err := d.loadApply(sctx)
+	cancel()
+	if err != nil {
+		close(d.workerDone)
+		return fmt.Errorf("daemon: reading the apply record: %w", err)
+	}
 	d.runCtx = ctx
 	// Deferred before the worker's end, so it runs after it: no apply can
 	// start once the worker is gone. A transfer is not cut by ctx; Run
@@ -282,6 +292,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	defer d.applyWG.Wait()
 	go d.worker(ctx)
 	defer func() { <-d.workerDone }()
+	if resume != nil {
+		d.startResume(resume)
+	}
 	d.refreshLastBrew(ctx)
 	d.checkFields()
 

@@ -30,6 +30,9 @@ var (
 // errApplying is the cancel cause of a session ended by an apply.
 var errApplying = errors.New("daemon: session ended by an apply")
 
+// errNoBootloader refuses a transfer without a bootloader address.
+var errNoBootloader = errors.New("daemon: no bootloader address; give medewid --bootloader HOST:PORT (or MEDEWID_BOOTLOADER_ADDR)")
+
 // The closing lines of an apply, for people.
 const (
 	msgApplied        = "applied and verified"
@@ -38,15 +41,46 @@ const (
 	msgRolledBack     = "rolled back and verified"
 	msgNotIdle        = "not applied: nothing was sent (the machine did not go idle)"
 	msgResetUnchanged = "not applied: the controller was reset, the settings are unchanged"
+	msgStopped        = "not applied: nothing was sent (medewid stopped)"
+	msgNotSaved       = "not applied: nothing was sent (the record could not be saved before the transfer)"
 )
+
+// stepEntering is the step stored before the first byte goes to the
+// bootloader. A record left running without it sent nothing.
+const stepEntering = "session ended, entering the bootloader"
 
 // applyDoc is the record's Doc in the store: the Apply and what the
 // record keeps beside it (the images are columns of their own).
 type applyDoc struct {
 	Apply Apply
 	Sets  []ApplySet
-	MCu   []string
-	MCm   []string
+	MCu   rawLines
+	MCm   rawLines
+}
+
+// rawLines are dump lines as the machine sent them. In JSON each line is
+// its bytes (base64): as a string, the MCu's Latin-1 bytes (the degree
+// sign) would turn into U+FFFD.
+type rawLines []string
+
+func (r rawLines) MarshalJSON() ([]byte, error) {
+	b := make([][]byte, len(r))
+	for i, l := range r {
+		b[i] = []byte(l)
+	}
+	return json.Marshal(b)
+}
+
+func (r *rawLines) UnmarshalJSON(p []byte) error {
+	var b [][]byte
+	if err := json.Unmarshal(p, &b); err != nil {
+		return err
+	}
+	*r = make(rawLines, len(b))
+	for i, l := range b {
+		(*r)[i] = string(l)
+	}
+	return nil
 }
 
 // applyRun is one transfer and the checks after it: an apply, and in
@@ -108,7 +142,7 @@ func (d *Daemon) confirm(ctx context.Context, conn *leva.Conn, id string) error 
 		return err
 	}
 	if d.cfg.BootloaderAddr == "" {
-		return errors.New("daemon: no bootloader address; give medewid --bootloader HOST:PORT (or MEDEWID_BOOTLOADER_ADDR)")
+		return errNoBootloader
 	}
 	l, ok := d.tn.layoutFor(p.Firmware)
 	if !ok {
@@ -163,10 +197,10 @@ func (d *Daemon) confirm(ctx context.Context, conn *leva.Conn, id string) error 
 	if err := d.saveApply(e, e.Apply); err != nil {
 		return fmt.Errorf("%w: %w", ErrApplyStore, err)
 	}
+	d.showApply(e.Apply)
 	d.ap.mu.Lock()
 	d.ap.plan, d.ap.rec = nil, e
 	d.ap.mu.Unlock()
-	d.showApply(e)
 	slog.Info("apply confirmed", "id", e.ID, "changes", len(e.Changes), "power", e.Power)
 	d.startRun(&applyRun{
 		e:         e,
@@ -236,12 +270,18 @@ func (d *Daemon) runApply(a *applyRun) {
 		d.unhold()
 		msg := msgNotIdle
 		if ctx.Err() != nil { // a stop ended the session: its banner says nothing
-			msg = "not applied: nothing was sent (medewid stopped)"
+			msg = msgStopped
 		}
 		d.applyEnd(a, ApplyClosed, ResultNotApplied, msg)
 		return
 	}
-	d.applyStep(a, "session ended, entering the bootloader")
+	// The start-up reads a running record without this step as "nothing
+	// was sent": without it in the store, nothing is sent.
+	if err := d.stepSaved(a, stepEntering); err != nil {
+		d.unhold()
+		d.applyEnd(a, ApplyClosed, ResultNotApplied, msgNotSaved)
+		return
+	}
 	// Not cut by Run's end: a stop waits for the session (SessionLimit).
 	res := restore.Send(context.WithoutCancel(ctx), d.cfg.BootloaderAddr, a.img, a.e.Firmware, d.tn.restoreOpts)
 	if res.Outcome == bootloader.Sent {
@@ -269,6 +309,16 @@ func (d *Daemon) runApply(a *applyRun) {
 	}
 	start := d.tn.now()
 	d.unhold()
+	d.afterTransfer(ctx, a, start, expect, what, res.Outcome == bootloader.ResetOnly)
+}
+
+// afterTransfer waits for the machine (at most tuning.backWait from
+// start), puts the power back, reads MCm, compares it with expect (nil:
+// not known, the record stays open) and, if it is good, closes the
+// record: not applied after a reset only, else with the MCu step or
+// a.verified. Anything else leaves the record open. If Run's ctx ends,
+// the record stays running for the start-up.
+func (d *Daemon) afterTransfer(ctx context.Context, a *applyRun, start time.Time, expect []byte, what string, resetOnly bool) {
 	if !d.waitBack(ctx, start) {
 		if ctx.Err() == nil {
 			reason := fmt.Sprintf("the machine did not come back within %v", d.tn.backWait)
@@ -302,7 +352,7 @@ func (d *Daemon) runApply(a *applyRun) {
 		return
 	}
 	switch {
-	case res.Outcome == bootloader.ResetOnly:
+	case resetOnly:
 		d.applyEnd(a, ApplyClosed, ResultNotApplied, msgResetUnchanged)
 	case a.expectMCu:
 		d.checkMCu(ctx, a, img)
@@ -564,10 +614,14 @@ func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.M
 	return out
 }
 
-// applyStep appends a step to the record.
-func (d *Daemon) applyStep(a *applyRun, text string) {
+// applyStep appends a step to the record; a failed write does not stop
+// the run (see applyUpdate).
+func (d *Daemon) applyStep(a *applyRun, text string) { _ = d.stepSaved(a, text) }
+
+// stepSaved is applyStep; the error is the store write's.
+func (d *Daemon) stepSaved(a *applyRun, text string) error {
 	slog.Info("apply", "id", a.e.ID, "step", text)
-	d.applyUpdate(a, func(x *Apply) {
+	return d.updateEntry(a.e, func(x *Apply) {
 		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: text})
 	})
 }
@@ -575,9 +629,17 @@ func (d *Daemon) applyStep(a *applyRun, text string) {
 // applyEnd ends the record in state with result and message; the
 // message is its last step.
 func (d *Daemon) applyEnd(a *applyRun, state ApplyState, result, message string) {
-	slog.Info("apply ended", "id", a.e.ID, "state", state, "result", result, "message", message)
-	d.applyUpdate(a, func(x *Apply) {
+	d.endEntry(a.e, state, result, message)
+}
+
+// endEntry is applyEnd on e.
+func (d *Daemon) endEntry(e *applyEntry, state ApplyState, result, message string) {
+	slog.Info("apply ended", "id", e.ID, "state", state, "result", result, "message", message)
+	_ = d.updateEntry(e, func(x *Apply) {
 		x.State, x.Result, x.Message = state, result, message
+		if state == ApplyClosed {
+			x.Advice = "" // advice is for an open apply
+		}
 		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: message})
 	})
 }
@@ -591,26 +653,39 @@ const msgUnsaved = "the record could not be saved"
 // status show is never ahead of a write that worked. A failed write is
 // tried once more; if it fails again it is logged, the message says
 // msgUnsaved (in the record and Status.Apply), and the run goes on. Only
-// the run's goroutine changes a running record.
-func (d *Daemon) applyUpdate(a *applyRun, fn func(*Apply)) {
+// the run's goroutine changes a running record; an open one changes on
+// the worker only.
+func (d *Daemon) applyUpdate(a *applyRun, fn func(*Apply)) { _ = d.updateEntry(a.e, fn) }
+
+// updateEntry is applyUpdate on e; the error is the write's, nil once
+// it was stored. A change into closed counts the result in
+// medewid_applies_total.
+func (d *Daemon) updateEntry(e *applyEntry, fn func(*Apply)) error {
 	d.ap.mu.Lock()
-	next := a.e.clone()
+	next := e.clone()
 	d.ap.mu.Unlock()
+	was := next.State
 	fn(&next)
 	next.Message = withUnsaved(next.Message, false)
-	err := d.saveApply(a.e, next)
+	err := d.saveApply(e, next)
 	if err != nil {
 		slog.Warn("storing the apply record failed; trying once more", "id", next.ID, "err", err)
-		err = d.saveApply(a.e, next)
+		err = d.saveApply(e, next)
 	}
 	if err != nil {
 		slog.Error("the apply record could not be saved; the store is behind", "id", next.ID, "state", next.State, "err", err)
 		next.Message = withUnsaved(next.Message, true)
 	}
+	// The status and the metrics first, the record last: whoever sees
+	// the record changed in Apply() finds them changed too.
+	if was != ApplyClosed && next.State == ApplyClosed {
+		d.met.applies.WithLabelValues(next.Result).Inc()
+	}
+	d.showApply(next)
 	d.ap.mu.Lock()
-	a.e.Apply = next
+	e.Apply = next
 	d.ap.mu.Unlock()
-	d.showApply(a.e)
+	return err
 }
 
 // withUnsaved returns msg with msgUnsaved at its end (on) or without it.
@@ -650,14 +725,21 @@ func (d *Daemon) saveApply(e *applyEntry, x Apply) error {
 	})
 }
 
-// showApply puts the record into the status: its state and one line, the
-// message or, while running, the last step.
-func (d *Daemon) showApply(e *applyEntry) {
-	d.ap.mu.Lock()
-	as := ApplyStatus{ID: e.ID, State: e.State, Message: e.Message}
-	if as.Message == "" && len(e.Steps) > 0 {
-		as.Message = e.Steps[len(e.Steps)-1].Text
+// showApply puts x into the status: its state and one line, the message
+// or, while running, the last step; and sets medewid_apply_open. Call it
+// before x becomes the record (see updateEntry).
+func (d *Daemon) showApply(x Apply) {
+	as := ApplyStatus{ID: x.ID, State: x.State, Message: x.Message}
+	if as.Message == "" && len(x.Steps) > 0 {
+		as.Message = x.Steps[len(x.Steps)-1].Text
 	}
-	d.ap.mu.Unlock()
 	d.update(func(s *Status) { s.Apply = &as })
+	d.met.applyOpen.Set(b2f(as.State == ApplyOpen))
+}
+
+// applyOpen reports whether the record is open.
+func (d *Daemon) applyOpen() bool {
+	d.ap.mu.Lock()
+	defer d.ap.mu.Unlock()
+	return d.ap.rec != nil && d.ap.rec.State == ApplyOpen
 }

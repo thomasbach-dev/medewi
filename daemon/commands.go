@@ -115,11 +115,14 @@ func (d *Daemon) send(req *request) error {
 }
 
 // refuse runs the checks a request makes before sending anything, in this
-// order: released (ErrReleased), disconnected, (power only) spec mismatch,
-// no report observed yet on this connection (ErrDisconnected), (power only)
-// cold or unrecognised mode, brew open. A dump needs no known power mode.
+// order: (power only) an open apply (ErrApplyOpen), released
+// (ErrReleased), disconnected, (power only) spec mismatch, no report
+// observed yet on this connection (ErrDisconnected), (power only) cold or
+// unrecognised mode, brew open. A dump needs no known power mode.
 func (d *Daemon) refuse(conn *leva.Conn, st Status, power bool) error {
 	switch {
+	case power && d.applyOpen():
+		return ErrApplyOpen
 	case st.ReleasedUntil != nil:
 		return releasedErr(*st.ReleasedUntil)
 	case conn == nil || !st.Connected:
@@ -141,7 +144,8 @@ func (d *Daemon) refuse(conn *leva.Conn, st Status, power bool) error {
 // SetPower switches the machine to want (active, eco or standby) and
 // verifies the switch from the report stream. It returns the observed state,
 // also on failure. It refuses without sending anything on an invalid want
-// (ErrInvalidPower), while released (ErrReleased), when disconnected or before the first report line on
+// (ErrInvalidPower), while an apply is open (ErrApplyOpen) or running
+// (ErrApplyRunning), while released (ErrReleased), when disconnected or before the first report line on
 // this connection (ErrDisconnected), on a spec mismatch (ErrSpecMismatch) or
 // while a brew is open, pumping or coasting (ErrBrewOpen); it succeeds
 // without sending anything when the machine is already in want.
