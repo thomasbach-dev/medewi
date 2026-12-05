@@ -158,8 +158,15 @@ one, a new plan is refused.
 
 ### Plan
 
-`POST /api/apply/plan` with the list of `PATH=VALUE` pairs (may be
-empty).
+`POST /api/apply/plan` with the list of pairs (may be empty). The body
+is JSON, as for every call of the API today, with path and value as
+two fields:
+
+```json
+{"set": [{"path": "Eco/Setpoint", "value": "79"}]}
+```
+
+`medewictl` splits each `--set 'PATH=VALUE'` at the first `=`.
 
 medewid refuses, sending nothing new to the machine, when:
 
@@ -590,6 +597,7 @@ With decision 5 that is the rollback the barista starts.)
   one way) and how it calls the dump and power code from inside the
   daemon while the public calls are refused.
 - The wording of messages, within the examples above.
-- The JSON shapes of the API.
+- The JSON shapes of the answers; the plan's request body is given
+  under "Plan".
 - How the steps of a running apply are recorded for the progress
   lines.
