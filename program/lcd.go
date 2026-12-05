@@ -51,6 +51,16 @@ var descaleRow = regexp.MustCompile(`^(DESCALER +\d+ml|PURGE +\d+ml|PAUSE +\d+m:
 // backflushRow is the third row of a running backflush.
 var backflushRow = regexp.MustCompile(`^(PUMP[ ▍▋█]*|WAIT[ ▍▋█]*|SOAK +\d+m:\d+s|EMPTY)$`)
 
+// Running reads a running program off the four LCD rows. ok is false for
+// every other screen, and for a flush, which is no program.
+func Running(rows [4]string) (kind Kind, ok bool) {
+	kind, _, ok = frameKind(rows)
+	if !ok || kind == flushKind {
+		return "", false
+	}
+	return kind, true
+}
+
 // frameKind reads the running program off a frame. In the run menu the
 // program's own row shows its state instead of its name, so the rows around
 // it tell which program it is.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -221,6 +222,41 @@ func TestMCmImageHook(t *testing.T) {
 		t.Fatalf("hook ran %d times, want 1", seen)
 	}
 	expectImage(t, h, b)
+}
+
+func TestMCuLinesHook(t *testing.T) {
+	a := testImage(0x5A)
+	seen := 0
+	s := start(t, Config{
+		Responses: map[string][]string{"MCu": {"old"}},
+		MCuLines: func(img []byte) []string {
+			seen++
+			img[0] = 0 // a copy: the stored image stays
+			return []string{"hook", strconv.Itoa(len(img))}
+		},
+	})
+	c, r := dial(t, s)
+	readLine(t, r, c)
+	ask := func() {
+		t.Helper()
+		if _, err := c.Write([]byte("MCu\r\n")); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range []string{"hook", "4096"} {
+			if got := readLine(t, r, c); got != w+"\r\n" {
+				t.Fatalf("got %q, want %q", got, w)
+			}
+		}
+	}
+	ask()
+	s.writeImage(hexText(a), &hexStream{})
+	ask()
+	if seen != 2 {
+		t.Fatalf("hook ran %d times, want 2", seen)
+	}
+	if !bytes.Equal(s.Image(), a) {
+		t.Error("stored image changed")
+	}
 }
 
 func TestMCmAfterWrite(t *testing.T) {

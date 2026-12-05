@@ -118,6 +118,12 @@ type Config struct {
 	// Server.Image is not affected. Like XmodemFault, it runs with the
 	// server's lock held, so it must not call methods of the Server.
 	MCmImage func(img []byte) []byte
+	// MCuLines, if set, makes the MCu reply from the stored image: the
+	// reply is what it returns for a copy of the image, whether or not an
+	// image was written. Without it, MCu answers from Responses. For tests
+	// of a settings read-back. Like XmodemFault, it runs with the server's
+	// lock held, so it must not call methods of the Server.
+	MCuLines func(img []byte) []string
 }
 
 // Server is a fake leva! controller.
@@ -466,6 +472,10 @@ func (s *Server) commandLocked(cmd string) {
 			img = s.cfg.MCmImage(append([]byte(nil), img...))
 		}
 		s.broadcastLocked(mcmLines(img))
+		return
+	}
+	if cmd == "MCu" && s.cfg.MCuLines != nil {
+		s.broadcastLocked(s.cfg.MCuLines(append([]byte(nil), s.image...)))
 		return
 	}
 	if resp, ok := s.cfg.Responses[cmd]; ok {
