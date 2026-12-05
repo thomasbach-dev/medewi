@@ -18,7 +18,7 @@
 - The id is 6 characters from `abcdefghjkmnpqrstuvwxyz23456789` (no `i`, `l`, `o`, `0`, `1`), from `crypto/rand`.
 - No value limits beyond `backup.Layout.Set`'s own refusals.
 - The word to type is `apply`. `--yes` is taken only with `--confirm ID`, `--retry ID` or `--rollback ID`.
-- The environment variable for the backup directory is `MEDEWID_CTL_BACKUP_DIR` (medewictl's variables are `MEDEWID_CTL_*`).
+- medewictl's own environment variables start with `MEDEWICTL_`: `MEDEWICTL_BACKUP_DIR` (new), and `MEDEWICTL_CERT`, `MEDEWICTL_KEY`, `MEDEWICTL_CA` (renamed in Task 1 from `MEDEWID_CTL_*`). `MEDEWID_URL` keeps its name: it is medewid's address.
 - Exit codes of `medewictl apply`: 0, 1, 2 as in the spec's "The command".
 - Tests never contact a real machine: every address is `127.0.0.1` from `sim.Server`. Never read `MEDEWI_MACHINE_ADDR` in a test.
 - Test data is invented: no real menu dumps, no real `MCu`/`MCm`. Use an invented layout, as `backup/write_test.go` does (`setLayout`, `setImage`).
@@ -60,24 +60,25 @@
 
 ---
 
-### Task 1: `medewictl backup` takes `MEDEWID_CTL_BACKUP_DIR`
+### Task 1: medewictl's variables: `MEDEWICTL_*`, and a directory for `backup`
 
 **Files:**
-- Modify: `cmd/medewictl/main.go` (the `backup` branch of `run`, `usage`)
+- Modify: `cmd/medewictl/main.go` (`run`, `config.register`, `usage`), `README.md`, `docs/deployment.md`
 - Test: `cmd/medewictl/main_test.go`
 
 **Interfaces:**
-- Produces: `const envBackupDir = "MEDEWID_CTL_BACKUP_DIR"`; later tasks read it for `apply --out`.
+- Produces: `const envBackupDir = "MEDEWICTL_BACKUP_DIR"`; later tasks read it for `apply --out`.
 
 - [ ] **Step 1: Failing tests** in `main_test.go`, in the style of the existing backup tests:
   - `TestBackupOutFromEnv`: with the variable set to a temp dir and no `--out`, `backup` exits 0 and writes both files there.
   - `TestBackupOutFlagWins`: variable set to dir A, `--out B` writes into B; A stays empty.
-  - `TestBackupNoOut`: neither set: exit 2, stderr contains `backup needs --out DIR (or --out -), or MEDEWID_CTL_BACKUP_DIR`.
+  - `TestBackupNoOut`: neither set: exit 2, stderr contains `backup needs --out DIR (or --out -), or MEDEWICTL_BACKUP_DIR`.
   - `--out -` with the variable set still writes to stdout.
+  - `TestRenamedVariables`: `MEDEWICTL_CERT`, `MEDEWICTL_KEY` and `MEDEWICTL_CA` are read as the old ones were (adapt the existing tests that set `MEDEWID_CTL_*`). `TestOldVariableNamed` (table over the three): the old name set and the new one not → exit 2, stderr is `medewictl: MEDEWID_CTL_CERT is now MEDEWICTL_CERT; rename it` (with the matching names); the old name is not used as a value. Old and new both set → the new one is used, no error.
 - [ ] **Step 2:** Run `nix develop --command go test -race ./cmd/medewictl/ -run TestBackup -v`; expect the three new tests to fail.
-- [ ] **Step 3:** In `run`, default `outDir` from `os.Getenv(envBackupDir)` when the flag was not given (the existing tests set no such variable; use `t.Setenv`). Update `usage` (one line under `backup`, one in the defaults paragraph).
+- [ ] **Step 3:** In `run`, default `outDir` from `os.Getenv(envBackupDir)` when the flag was not given (the existing tests set no such variable; use `t.Setenv`). Read the three certificate variables under their new names and refuse a lone old name as the test says. Update `usage`, the flag help texts, `README.md` and `docs/deployment.md` (every `MEDEWID_CTL_` becomes `MEDEWICTL_`; older design and plan documents stay as they are).
 - [ ] **Step 4:** Run the tests; expect PASS. Run the gate.
-- [ ] **Step 5:** Commit `feat(medewictl): backup takes its directory from MEDEWID_CTL_BACKUP_DIR`.
+- [ ] **Step 5:** Two commits: `feat(medewictl)!: the certificate variables are MEDEWICTL_CERT, _KEY, _CA` (the body names the old names), then `feat(medewictl): backup takes its directory from MEDEWICTL_BACKUP_DIR`.
 
 ---
 
@@ -484,7 +485,7 @@ Test seams, as `cmd/levarestore/main.go` has them: `tty func() (io.ReadWriteClos
 Behaviour to fix here (the rest is in the spec):
 - Exactly one of `--set`/`--json`, `--confirm`, `--retry`, `--rollback`, `--close`, `--status`; anything else is exit 2 with one line that names the forms. `--yes` without an id form: exit 2, "`--yes` needs --confirm ID, --retry ID or --rollback ID: a yes covers a plan that was shown". `--dry-run` only with `--set`/`--json`. `--set` is split at the first `=`; no `=` or an empty path is exit 2. `--json FILE`: read (`-` is stdin), must decode to the request shape with nothing else in it, else exit 2.
 - The plan is printed as in the spec's example. The question (the cost lines and `Type "apply" to go on: `) goes to the tty in **one write** together with the plan when stdout is not a terminal, as `levarestore`'s `confirm` does; any answer but `apply` is exit 1, "not applied: no yes". No tty: exit 1 with a line that names `--dry-run` and `--confirm ID --yes`.
-- The backup: fetch both dumps of the plan and write them with `backupName(now, firmware, "pre-apply-"+id, ext)` into `--out` or `$MEDEWID_CTL_BACKUP_DIR`, before the question; with neither, print the "kept in medewid" line.
+- The backup: fetch both dumps of the plan and write them with `backupName(now, firmware, "pre-apply-"+id, ext)` into `--out` or `$MEDEWICTL_BACKUP_DIR`, before the question; with neither, print the "kept in medewid" line.
 - After a confirm, retry or rollback: poll `GET /api/apply` every `pollEvery` (1 s), print each new step once, stop when the state is closed or open. Closed: print `message`; exit 0 for `applied`, `applied-unchecked` (plus a warning on stderr), `rolled-back`; exit 1 for `applied-finding` (print the findings) and `not-applied`. Open: print the reason, the three commands with the id (the advised one first when `advice` is set) and the old image's path if a backup was written; exit 1. A poll that fails three times in a row: exit 1, "lost medewid; the apply runs on: medewictl apply --status".
 - `--retry`/`--rollback` ask too (the question names which image goes out and that it resets the controller), unless `--yes`.
 - `--close`: no question; prints `message`; exit 0. `--status`: prints the record (for a plan: the plan); for an open apply the three commands; exit 0; 404 → "no apply", exit 0. With `--out`, also writes the dumps.
@@ -530,8 +531,8 @@ Behaviour to fix here (the rest is in the spec):
   - `.claude/settings.json`: "ask" rules that match `medewictl apply` with `--confirm`, `--retry`, `--rollback` or `--close` in any argument position, in the form of the existing `levarestore` rules; no rule for the other forms.
   - Decision 0009: medewid in "Who may call the client" with how it meets the five points; under point 3, the barista starts the restore after a failed transfer.
   - The runbook: a part "An apply is open".
-  - `docs/deployment.md`: the flag, the stop timeout, the two metrics and an alert rule on `medewid_apply_open == 1`, `MEDEWID_CTL_BACKUP_DIR`.
-- [ ] **Step 2:** `grep -rn "MEDEWICTL_" .` shows nothing. Gate (docs do not change the checks; run it anyway).
+  - `docs/deployment.md`: the flag, the stop timeout, the two metrics and an alert rule on `medewid_apply_open == 1`, `MEDEWICTL_BACKUP_DIR`.
+- [ ] **Step 2:** `git grep -n "MEDEWID_CTL_" -- ':!docs/superpowers' ':!docs/design'` shows only the rename message and its test. Gate (docs do not change the checks; run it anyway).
 - [ ] **Step 3:** Commit `docs: medewictl apply; medewid joins decision 0009's callers`.
 
 ---
