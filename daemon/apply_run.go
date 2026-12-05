@@ -506,12 +506,14 @@ func (d *Daemon) checkMCu(ctx context.Context, a *applyRun, img []byte) {
 	d.applyEnd(a, ApplyClosed, ResultApplied, msgApplied)
 }
 
-// mcuFindings compares the MCu after the transfer with the plan's: a
-// finding for a changed path whose value the MCu does not show (the
-// layout's cross-check of the new MCu and img, or a value other than the
-// plan's New, whether or not the entry is compared), and one for each
-// other setting that differs. Each names path, asked and shown; one per
-// path.
+// mcuFindings compares the MCu after the transfer with the plan's. A
+// changed path is judged by number where the layout compares its entry
+// (a backup.CrossCheck problem of the new MCu against img), else by
+// change (the MCu shows the same value as before, although the image
+// changed): the MCu's words for such entries (a profile's name, a word
+// for 0 or 1) cannot be checked against a number. Every other setting
+// that differs is a finding too. Each names path, asked and shown; one
+// per path.
 func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.MCu, img []byte) []string {
 	changed := map[string]ApplyChange{}
 	for _, c := range changes {
@@ -540,9 +542,19 @@ func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.M
 			}
 		}
 	}
+	compared := map[string]bool{}
+	for _, e := range l.At(img) {
+		if e.MCuPath != "" {
+			compared[e.MCuPath] = e.Compare
+		}
+	}
 	for _, c := range changes {
-		if !c.AlreadySet && shown(c.Path) != strings.TrimSpace(c.New) {
-			add(c.Path, fmt.Sprintf("%s: asked %s, shown %s", c.Path, c.New, shown(c.Path)))
+		if c.AlreadySet || compared[c.Path] {
+			continue
+		}
+		was, ok := before.Lookup(c.Path)
+		if ok && strings.TrimSpace(was.Value) == shown(c.Path) {
+			add(c.Path, fmt.Sprintf("%s: asked %s, shown %s (unchanged)", c.Path, c.New, shown(c.Path)))
 		}
 	}
 	for _, c := range backup.Diff(&backup.Backup{MCu: before}, &backup.Backup{MCu: after}, l, true) {

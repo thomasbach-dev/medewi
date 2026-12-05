@@ -227,8 +227,9 @@ func assertOnlyAllowed(t *testing.T, s *sim.Server, extra ...string) {
 // cannot move to backup/backuptest: package backup's own tests import
 // backuptest, which then cannot import backup.
 //
-// The layout: a checksum byte at 0x0F, an XOR over [0x10, 0x20); three
-// entries in that region; a state block of 4 bytes in [0x100, 0x120)
+// The layout: a checksum byte at 0x0F, an XOR over [0x10, 0x20); five
+// entries in that region (a mode the MCu prints as a word, not compared;
+// a temperature with Sub 1, unset in the image, printed "-°"); a state block of 4 bytes in [0x100, 0x120)
 // whose only entry is a counter.
 var applyLayout = backup.Layout{
 	Firmware: "3.2",
@@ -236,6 +237,8 @@ var applyLayout = backup.Layout{
 		{Offset: 0x10, Type: "u8", Scale: 1, Name: "level", MCuPath: "Alpha/Level", Compare: true, Confidence: "confirmed"},
 		{Offset: 0x12, Type: "u16", Scale: 0.1, Name: "gain", MCuPath: "Alpha/Gain", Compare: true, Confidence: "likely"},
 		{Offset: 0x14, Type: "u8", Scale: 1, Name: "guessed", MCuPath: "Alpha/Guess", Compare: true, Confidence: "guess"},
+		{Offset: 0x16, Type: "u8", Scale: 1, Name: "mode", MCuPath: "Alpha/Mode", Confidence: "confirmed"},
+		{Offset: 0x17, Type: "u8", Scale: 1, Sub: 1, Name: "temp", MCuPath: "Alpha/Temp", Compare: true, Confidence: "likely"},
 	},
 	Checksum: backup.Checksum{Offset: 0x0F, From: 0x10, To: 0x20},
 	State: backup.Block{From: 0x100, To: 0x120, Size: 4, Entries: []backup.Entry{
@@ -247,13 +250,14 @@ var applyLayout = backup.Layout{
 const applyStateBase = 0x108
 
 // applyImage returns the fixture's 4096-byte image: Level 3, Gain 12.5,
-// Guess 7, the counter at 298, a few bytes outside every entry, and the
+// Guess 7, Mode 1 ("On"), Temp unset (raw 0), the counter at 298, a few bytes outside every entry, and the
 // checksum over the region.
 func applyImage() []byte {
 	img := make([]byte, 4096)
 	img[0x10] = 3
 	img[0x12], img[0x13] = 125, 0 // 12.5
 	img[0x14] = 7
+	img[0x16] = 1                                              // Mode "On"
 	img[0x18] = 0x42                                           // in the region, no entry
 	copy(img[applyStateBase:], []byte{0x2A, 0x01, 0x05, 0x09}) // counter 0x012A
 	for i := 0x800; i < 0x900; i++ {
@@ -272,9 +276,13 @@ func applyLeaf(label, value string) string {
 	return backuptest.Cell(1, label+strings.Repeat(" ", max(2, 15-len(label)-len(value)))+value)
 }
 
+// applyModes are the words the MCu prints for Alpha/Mode 0, 1, 2.
+var applyModes = []string{"Off", "On", "Auto"}
+
 // applyMCuLines is the MCu the machine prints for img under applyLayout:
 // Level as a number, Gain with one decimal and a "%" unit, Guess as a
-// number, then Cancel. It is the default sim.Config.MCuLines of applySim.
+// number, Mode as a word (applyModes), Temp with a degree sign ("-°"
+// when unset), then Cancel. It is the default sim.Config.MCuLines of applySim.
 func applyMCuLines(img []byte) []string {
 	val := func(off int) string {
 		for _, e := range applyLayout.Entries {
@@ -285,11 +293,17 @@ func applyMCuLines(img []byte) []string {
 		}
 		panic("no entry")
 	}
+	temp := val(0x17) + "\xb0" // the MCu's Latin-1 degree sign
+	if temp == "\xb0" {
+		temp = "-\xb0" // unset
+	}
 	return []string{
 		backuptest.Cell(0, "Alpha..."),
 		applyLeaf("Level", val(0x10)),
 		applyLeaf("Gain", val(0x12)+"%"),
 		applyLeaf("Guess", val(0x14)),
+		applyLeaf("Mode", applyModes[img[0x16]%byte(len(applyModes))]),
+		applyLeaf("Temp", temp),
 		backuptest.Cell(0, "Cancel"),
 	}
 }

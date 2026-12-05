@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/bootloader"
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/leva"
@@ -710,16 +709,32 @@ func TestApplyMCu(t *testing.T) {
 		damage   int32 // damaged MCu replies after the plan
 		result   string
 		findings []string
-		mcu      int  // MCu sent after the transfer
-		noCmp    bool // Alpha/Gain's entry is not compared (no cross-check)
+		mcu      int       // MCu sent after the transfer
+		set      *ApplySet // the plan's one set; nil: setGain
 	}{
 		{
-			name:     "another value on a changed path, not compared",
-			hook:     func(*atomic.Int32) func([]byte) []string { return changedMCu(2, applyLeaf("Gain", "31.0%")) },
-			noCmp:    true,
+			name:   "a word that changes (not compared)",
+			hook:   func(*atomic.Int32) func([]byte) []string { return applyMCuLines },
+			set:    &ApplySet{Path: "Alpha/Mode", Value: "2"},
+			result: ResultApplied,
+			mcu:    1,
+		},
+		{
+			name: "a word that does not change (not compared)",
+			hook: func(*atomic.Int32) func([]byte) []string {
+				return changedMCu(4, applyLeaf("Mode", "On"))
+			},
+			set:      &ApplySet{Path: "Alpha/Mode", Value: "2"},
 			result:   ResultAppliedFinding,
-			findings: []string{"Alpha/Gain: asked 30.0%, shown 31.0%"},
+			findings: []string{"Alpha/Mode: asked 2, shown On (unchanged)"},
 			mcu:      1,
+		},
+		{
+			name:   "unset, then a number",
+			hook:   func(*atomic.Int32) func([]byte) []string { return applyMCuLines },
+			set:    &ApplySet{Path: "Alpha/Temp", Value: "92"},
+			result: ResultApplied,
+			mcu:    1,
 		},
 		{
 			name:     "another value on a changed path",
@@ -754,17 +769,12 @@ func TestApplyMCu(t *testing.T) {
 			t.Parallel()
 			var n atomic.Int32
 			s := applySim(t, sim.Config{MCuLines: tc.hook(&n)})
-			var tune []func(*tuning)
-			if tc.noCmp {
-				tune = append(tune, func(k *tuning) {
-					l := applyLayout
-					l.Entries = slices.Clone(l.Entries)
-					l.Entries[1].Compare = false
-					k.layoutFor = func(fw string) (backup.Layout, bool) { return l, fw == "3.2" }
-				})
+			e := startApply(t, s, nil)
+			set := setGain
+			if tc.set != nil {
+				set = *tc.set
 			}
-			e := startApply(t, s, nil, tune...)
-			p := planApply(t, e.d, setGain)
+			p := planApply(t, e.d, set)
 			n.Store(tc.damage)
 			if err := e.d.ConfirmApply(reqCtx(t), p.ID); err != nil {
 				t.Fatal(err)

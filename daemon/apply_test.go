@@ -115,6 +115,21 @@ func TestPlanAlreadySet(t *testing.T) {
 	}
 }
 
+// An entry that was unset ("-°") keeps its unit in the plan's New.
+func TestPlanUnsetUnit(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	d, _ := applyDaemon(t, s)
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Temp", Value: "92"}})
+	if err != nil {
+		t.Fatalf("PlanApply: %v", err)
+	}
+	want := []ApplyChange{{Path: "Alpha/Temp", Old: "-°", New: "92°"}}
+	if !slices.Equal(a.Changes, want) {
+		t.Errorf("changes %+v, want %+v", a.Changes, want)
+	}
+}
+
 // TestPlanDumpRetry: a damaged MCu reply is asked for once more.
 func TestPlanDumpRetry(t *testing.T) {
 	t.Parallel()

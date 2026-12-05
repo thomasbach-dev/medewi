@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -378,13 +379,17 @@ func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []by
 }
 
 // printed is the entry's value in img as the MCu prints it: formatted by
-// the entry with the unit of old, or "-" when it is not set.
+// the entry with the unit of old, or "-" when it is not set. An old value
+// that was not set ("-°") gives its unit too.
 func printed(e backup.Entry, img []byte, old string) string {
 	_, v, _ := e.Decode(img)
 	if math.IsNaN(v) {
 		return "-"
 	}
-	_, unit, _ := backup.SplitNumber(old)
+	_, unit, ok := backup.SplitNumber(old)
+	if rest, unset := strings.CutPrefix(strings.TrimSpace(old), "-"); !ok && unset {
+		unit = strings.TrimSpace(rest)
+	}
 	return e.Format(v) + unit
 }
 
