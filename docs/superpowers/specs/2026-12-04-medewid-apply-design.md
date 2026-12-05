@@ -168,6 +168,14 @@ two fields:
 
 `medewictl` splits each `--set 'PATH=VALUE'` at the first `=`.
 
+`medewictl apply --json FILE` sends a file in exactly this form
+(`-` reads standard input). It takes the place of `--set`; giving
+both is wrong usage. `medewictl` checks only that the file is JSON of
+this shape; medewid judges paths and values. A file that lists many
+settings of which few differ is fine: those already set are listed as
+"already set" and are no change. A command that writes the current
+settings in this form is a separate issue.
+
 medewid refuses, sending nothing new to the machine, when:
 
 - it is released, disconnected, has seen no report line yet, or the
@@ -400,6 +408,7 @@ Refusals use the status codes the API uses today for the same kinds
 
 ```
 medewictl apply --set 'PATH=VALUE' [--set …] [--dry-run] [--out DIR]
+medewictl apply --json FILE [--dry-run] [--out DIR]
 medewictl apply --confirm ID [--yes]
 medewictl apply --retry ID [--yes]
 medewictl apply --rollback ID [--yes]
@@ -524,7 +533,8 @@ TDD, against `sim.Server` with its bootloader port, as the
   for the `MCm` image.
 - Timing with a fake clock where the code waits (plan expiry, limits);
   no wider bounds.
-- `medewictl`: the plan output, the question (one write to the tty),
+- `medewictl`: `--set` and `--json` give the same request, `--json`
+  with `--set` and a malformed file are wrong usage; the plan output, the question (one write to the tty),
   `--yes` refused without an id, the progress lines, the exit codes,
   the backup files.
 - The VM test: `medewictl apply --status` against the running service.
