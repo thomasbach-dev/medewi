@@ -289,10 +289,12 @@ the machine back afterwards. `medewictl apply --help` has the flags.
 It takes the settings that `levabak layout` knows, except those of
 confidence "guess". `levabak show --eeprom` lists those entries with
 their confidence; its `name` column is medewi's own wording, not the
-path (see below for the path). Write each
-value as the machine's menu shows it; a unit after the number is
-ignored. There are no range limits: medewid takes every value that the
-entry can store (not negative, a multiple of the entry's step, not too
+path (see below for the path). Write each value as a number, as
+`levabak show` prints it; a unit after the number may be left out and
+is ignored (`50` or `50min`). `-` means "not set" where the setting has
+that. A word is not taken: for a setting that the menu shows as a word,
+write the number behind it (the `value` of `levabak show --eeprom`). There are no range limits: medewid takes
+every value that the entry can store (not negative, a multiple of the entry's step, not too
 wide). So read the plan: it shows each old and new value.
 
 A path is the one that `levabak show` prints for a setting. Take a
@@ -353,9 +355,9 @@ backup (note `pre-apply-ID`), then shows the plan and the question on
 the terminal:
 
 ```
-plan k3f9x2 (firmware 3.2), good until 14:42:10
+plan k3f9x2 (firmware 3.2), good until 14:42:10 (15 min)
   Eco/Setpoint   77 °C -> 79 °C
-backup: private/backups/2026-12-04T132710Z_3.2_pre-apply-k3f9x2.{mcu.txt,mcm.hex}
+pre-apply backup (the settings as they are now): private/backups/2026-12-04T132710Z_3.2_pre-apply-k3f9x2.{mcu.txt,mcm.hex}
 This resets the controller. The machine is away for about a minute
 and comes back as after a power-on: it heats, and cold mode is lost.
 Power is eco now; medewid switches back to eco afterwards.
@@ -365,7 +367,8 @@ Type "apply" to go on:
 ```
 
 Read each line of the change list. The plan is good for 15 minutes; a
-new plan replaces it. If the plan shows `medewid cannot see whether a
+new plan replaces it. `good until` is local time (backup names carry
+UTC); the minutes in brackets are what is left. If the plan shows `medewid cannot see whether a
 program runs`, look at the display yourself. In cold mode the cost line
 says `cold mode will be lost`.
 
@@ -443,7 +446,7 @@ by itself:
 1. It runs `medewictl apply --dry-run --set ...`. That makes the plan,
    prints the plan with its id and the cost, and stops. It saves the
    backup only with `--out DIR` or `MEDEWICTL_BACKUP_DIR`; otherwise it
-   prints `backup: kept in medewid; ...`.
+   prints `pre-apply backup: kept in medewid; ...`.
 2. It shows the barista the changes and the cost, and asks.
 3. Only after her own yes for this plan: `medewictl apply --confirm ID
    --yes`. Without `--yes`, `--confirm ID` asks at the terminal.
@@ -495,7 +498,11 @@ To see what the machine holds now: medewictl backup --out DIR, then levabak diff
 The first line has the id, the state and the action (`apply`, `retry`
 or `rollback`). Then the changes, then the steps with their times. The
 last step says why it is open. Add `--out DIR` to save the plan's two
-dumps, if you have no copy yet.
+dumps, if you have no copy yet. They are the pre-apply backup: the
+settings from before the apply, not a new read of the machine. The line
+reads `pre-apply backup (the settings from before the apply): ...`. To
+see what the machine holds now, take a new backup with `medewictl
+backup`.
 
 **Choose: retry or rollback.**
 
@@ -503,13 +510,18 @@ dumps, if you have no copy yet.
   read-back that differs, or a machine that did not come back: either
   works. A retry sends the new settings again, a rollback the old ones.
 - After the bootloader refused the image (`partly written: the
-  bootloader refused the image ...`): roll back. The status then lists
+  bootloader refused the image after block N of M`, or `the bootloader
+  refused the image at its end: all M blocks were sent, and the image
+  may be stored whole`): roll back. The status then lists
   the rollback first, with `(advised: the bootloader refused the
   image)`. The same image would likely be refused again. One exception
   follows.
 
 **After a refused image: look first.** The bootloader may refuse the
-image only after the last block; then the whole image may have landed.
+image only after the last block. Then the reason reads `the bootloader
+refused the image at its end: all 91 blocks were sent, and the image
+may be stored whole` (with the real count): the whole image may have
+landed.
 Before you roll back, look at what the machine holds: take a backup and
 compare it with the pre-apply backup.
 

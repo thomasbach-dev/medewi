@@ -106,12 +106,12 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 	fs.StringArrayVar(&sets, "set", nil, "change the setting PATH to VALUE ('PATH=VALUE', split at the first =); repeatable; PATH as levabak show prints it (see medewictl --help)")
 	fs.StringVar(&jsonFile, "json", "", "send FILE (- for stdin) as the plan: one flat JSON object of strings, {\"PATH\": \"VALUE\"}; a key given twice: the last one wins")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "make the plan, show it, save the backup, and stop")
-	fs.StringVar(&o.outDir, "out", "", "directory for the backup of the plan's dumps (env "+envBackupDir+")")
+	fs.StringVar(&o.outDir, "out", "", "directory for the pre-apply backup: the plan's dumps, the settings from before the apply (env "+envBackupDir+")")
 	fs.StringVar(&confirmID, "confirm", "", "confirm the plan ID")
 	fs.StringVar(&retryID, "retry", "", "open apply ID: send the new image again")
 	fs.StringVar(&rollbackID, "rollback", "", "open apply ID: send the old image")
 	fs.BoolVar(&o.close, "close", false, "close the open apply without a restore")
-	fs.BoolVar(&o.status, "status", false, "show the current or last apply")
+	fs.BoolVar(&o.status, "status", false, "show the current or last apply; with --out, save its pre-apply backup (not a new read of the machine)")
 	fs.BoolVar(&o.yes, "yes", false, "do not ask: the barista has said yes to this plan (needs --confirm, --retry or --rollback)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -272,11 +272,11 @@ func (c *applyClient) plan(o applyOpts) int {
 	if err := json.Unmarshal(body, &p); err != nil || p.ID == "" {
 		return c.fail("plan: cannot read the answer: %s", bytes.TrimSpace(body))
 	}
-	backupLine, oldImage, code := c.saveBackup(p.ID, p.Firmware, o.outDir)
+	backupLine, oldImage, code := c.saveBackup(p.ID, p.Firmware, o.outDir, "the settings as they are now")
 	if code != 0 {
 		return code
 	}
-	sum := planText(p) + backupLine + costText(p)
+	sum := planText(p, c.e.now()) + backupLine + costText(p)
 	if o.dryRun {
 		c.out(sum)
 		c.out(fmt.Sprintf("dry run: nothing applied. Next: medewictl apply --confirm %s (asks at the terminal), "+
@@ -291,12 +291,13 @@ func (c *applyClient) plan(o applyOpts) int {
 	return c.start("confirm", p.ID, oldImage)
 }
 
-// saveBackup fetches the plan's two dumps and writes them into dir; both
-// names carry firmware, the plan's. It returns the backup line and the old
-// image's path ("" without dir).
-func (c *applyClient) saveBackup(id, firmware, dir string) (line, oldImage string, code int) {
+// saveBackup fetches the plan's two dumps (the pre-apply backup) and
+// writes them into dir; both names carry firmware, the plan's. what says
+// what the dumps hold, for the line. It returns the backup line and the
+// old image's path ("" without dir).
+func (c *applyClient) saveBackup(id, firmware, dir, what string) (line, oldImage string, code int) {
 	if dir == "" {
-		return "backup: kept in medewid; save it with medewictl apply --status --out DIR\n", "", 0
+		return "pre-apply backup: kept in medewid; save it with medewictl apply --status --out DIR\n", "", 0
 	}
 	type dump struct {
 		ext  string
@@ -323,15 +324,20 @@ func (c *applyClient) saveBackup(id, firmware, dir string) (line, oldImage strin
 			oldImage = path
 		}
 	}
-	return "backup: " + stem + ".{mcu.txt,mcm.hex}\n", oldImage, 0
+	return "pre-apply backup (" + what + "): " + stem + ".{mcu.txt,mcm.hex}\n", oldImage, 0
 }
 
-// planText is the plan: its id, firmware, run-out time and changes.
-func planText(p applyRec) string {
+// planText is the plan: its id, firmware, run-out time with the minutes
+// left from now, and changes.
+func planText(p applyRec, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "plan %s (firmware %s)", p.ID, p.Firmware)
 	if p.Expires != nil {
-		fmt.Fprintf(&b, ", good until %s", p.Expires.Local().Format(time.TimeOnly))
+		left := "(under a minute)"
+		if m := int(p.Expires.Sub(now) / time.Minute); m >= 1 {
+			left = fmt.Sprintf("(%d min)", m)
+		}
+		fmt.Fprintf(&b, ", good until %s %s", p.Expires.Local().Format(time.TimeOnly), left)
 	}
 	b.WriteString("\n")
 	b.WriteString(changesText(p.Changes))
@@ -454,7 +460,7 @@ func (c *applyClient) confirm(id string, yes bool) int {
 		}
 		hint := fmt.Sprintf("no terminal to ask on: plan %s was not applied. "+
 			"After a yes to the plan shown by --dry-run, run: medewictl apply --confirm %s --yes", id, id)
-		if code := c.ask(planText(*p)+costText(*p), hint); code != 0 {
+		if code := c.ask(planText(*p, c.e.now())+costText(*p), hint); code != 0 {
 			return code
 		}
 	}
@@ -609,7 +615,7 @@ func (c *applyClient) status(dir string) int {
 		return 0
 	}
 	if a.State == "planned" {
-		c.out(planText(*a) + costText(*a))
+		c.out(planText(*a, c.e.now()) + costText(*a))
 	} else {
 		var b strings.Builder
 		fmt.Fprintf(&b, "apply %s (firmware %s): %s", a.ID, a.Firmware, a.State)
@@ -633,7 +639,7 @@ func (c *applyClient) status(dir string) int {
 		}
 	}
 	if dir != "" {
-		line, _, code := c.saveBackup(a.ID, a.Firmware, dir)
+		line, _, code := c.saveBackup(a.ID, a.Firmware, dir, "the settings from before the apply")
 		if code != 0 {
 			return code
 		}

@@ -72,7 +72,9 @@ func usage(w io.Writer) {
   apply --rollback ID [--yes]
                              open apply: send the old settings
   apply --close              close an open apply without a restore
-  apply --status [--out DIR] show the current or last apply; save its dumps
+  apply --status [--out DIR] show the current or last apply; with --out,
+                             save its pre-apply backup: the settings from
+                             before the apply, not a new read of the machine
 
   e.g. medewictl apply --out ~/backups --set 'Eco/Setpoint=79'
        medewictl apply --dry-run --set 'Eco/Setpoint=79'
@@ -83,6 +85,8 @@ func usage(w io.Writer) {
        levabak show --path 'Eco/' DIR      # the settings of one menu, with their paths
   Some names appear in more than one menu; the unit tells them apart
   (minutes, degrees).
+  VALUE is a number as levabak show prints it; the unit may be left out
+  (50 or 50min); - means "not set" where the setting has that.
 
 Defaults come from $MEDEWID_URL (e.g. https://brewhost:8443),
 $MEDEWICTL_CERT, $MEDEWICTL_KEY and $MEDEWICTL_CA; unset cert,

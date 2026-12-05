@@ -253,7 +253,7 @@ func TestApplyGoodRun(t *testing.T) {
 	want := []string{
 		"plan " + testID + " (firmware 3.2), good until ",
 		"  Eco/Setpoint   77 °C -> 79 °C\n",
-		"backup: " + filepath.Join(out, stem) + ".{mcu.txt,mcm.hex}\n",
+		"pre-apply backup (the settings as they are now): " + filepath.Join(out, stem) + ".{mcu.txt,mcm.hex}\n",
 		"Power is eco now; medewid switches back to eco afterwards.\n",
 	}
 	for _, s := range goodSteps {
@@ -374,7 +374,8 @@ func TestApplyDryRun(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
-	inOrder(t, stdout, "plan "+testID, "Eco/Setpoint   77 °C -> 79 °C", "backup: ", "This resets the controller.",
+	inOrder(t, stdout, "plan "+testID, "Eco/Setpoint   77 °C -> 79 °C",
+		"pre-apply backup (the settings as they are now): "+filepath.Join(out, stem)+".{mcu.txt,mcm.hex}\n", "This resets the controller.",
 		"medewictl apply --confirm "+testID+" (asks at the terminal)",
 		"medewictl apply --confirm "+testID+" --yes")
 	if n := dirNames(t, out); len(n) != 2 {
@@ -528,7 +529,7 @@ func TestApplyBackupFirmwareFromPlan(t *testing.T) {
 		t.Fatalf("exit %d, stderr %s", code, stderr)
 	}
 	want := "2026-12-04T132710Z_3.3_pre-apply-" + testID
-	if !strings.Contains(stdout, "backup: "+filepath.Join(out, want)+".{mcu.txt,mcm.hex}\n") {
+	if !strings.Contains(stdout, "pre-apply backup (the settings as they are now): "+filepath.Join(out, want)+".{mcu.txt,mcm.hex}\n") {
 		t.Errorf("stdout %q", stdout)
 	}
 	n := dirNames(t, out)
@@ -836,7 +837,7 @@ func TestApplyStatus(t *testing.T) {
 	inOrder(t, stdout, "apply "+testID+" (firmware 3.2): open", "Eco/Setpoint   77 °C -> 79 °C",
 		goodSteps[0], goodSteps[1], reason,
 		"--retry "+testID, "--rollback "+testID, "--close",
-		"backup: "+filepath.Join(out, stem)+".{mcu.txt,mcm.hex}")
+		"pre-apply backup (the settings from before the apply): "+filepath.Join(out, stem)+".{mcu.txt,mcm.hex}\n")
 	if n := dirNames(t, out); len(n) != 2 {
 		t.Errorf("files %v", n)
 	}
@@ -922,10 +923,15 @@ func TestApplyHelpTellsPaths(t *testing.T) {
 	}{
 		{"medewictl", []string{"--help"}, []string{
 			"usage: medewictl",
+			"apply --status [--out DIR] show the current or last apply; with --out,\n",
+			"save its pre-apply backup: the settings from\n",
+			"before the apply, not a new read of the machine\n",
 			"levabak show",
 			"medewictl backup --out DIR\n",
 			"levabak show --path 'Eco/' DIR",
 			"the unit tells them apart",
+			"VALUE is a number as levabak show prints it; the unit may be left out\n",
+			"(50 or 50min); - means \"not set\" where the setting has that.\n",
 		}},
 		{"apply", []string{"apply", "--help"}, []string{"--rollback", "--set", "levabak show"}},
 	} {
@@ -990,6 +996,35 @@ func TestApplyBadID(t *testing.T) {
 					t.Errorf("%v: stdout %q, tty opened %d, calls %v", args, stdout, tty.opened, f.seen())
 				}
 			}
+		}
+	}
+}
+
+// The plan line gives the minutes left until the plan runs out, from the
+// injected clock, rounded down; under one minute it says so.
+func TestApplyPlanMinutesLeft(t *testing.T) {
+	for _, tc := range []struct {
+		left time.Duration
+		want string
+	}{
+		{15 * time.Minute, "(15 min)"},
+		{14*time.Minute + 59*time.Second, "(14 min)"},
+		{time.Minute, "(1 min)"},
+		{59 * time.Second, "(under a minute)"},
+		{0, "(under a minute)"},
+	} {
+		f, srv := newFake(t)
+		exp := testNow.Add(tc.left)
+		f.plan.Expires = &exp
+		_, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "Eco/Setpoint=79")
+		want := "plan " + testID + " (firmware 3.2), good until " + exp.Local().Format(time.TimeOnly) + " " + tc.want + "\n"
+		if !strings.Contains(stdout, want) {
+			t.Errorf("left %v: want %q in stdout %q (stderr %q)", tc.left, want, stdout, stderr)
+		}
+		// --status of a plan shows the same line.
+		f.polls = []any{f.plan}
+		if _, stdout, _ := execApply(t, srv, nil, "apply", "--status"); !strings.Contains(stdout, want) {
+			t.Errorf("status, left %v: want %q in %q", tc.left, want, stdout)
 		}
 	}
 }
