@@ -327,21 +327,29 @@ func (c *applyClient) saveBackup(id, firmware, dir, what string) (line, oldImage
 	return "pre-apply backup (" + what + "): " + stem + ".{mcu.txt,mcm.hex}\n", oldImage, 0
 }
 
-// planText is the plan: its id, firmware, run-out time with the minutes
+// planText is the plan: its id, firmware, run-out time with the time
 // left from now, and changes.
 func planText(p applyRec, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "plan %s (firmware %s)", p.ID, p.Firmware)
 	if p.Expires != nil {
-		left := "(under a minute)"
-		if m := int(p.Expires.Sub(now) / time.Minute); m >= 1 {
-			left = fmt.Sprintf("(%d min)", m)
-		}
-		fmt.Fprintf(&b, ", good until %s %s", p.Expires.Local().Format(time.TimeOnly), left)
+		fmt.Fprintf(&b, ", good until %s %s", p.Expires.Local().Format(time.TimeOnly), leftText(p.Expires.Sub(now)))
 	}
 	b.WriteString("\n")
 	b.WriteString(changesText(p.Changes))
 	return b.String()
+}
+
+// leftText is the time a plan has left, in whole minutes rounded up (a
+// fresh plan, read a moment after medewid made it, shows 15 min).
+func leftText(d time.Duration) string {
+	switch {
+	case d <= 0:
+		return "(ran out)"
+	case d < time.Minute:
+		return "(under a minute)"
+	}
+	return fmt.Sprintf("(%d min)", (d+time.Minute-1)/time.Minute)
 }
 
 // changesText lists the changes, one per line, and says so when none of

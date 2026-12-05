@@ -1001,17 +1001,21 @@ func TestApplyBadID(t *testing.T) {
 }
 
 // The plan line gives the minutes left until the plan runs out, from the
-// injected clock, rounded down; under one minute it says so.
+// injected clock, rounded up; under one minute it says so, and a plan
+// whose expiry has passed says it ran out.
 func TestApplyPlanMinutesLeft(t *testing.T) {
 	for _, tc := range []struct {
 		left time.Duration
 		want string
 	}{
-		{15 * time.Minute, "(15 min)"},
-		{14*time.Minute + 59*time.Second, "(14 min)"},
+		{15*time.Minute - 3*time.Second, "(15 min)"}, // a fresh plan, read a moment after medewid made it
+		{14*time.Minute + time.Second, "(15 min)"},
+		{14 * time.Minute, "(14 min)"},
 		{time.Minute, "(1 min)"},
 		{59 * time.Second, "(under a minute)"},
-		{0, "(under a minute)"},
+		{time.Second, "(under a minute)"},
+		{0, "(ran out)"},
+		{-5 * time.Minute, "(ran out)"},
 	} {
 		f, srv := newFake(t)
 		exp := testNow.Add(tc.left)

@@ -289,13 +289,16 @@ the machine back afterwards. `medewictl apply --help` has the flags.
 It takes the settings that `levabak layout` knows, except those of
 confidence "guess". `levabak show --eeprom` lists those entries with
 their confidence; its `name` column is medewi's own wording, not the
-path (see below for the path). Write each value as a number, as
-`levabak show` prints it; a unit after the number may be left out and
-is ignored (`50` or `50min`). `-` means "not set" where the setting has
-that. A word is not taken: for a setting that the menu shows as a word,
-write the number behind it (the `value` of `levabak show --eeprom`). There are no range limits: medewid takes
-every value that the entry can store (not negative, a multiple of the entry's step, not too
-wide). So read the plan: it shows each old and new value.
+path (see below for the path).
+
+Write each value as a number, as `levabak show` prints it. The unit
+after the number is ignored, so it may be left out: `50` or `50min`.
+`-` means "not set" where the setting has that. A word is not taken:
+for a setting that the menu shows as a word, write the number behind it
+(the `value` of `levabak show --eeprom`). There are no range limits:
+medewid takes every value that the entry can store (not negative, a
+multiple of the entry's step, not too wide). So read the plan: it shows
+each old and new value.
 
 A path is the one that `levabak show` prints for a setting. Take a
 backup and list it:
@@ -368,9 +371,11 @@ Type "apply" to go on:
 
 Read each line of the change list. The plan is good for 15 minutes; a
 new plan replaces it. `good until` is local time (backup names carry
-UTC); the minutes in brackets are what is left. If the plan shows `medewid cannot see whether a
-program runs`, look at the display yourself. In cold mode the cost line
-says `cold mode will be lost`.
+UTC); the minutes in brackets are what is left, rounded up, or `ran
+out`. They are counted on your computer's clock against medewid's
+expiry time, so they are right when both clocks agree. If the plan
+shows `medewid cannot see whether a program runs`, look at the display
+yourself. In cold mode the cost line says `cold mode will be lost`.
 
 Type `apply` and press Enter. Any other answer ends it, and nothing is
 sent. The `.mcm.hex` file of the backup is the old image: keep it. It
