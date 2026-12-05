@@ -15,6 +15,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/bootloader"
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/leva"
@@ -488,6 +489,8 @@ func TestAdviceRollback(t *testing.T) {
 
 // storeRecord writes an apply record of setGain on the fixture into st:
 // state, the steps, the old image the fixture's and the new one gain30.
+// A retry or rollback carries the advice "rollback", as after a
+// transfer the bootloader refused.
 func storeRecord(t *testing.T, st *store.Store, state ApplyState, action string, steps ...string) Apply {
 	t.Helper()
 	f := applyFixture(t)
@@ -505,6 +508,9 @@ func storeRecord(t *testing.T, st *store.Store, state ApplyState, action string,
 	if state == ApplyOpen {
 		a.Result = "partly written: the transfer was cut after block 4 of 91"
 		a.Message = a.Result
+	}
+	if action == "retry" || action == "rollback" {
+		a.Advice = "rollback"
 	}
 	doc, err := json.Marshal(applyDoc{Apply: a, Sets: []ApplySet{setGain}, MCu: f.MCu, MCm: f.MCm})
 	if err != nil {
@@ -554,12 +560,28 @@ func TestStartRunning(t *testing.T) {
 		state   ApplyState
 		result  string // closed: the result; open: in the reason
 		message string
-		mcm     int // MCm sent
+		mcm     int    // MCm sent
+		advice  string // Advice afterwards
 	}{
 		{
 			name: "nothing was sent", action: "apply", image: gain30(),
 			state: ApplyClosed, result: ResultNotApplied,
 			message: "not applied: nothing was sent (medewid stopped)",
+		},
+		{
+			// The apply was open before the retry: it stays open.
+			name: "a retry that sent nothing", action: "retry", image: gain30(),
+			state:   ApplyOpen,
+			result:  "retry not sent: medewid stopped; the apply is still open",
+			message: "retry not sent: medewid stopped; the apply is still open",
+			advice:  "rollback",
+		},
+		{
+			name: "a rollback that sent nothing", action: "rollback", image: gain30(),
+			state:   ApplyOpen,
+			result:  "rollback not sent: medewid stopped; the apply is still open",
+			message: "rollback not sent: medewid stopped; the apply is still open",
+			advice:  "rollback",
 		},
 		{
 			name: "the new image", action: "apply", steps: []string{stepEntering}, image: gain30(),
@@ -595,10 +617,15 @@ func TestStartRunning(t *testing.T) {
 			if got.State != tc.state || !strings.Contains(got.Result, tc.result) || !strings.Contains(got.Message, tc.message) {
 				t.Errorf("state %q, result %q, message %q, findings %q; want %q, %q, %q", got.State, got.Result, got.Message, got.Findings, tc.state, tc.result, tc.message)
 			}
-			if got.ID != "abc234" {
-				t.Errorf("id %q", got.ID)
+			if got.ID != "abc234" || got.Advice != tc.advice {
+				t.Errorf("id %q, advice %q; want abc234, %q", got.ID, got.Advice, tc.advice)
 			}
 			waitFor(t, "reports", func() bool { return e.d.Status().Reporting })
+			if tc.state == ApplyOpen {
+				if _, err := e.d.SetPower(reqCtx(t), PowerEco); !errors.Is(err, ErrApplyOpen) {
+					t.Errorf("SetPower: %v, want ErrApplyOpen", err)
+				}
+			}
 			if _, m := dumpsSent(s); m != tc.mcm {
 				t.Errorf("MCm sent %d times, want %d", m, tc.mcm)
 			}
@@ -764,5 +791,204 @@ func TestApplyDocKeepsBytes(t *testing.T) {
 	}
 	if !slices.Equal(out.MCu, in.MCu) || !slices.Equal(out.MCm, in.MCm) {
 		t.Errorf("MCu %q, want %q; MCm equal %v", out.MCu, in.MCu, slices.Equal(out.MCm, in.MCm))
+	}
+}
+
+// A retry whose transfer does not start leaves the apply open, with its
+// id and its advice.
+func TestRetryNotSent(t *testing.T) {
+	t.Parallel()
+	text := bootloader.Text(gain30())
+	off := bytes.LastIndexByte(text, ':')
+	s := applySim(t, sim.Config{})
+	var dials atomic.Int32
+	e := startApply(t, s, nil, func(k *tuning) {
+		k.restoreOpts.Dial = func(ctx context.Context, addr string) (net.Conn, error) {
+			if dials.Add(1) > 1 {
+				return nil, errors.New("test: no answer")
+			}
+			var nd net.Dialer
+			c, err := nd.DialContext(ctx, "tcp", addr)
+			if err != nil {
+				return nil, err
+			}
+			return &noEndRecord{Conn: c, block: byte(off/xmodem.BlockSize + 1), pos: off % xmodem.BlockSize}, nil
+		}
+	})
+	first := confirmed(t, e.d, setGain)
+	if first.State != ApplyOpen || first.Advice != "rollback" {
+		t.Fatalf("state %q, advice %q", first.State, first.Advice)
+	}
+	waitFor(t, "reports after the refused transfer", func() bool { return e.d.Status().Reporting })
+	if err := e.d.RetryApply(reqCtx(t), first.ID); err != nil {
+		t.Fatalf("RetryApply: %v", err)
+	}
+	got := waitApplyEnd(t, e.d)
+	want := "retry not sent: the bootloader port did not answer: test: no answer; the apply is still open"
+	if got.State != ApplyOpen || got.ID != first.ID || got.Advice != "rollback" || got.Result != want || got.Message != want {
+		t.Errorf("state %q, id %q, advice %q, result %q, message %q; want open, %q, rollback, %q", got.State, got.ID, got.Advice, got.Result, got.Message, first.ID, want)
+	}
+	stored, rec := storedApply(t, e.st)
+	sameJSON(t, "the stored record and Apply()", stored, got)
+	if rec.State != "open" {
+		t.Errorf("stored state %q", rec.State)
+	}
+	waitFor(t, "reports after the retry", func() bool { return e.d.Status().Reporting })
+	if _, err := e.d.SetPower(reqCtx(t), PowerEco); !errors.Is(err, ErrApplyOpen) {
+		t.Errorf("SetPower: %v, want ErrApplyOpen", err)
+	}
+	if _, err := e.d.PlanApply(reqCtx(t), nil); !errors.Is(err, ErrApplyOpen) {
+		t.Errorf("PlanApply: %v, want ErrApplyOpen", err)
+	}
+	if n := dials.Load(); n != 2 {
+		t.Errorf("restore dials %d, want 2", n)
+	}
+	bootConns(t, s, 1)
+}
+
+// A rollback whose stop sees no idle banner sends nothing and leaves the
+// apply open.
+func TestRollbackNoBanner(t *testing.T) {
+	t.Parallel()
+	// Only the banner on connect: after "MC " no idle banner comes.
+	s := applySim(t, sim.Config{BannerInterval: time.Hour})
+	st := openStore(t)
+	want := storeRecord(t, st, ApplyOpen, "apply", stepEntering, "partly written: the transfer was cut after block 4 of 91")
+	gate := make(chan struct{})
+	close(gate)
+	e := startWith(t, s, st, nil, gate, func(k *tuning) { k.releaseBannerTimeout = 300 * time.Millisecond })
+	waitFor(t, "reports", func() bool { return e.d.Status().Reporting })
+	if err := e.d.RollbackApply(reqCtx(t), want.ID); err != nil {
+		t.Fatalf("RollbackApply: %v", err)
+	}
+	got := waitApplyEnd(t, e.d)
+	msg := "rollback not sent: the machine did not go idle; the apply is still open"
+	if got.State != ApplyOpen || got.ID != want.ID || got.Message != msg || got.Action != "rollback" {
+		t.Errorf("state %q, id %q, message %q, action %q; want open, %q, %q", got.State, got.ID, got.Message, got.Action, want.ID, msg)
+	}
+	if _, rec := storedApply(t, e.st); rec.State != "open" {
+		t.Errorf("stored state %q", rec.State)
+	}
+	bootConns(t, s, 0)
+}
+
+// The changes keep a degree sign through the store: Old is the MCu's
+// value made UTF-8, New takes its unit.
+func TestChangesRoundTrip(t *testing.T) {
+	t.Parallel()
+	f := applyFixture(t)
+	_, changes, err := edit(applyLayout, backup.ParseMCu(f.MCu), f.Image, []ApplySet{{Path: "Alpha/Temp", Value: "92"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 1 || changes[0].Old != "-°" || changes[0].New != "92°" {
+		t.Fatalf("changes %+v", changes)
+	}
+	st := openStore(t)
+	d := New(daemonConfig("127.0.0.1:1", st))
+	e := &applyEntry{
+		Apply: Apply{ID: "abc234", State: ApplyOpen, Firmware: "3.2", Changes: changes},
+		mcu:   f.MCu, mcm: f.MCm, old: f.Image, img: f.Image,
+	}
+	if err := d.saveApply(e, e.Apply); err != nil {
+		t.Fatal(err)
+	}
+	if stored, _ := storedApply(t, st); !slices.Equal(stored.Changes, changes) {
+		t.Errorf("stored changes %+v, want %+v", stored.Changes, changes)
+	}
+}
+
+// Connected without a report: the close says so.
+func TestCloseNoReport(t *testing.T) {
+	t.Parallel()
+	// Another XML name: the daemon connects but never starts reports.
+	s := applySim(t, sim.Config{Responses: map[string][]string{"MC?": {"XML=other"}}})
+	st := openStore(t)
+	storeRecord(t, st, ApplyOpen, "apply", stepEntering)
+	gate := make(chan struct{})
+	close(gate)
+	e := startWith(t, s, st, nil, gate)
+	waitFor(t, "connected", func() bool { return e.d.Status().Connected })
+	got, err := e.d.CloseApply(reqCtx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := "not read: medewid has no report from the machine yet"; got.State != ApplyClosed || got.Message != msg {
+		t.Errorf("state %q, message %q; want closed, %q", got.State, got.Message, msg)
+	}
+	if _, m := dumpsSent(s); m != 0 {
+		t.Errorf("MCm sent %d times", m)
+	}
+}
+
+// A close whose record write fails twice is refused: the apply stays
+// open in the store and in memory.
+func TestCloseStoreFails(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	st := openStore(t)
+	want := storeRecord(t, st, ApplyOpen, "apply", stepEntering)
+	var failing atomic.Bool
+	reg := prometheus.NewRegistry()
+	gate := make(chan struct{})
+	close(gate)
+	e := startWith(t, s, st, reg, gate, func(k *tuning) {
+		k.applyStoreWrite = func(ctx context.Context, write func(context.Context) error) error {
+			if failing.Load() {
+				return errors.New("disk full")
+			}
+			return write(ctx)
+		}
+	})
+	waitFor(t, "reports", func() bool { return e.d.Status().Reporting })
+	failing.Store(true)
+	if _, err := e.d.CloseApply(reqCtx(t)); !errors.Is(err, ErrApplyStore) {
+		t.Errorf("CloseApply: %v, want ErrApplyStore", err)
+	}
+	if a, _ := e.d.Apply(); a.State != ApplyOpen || a.Message != want.Message {
+		t.Errorf("Apply() = %q, %q", a.State, a.Message)
+	}
+	if st := e.d.Status(); st.Apply == nil || st.Apply.State != ApplyOpen {
+		t.Errorf("Status().Apply = %+v", st.Apply)
+	}
+	if _, rec := storedApply(t, e.st); rec.State != "open" {
+		t.Errorf("stored state %q", rec.State)
+	}
+	if v := val(t, reg, "medewid_apply_open"); v != 1 {
+		t.Errorf("medewid_apply_open = %v, want 1", v)
+	}
+	if _, err := e.d.SetPower(reqCtx(t), PowerEco); !errors.Is(err, ErrApplyOpen) {
+		t.Errorf("SetPower: %v, want ErrApplyOpen", err)
+	}
+	failing.Store(false)
+	if got, err := e.d.CloseApply(reqCtx(t)); err != nil || got.State != ApplyClosed {
+		t.Errorf("CloseApply again: %q, %v", got.State, err)
+	}
+}
+
+// A record the start-up cannot read stops Run with an error that names
+// it; Run never dials.
+func TestStartBadRecord(t *testing.T) {
+	t.Parallel()
+	st := openStore(t)
+	if err := st.SaveApply(context.Background(), store.ApplyRecord{
+		ID: "abc234", State: "open", Doc: []byte("{not json"), Updated: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := New(daemonConfig("127.0.0.1:1", st))
+	var dials atomic.Int32
+	d.tn.dial = func(context.Context, string) (*leva.Conn, error) {
+		dials.Add(1)
+		return nil, errors.New("test: no dial")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), waitLong)
+	defer cancel()
+	err := d.Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "apply record") {
+		t.Errorf("Run = %v, want an error naming the apply record", err)
+	}
+	if n := dials.Load(); n != 0 {
+		t.Errorf("%d dials", n)
 	}
 }

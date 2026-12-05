@@ -1178,6 +1178,7 @@ func TestApplyStoreWriteFails(t *testing.T) {
 			result:  ResultNotApplied,
 			message: msgNotSaved + "; the record could not be saved",
 			stored:  "running",
+			writes:  5, // the confirm's, two for the dropped step, two for the end
 		},
 		{
 			name:    "the step before the transfer",
@@ -1224,6 +1225,10 @@ func TestApplyStoreWriteFails(t *testing.T) {
 			}
 			if n := s.BootloaderConns(); n != tc.boot {
 				t.Errorf("bootloader connections %d, want %d", n, tc.boot)
+			}
+			// A step whose write failed before the transfer did not happen.
+			if tc.boot == 0 && slices.Contains(stepTexts(got), stepEntering) {
+				t.Errorf("steps %q hold %q", stepTexts(got), stepEntering)
 			}
 			if _, rec := storedApply(t, e.st); rec.State != tc.stored {
 				t.Errorf("stored state %q, want %q", rec.State, tc.stored)

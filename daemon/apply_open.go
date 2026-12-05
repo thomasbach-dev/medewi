@@ -99,7 +99,9 @@ func (d *Daemon) resend(ctx context.Context, conn *leva.Conn, id string, rollbac
 		step += "; it was open: " + next.Message
 	}
 	next.State, next.Action, next.Power = ApplyRunning, action, st.Power
-	next.Result, next.Message, next.Advice, next.Findings = "", "", "", nil
+	// The advice stays until bytes may reach the bootloader (runApply):
+	// a retry that sends nothing leaves the apply as open as it was.
+	next.Result, next.Message, next.Findings = "", "", nil
 	next.Steps = []ApplyStep{{At: d.tn.now(), Text: step}}
 	// Stored first: a failed write leaves the apply open and sends nothing.
 	if err := d.saveApply(e, next); err != nil {
@@ -127,8 +129,10 @@ func (d *Daemon) resend(ctx context.Context, conn *leva.Conn, id string, rollbac
 // connected it reads MCm once and says in the Message what the machine
 // holds: "the machine holds the old settings", "… the new settings",
 // "… neither: N rows differ from the old image"; else "not read: …". It
-// closes in every case, with ResultClosedByHand. Errors: ErrNoOpenApply,
-// ErrApplyRunning, and the caller's ctx (then nothing is closed).
+// closes in every case, with ResultClosedByHand, once the record is
+// stored. Errors: ErrNoOpenApply, ErrApplyRunning, ErrApplyStore (the
+// record could not be stored; the apply stays open) and the caller's ctx
+// (then nothing is closed).
 func (d *Daemon) CloseApply(ctx context.Context) (Apply, error) {
 	var (
 		out  Apply
@@ -163,7 +167,13 @@ func (d *Daemon) closeOpen(ctx context.Context, conn *leva.Conn) (Apply, error) 
 	if err := ctx.Err(); err != nil {
 		return Apply{}, err // the caller gave up: it would not learn the line
 	}
-	d.endEntry(e, ApplyClosed, ResultClosedByHand, line)
+	slog.Info("apply closed by hand", "id", e.ID, "message", line)
+	if err := d.commitEntry(e, func(x *Apply) {
+		x.State, x.Result, x.Message, x.Advice = ApplyClosed, ResultClosedByHand, line, ""
+		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: line})
+	}); err != nil {
+		return Apply{}, fmt.Errorf("%w: %w; the apply is still open", ErrApplyStore, err)
+	}
 	d.ap.mu.Lock()
 	defer d.ap.mu.Unlock()
 	return e.clone(), nil
@@ -172,12 +182,15 @@ func (d *Daemon) closeOpen(ctx context.Context, conn *leva.Conn) (Apply, error) 
 // holds reads MCm once and says what the machine holds against e's old
 // and new image, or why it was not read.
 func (d *Daemon) holds(ctx context.Context, conn *leva.Conn, e *applyEntry) string {
-	if err := d.refuse(conn, d.Status(), false); err != nil {
+	st := d.Status()
+	if err := d.refuse(conn, st, false); err != nil {
 		switch {
 		case errors.Is(err, ErrReleased):
 			return "not read: the machine is released"
 		case errors.Is(err, ErrBrewOpen):
 			return "not read: a brew is open"
+		case conn != nil && st.Connected: // refuse: no report yet
+			return "not read: medewid has no report from the machine yet"
 		}
 		return "not read: medewid is not connected"
 	}
@@ -206,7 +219,8 @@ func (d *Daemon) holds(ctx context.Context, conn *leva.Conn, e *applyEntry) stri
 
 // loadApply reads the apply record at start (spec, "Restart and stop").
 // An open or closed record is kept as it is. A running record without
-// the step before the transfer sent nothing: it is closed "not applied".
+// the step before the transfer sent nothing (notSentEntry): an apply is
+// closed "not applied", a retry or rollback goes back to open.
 // A running record with it is kept running and returned: the start-up
 // reads MCm once the first session reports (resume). Nothing goes to the
 // bootloader here.
@@ -230,7 +244,7 @@ func (d *Daemon) loadApply(ctx context.Context) (*applyRun, error) {
 		return nil, nil
 	}
 	if !slices.ContainsFunc(e.Steps, func(s ApplyStep) bool { return s.Text == stepEntering }) {
-		d.endEntry(e, ApplyClosed, ResultNotApplied, msgStopped)
+		d.notSentEntry(e, whyStopped)
 		return nil, nil
 	}
 	l, ok := d.tn.layoutFor(e.Firmware)
@@ -253,7 +267,8 @@ func (d *Daemon) loadApply(ctx context.Context) (*applyRun, error) {
 // was sent, without the power step. Start it with startResume.
 func (d *Daemon) resume(a *applyRun, start time.Time) {
 	ctx := d.runCtx
-	d.applyStep(a, "medewid started again during the transfer; reading what the machine holds")
+	// The transfer may have started: an earlier advice no longer holds.
+	d.stepClearing(a, "medewid started again during the transfer; reading what the machine holds")
 	d.afterTransfer(ctx, a, start, a.img, "the image sent", false)
 }
 

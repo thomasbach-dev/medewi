@@ -39,10 +39,16 @@ const (
 	msgFinding        = "applied, with a finding"
 	msgUnchecked      = "applied; the settings as the machine shows them were not checked"
 	msgRolledBack     = "rolled back and verified"
-	msgNotIdle        = "not applied: nothing was sent (the machine did not go idle)"
 	msgResetUnchanged = "not applied: the controller was reset, the settings are unchanged"
-	msgStopped        = "not applied: nothing was sent (medewid stopped)"
-	msgNotSaved       = "not applied: nothing was sent (the record could not be saved before the transfer)"
+	msgNotIdle        = "not applied: nothing was sent (" + whyNotIdle + ")"
+	msgNotSaved       = "not applied: nothing was sent (" + whyNotSaved + ")"
+)
+
+// Why a run sent nothing (notSent).
+const (
+	whyNotIdle  = "the machine did not go idle"
+	whyStopped  = "medewid stopped"
+	whyNotSaved = "the record could not be saved before the transfer"
 )
 
 // stepEntering is the step stored before the first byte goes to the
@@ -268,24 +274,28 @@ func (d *Daemon) runApply(a *applyRun) {
 	}
 	if !banner || ctx.Err() != nil {
 		d.unhold()
-		msg := msgNotIdle
+		why := whyNotIdle
 		if ctx.Err() != nil { // a stop ended the session: its banner says nothing
-			msg = msgStopped
+			why = whyStopped
 		}
-		d.applyEnd(a, ApplyClosed, ResultNotApplied, msg)
+		d.notSent(a, why)
 		return
 	}
 	// The start-up reads a running record without this step as "nothing
-	// was sent": without it in the store, nothing is sent.
-	if err := d.stepSaved(a, stepEntering); err != nil {
+	// was sent": without it in the store, nothing is sent, and the step
+	// is not kept in memory either.
+	slog.Info("apply", "id", a.e.ID, "step", stepEntering)
+	if err := d.commitEntry(a.e, func(x *Apply) {
+		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: stepEntering})
+	}); err != nil {
 		d.unhold()
-		d.applyEnd(a, ApplyClosed, ResultNotApplied, msgNotSaved)
+		d.notSent(a, whyNotSaved)
 		return
 	}
 	// Not cut by Run's end: a stop waits for the session (SessionLimit).
 	res := restore.Send(context.WithoutCancel(ctx), d.cfg.BootloaderAddr, a.img, a.e.Firmware, d.tn.restoreOpts)
 	if res.Outcome == bootloader.Sent {
-		d.applyStep(a, fmt.Sprintf("sent %d blocks", res.Blocks))
+		d.stepClearing(a, fmt.Sprintf("sent %d blocks", res.Blocks))
 	}
 	if ctx.Err() != nil {
 		slog.Warn("medewid stops after a transfer; the apply stays running", "id", a.e.ID, "outcome", res.Outcome)
@@ -295,7 +305,7 @@ func (d *Daemon) runApply(a *applyRun) {
 	switch res.Outcome {
 	case bootloader.NotStarted:
 		d.unhold()
-		d.applyEnd(a, ApplyClosed, ResultNotApplied, "not applied: nothing was sent ("+notStarted(res, a.e.Firmware)+")")
+		d.notSent(a, notStarted(res, a.e.Firmware))
 		return
 	case bootloader.Partial:
 		d.unhold()
@@ -304,7 +314,7 @@ func (d *Daemon) runApply(a *applyRun) {
 		d.applyEnd(a, ApplyOpen, reason, reason)
 		return
 	case bootloader.ResetOnly:
-		d.applyStep(a, "reset only: the controller was reset, nothing was written")
+		d.stepClearing(a, "reset only: the controller was reset, nothing was written")
 		expect, what = a.prior, "the old image"
 	}
 	start := d.tn.now()
@@ -616,12 +626,19 @@ func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.M
 
 // applyStep appends a step to the record; a failed write does not stop
 // the run (see applyUpdate).
-func (d *Daemon) applyStep(a *applyRun, text string) { _ = d.stepSaved(a, text) }
-
-// stepSaved is applyStep; the error is the store write's.
-func (d *Daemon) stepSaved(a *applyRun, text string) error {
+func (d *Daemon) applyStep(a *applyRun, text string) {
 	slog.Info("apply", "id", a.e.ID, "step", text)
-	return d.updateEntry(a.e, func(x *Apply) {
+	d.applyUpdate(a, func(x *Apply) {
+		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: text})
+	})
+}
+
+// stepClearing is applyStep for a step after which the earlier advice no
+// longer holds: bytes may have reached the bootloader.
+func (d *Daemon) stepClearing(a *applyRun, text string) {
+	slog.Info("apply", "id", a.e.ID, "step", text)
+	d.applyUpdate(a, func(x *Apply) {
+		x.Advice = ""
 		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: text})
 	})
 }
@@ -630,6 +647,27 @@ func (d *Daemon) stepSaved(a *applyRun, text string) error {
 // message is its last step.
 func (d *Daemon) applyEnd(a *applyRun, state ApplyState, result, message string) {
 	d.endEntry(a.e, state, result, message)
+}
+
+// notSent ends a run that sent nothing to the bootloader; why says why.
+// A first apply closes "not applied". A retry or rollback started from
+// an open apply, whose machine may hold a partly written image: it goes
+// back to open, with its id and its earlier advice.
+func (d *Daemon) notSent(a *applyRun, why string) {
+	d.notSentEntry(a.e, why)
+}
+
+// notSentEntry is notSent on e.
+func (d *Daemon) notSentEntry(e *applyEntry, why string) {
+	d.ap.mu.Lock()
+	action := e.Action
+	d.ap.mu.Unlock()
+	if action != "retry" && action != "rollback" {
+		d.endEntry(e, ApplyClosed, ResultNotApplied, "not applied: nothing was sent ("+why+")")
+		return
+	}
+	reason := action + " not sent: " + why + "; the apply is still open"
+	d.endEntry(e, ApplyOpen, reason, reason)
 }
 
 // endEntry is applyEnd on e.
@@ -661,6 +699,18 @@ func (d *Daemon) applyUpdate(a *applyRun, fn func(*Apply)) { _ = d.updateEntry(a
 // it was stored. A change into closed counts the result in
 // medewid_applies_total.
 func (d *Daemon) updateEntry(e *applyEntry, fn func(*Apply)) error {
+	return d.changeEntry(e, fn, false)
+}
+
+// commitEntry is updateEntry for a change that must not happen unless it
+// is stored: if the write fails twice, memory and status stay as they
+// were and the error is returned.
+func (d *Daemon) commitEntry(e *applyEntry, fn func(*Apply)) error {
+	return d.changeEntry(e, fn, true)
+}
+
+// changeEntry is updateEntry (orAbandon false) and commitEntry (true).
+func (d *Daemon) changeEntry(e *applyEntry, fn func(*Apply), orAbandon bool) error {
 	d.ap.mu.Lock()
 	next := e.clone()
 	d.ap.mu.Unlock()
@@ -671,6 +721,10 @@ func (d *Daemon) updateEntry(e *applyEntry, fn func(*Apply)) error {
 	if err != nil {
 		slog.Warn("storing the apply record failed; trying once more", "id", next.ID, "err", err)
 		err = d.saveApply(e, next)
+	}
+	if err != nil && orAbandon {
+		slog.Error("the apply record could not be saved; the change is dropped", "id", next.ID, "state", next.State, "err", err)
+		return err
 	}
 	if err != nil {
 		slog.Error("the apply record could not be saved; the store is behind", "id", next.ID, "state", next.State, "err", err)
