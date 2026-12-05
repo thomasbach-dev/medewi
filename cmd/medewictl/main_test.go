@@ -447,9 +447,9 @@ func TestInsecurePlainHTTP(t *testing.T) {
 			`"power":"active","firmware":"3.2","temp":91,"setpoint":91,"last_brew":null}`))
 	}))
 	defer srv.Close()
-	t.Setenv("MEDEWID_CTL_CERT", "")
-	t.Setenv("MEDEWID_CTL_KEY", "")
-	t.Setenv("MEDEWID_CTL_CA", "")
+	t.Setenv("MEDEWICTL_CERT", "")
+	t.Setenv("MEDEWICTL_KEY", "")
+	t.Setenv("MEDEWICTL_CA", "")
 	for _, args := range [][]string{
 		{"--insecure", "--url", srv.URL, "status"},
 		{"status", "--insecure", "--url", srv.URL},
@@ -484,9 +484,9 @@ func TestInsecureNeedsHTTPURL(t *testing.T) {
 
 func TestEnvAndMissingConfig(t *testing.T) {
 	t.Setenv("MEDEWID_URL", "")
-	t.Setenv("MEDEWID_CTL_CERT", "")
-	t.Setenv("MEDEWID_CTL_KEY", "")
-	t.Setenv("MEDEWID_CTL_CA", "")
+	t.Setenv("MEDEWICTL_CERT", "")
+	t.Setenv("MEDEWICTL_KEY", "")
+	t.Setenv("MEDEWICTL_CA", "")
 	var out, errb bytes.Buffer
 	if code := run([]string{"status"}, &out, &errb); code != 2 {
 		t.Fatalf("exit %d, want 2", code)
@@ -496,8 +496,65 @@ func TestEnvAndMissingConfig(t *testing.T) {
 // clearEnv unsets the connection variables so only flags and defaults count.
 func clearEnv(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"MEDEWID_URL", "MEDEWID_CTL_CERT", "MEDEWID_CTL_KEY", "MEDEWID_CTL_CA"} {
+	for _, k := range []string{
+		"MEDEWID_URL", "MEDEWICTL_CERT", "MEDEWICTL_KEY", "MEDEWICTL_CA",
+		"MEDEWID_CTL_CERT", "MEDEWID_CTL_KEY", "MEDEWID_CTL_CA", "MEDEWICTL_BACKUP_DIR",
+	} {
 		t.Setenv(k, "")
+	}
+}
+
+func TestRenamedVariables(t *testing.T) {
+	clearEnv(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"connected":true}`))
+	}))
+	defer srv.Close()
+	args := tlsArgs(t, srv)
+	t.Setenv("MEDEWICTL_CERT", argVal(t, args, "--cert"))
+	t.Setenv("MEDEWICTL_KEY", argVal(t, args, "--key"))
+	t.Setenv("MEDEWICTL_CA", argVal(t, args, "--ca"))
+	var out, errb bytes.Buffer
+	if code := run([]string{"--url", srv.URL, "status"}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+}
+
+func TestOldVariableNamed(t *testing.T) {
+	for _, p := range [][2]string{
+		{"MEDEWID_CTL_CERT", "MEDEWICTL_CERT"},
+		{"MEDEWID_CTL_KEY", "MEDEWICTL_KEY"},
+		{"MEDEWID_CTL_CA", "MEDEWICTL_CA"},
+	} {
+		t.Run(p[0], func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv(p[0], "/nonexistent/value")
+			var out, errb bytes.Buffer
+			code := run([]string{"--url", "https://127.0.0.1:1", "status"}, &out, &errb)
+			want := "medewictl: " + p[0] + " is now " + p[1] + "; rename it\n"
+			if code != 2 || errb.String() != want {
+				t.Fatalf("exit %d, stderr %q, want %q", code, errb.String(), want)
+			}
+		})
+	}
+}
+
+func TestOldAndNewVariableBothSet(t *testing.T) {
+	clearEnv(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"connected":true}`))
+	}))
+	defer srv.Close()
+	args := tlsArgs(t, srv)
+	t.Setenv("MEDEWICTL_CERT", argVal(t, args, "--cert"))
+	t.Setenv("MEDEWICTL_KEY", argVal(t, args, "--key"))
+	t.Setenv("MEDEWICTL_CA", argVal(t, args, "--ca"))
+	t.Setenv("MEDEWID_CTL_CERT", "/nonexistent/old")
+	t.Setenv("MEDEWID_CTL_KEY", "/nonexistent/old")
+	t.Setenv("MEDEWID_CTL_CA", "/nonexistent/old")
+	var out, errb bytes.Buffer
+	if code := run([]string{"--url", srv.URL, "status"}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
 	}
 }
 

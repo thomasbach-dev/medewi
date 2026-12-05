@@ -35,9 +35,9 @@ type config struct {
 
 func (c *config) register(fs *pflag.FlagSet) {
 	fs.StringVar(&c.url, "url", c.url, "medewid base URL (env MEDEWID_URL)")
-	fs.StringVar(&c.cert, "cert", c.cert, "client certificate (env MEDEWID_CTL_CERT)")
-	fs.StringVar(&c.key, "key", c.key, "client key (env MEDEWID_CTL_KEY)")
-	fs.StringVar(&c.ca, "ca", c.ca, "CA file trusted for the server (env MEDEWID_CTL_CA)")
+	fs.StringVar(&c.cert, "cert", c.cert, "client certificate (env MEDEWICTL_CERT)")
+	fs.StringVar(&c.key, "key", c.key, "client key (env MEDEWICTL_KEY)")
+	fs.StringVar(&c.ca, "ca", c.ca, "CA file trusted for the server (env MEDEWICTL_CA)")
 	fs.BoolVar(&c.insecure, "insecure", c.insecure, "plain HTTP without certificates, for a medewid run with --insecure-http (needs an http:// URL)")
 }
 
@@ -58,19 +58,37 @@ func usage(w io.Writer) {
   reclaim                    take it back now
 
 Defaults come from $MEDEWID_URL (e.g. https://brewhost:8443),
-$MEDEWID_CTL_CERT, $MEDEWID_CTL_KEY and $MEDEWID_CTL_CA; unset cert,
+$MEDEWICTL_CERT, $MEDEWICTL_KEY and $MEDEWICTL_CA; unset cert,
 key and ca fall back to client.crt, client.key and ca.crt in
 $XDG_CONFIG_HOME/medewi (~/.config/medewi).
 --insecure talks plain HTTP to a medewid started with --insecure-http
 (e.g. --url http://127.0.0.1:8080); it never skips certificate checks.`)
 }
 
+// oldNames maps the retired certificate variables to their new names.
+var oldNames = [][2]string{
+	{"MEDEWID_CTL_CERT", "MEDEWICTL_CERT"},
+	{"MEDEWID_CTL_KEY", "MEDEWICTL_KEY"},
+	{"MEDEWID_CTL_CA", "MEDEWICTL_CA"},
+}
+
+// refuseOldNames fails when an old variable is set and its new name is not,
+// so a stale environment is not silently ignored.
+func refuseOldNames(getenv func(string) string) error {
+	for _, p := range oldNames {
+		if getenv(p[0]) != "" && getenv(p[1]) == "" {
+			return fmt.Errorf("%s is now %s; rename it", p[0], p[1])
+		}
+	}
+	return nil
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	cfg := &config{
 		url:  os.Getenv("MEDEWID_URL"),
-		cert: os.Getenv("MEDEWID_CTL_CERT"),
-		key:  os.Getenv("MEDEWID_CTL_KEY"),
-		ca:   os.Getenv("MEDEWID_CTL_CA"),
+		cert: os.Getenv("MEDEWICTL_CERT"),
+		key:  os.Getenv("MEDEWICTL_KEY"),
+		ca:   os.Getenv("MEDEWICTL_CA"),
 	}
 	fs := pflag.NewFlagSet("medewictl", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -81,6 +99,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if errors.Is(err, pflag.ErrHelp) {
 			return 0
 		}
+		_, _ = fmt.Fprintf(stderr, "medewictl: %v\n", err)
+		return 2
+	}
+	if err := refuseOldNames(os.Getenv); err != nil {
 		_, _ = fmt.Fprintf(stderr, "medewictl: %v\n", err)
 		return 2
 	}

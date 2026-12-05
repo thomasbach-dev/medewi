@@ -91,7 +91,7 @@ listener. Rules the code imposes:
 - **TLS 1.3 only**, on both the daemon and `medewictl`.
 - **The server certificate's SAN must match the name clients use** (the
   host in `MEDEWID_URL`, Prometheus' `server_name`, the panel's URL).
-- **`medewictl` trusts only `MEDEWID_CTL_CA`**, no system roots: that file
+- **`medewictl` trusts only `MEDEWICTL_CA`**, no system roots: that file
   must hold the CA that signed the *server* certificate.
 - **Certificates are read once, at start.** systemd copies the credential
   files when the unit starts, so a renewed certificate takes effect only
@@ -142,7 +142,7 @@ openssl pkcs12 -export -inkey phone.key -in phone.crt -certfile ca.crt \
 ```
 
 The same `ca.crt` is the server's client CA (`tlsClientCA`), `medewictl`'s
-`MEDEWID_CTL_CA` and Prometheus' `ca_file`; `metrics-ca.crt` is
+`MEDEWICTL_CA` and Prometheus' `ca_file`; `metrics-ca.crt` is
 `tlsMetricsCA`. Only `server.crt`, `server.key`, `ca.crt` and
 `metrics-ca.crt` go to the brewhost. Renew the server certificate
 before its 825 days run out, then restart the unit.
@@ -254,8 +254,8 @@ MEDEWID_URL=https://brewhost.lan:8443
 PKI=$HOME/medewid-pki
 
 curl -fsS http://127.0.0.1:9114/healthz     # on the brewhost
-MEDEWID_URL=$MEDEWID_URL MEDEWID_CTL_CA=$PKI/ca.crt \
-  MEDEWID_CTL_CERT=$PKI/medewictl.crt MEDEWID_CTL_KEY=$PKI/medewictl.key \
+MEDEWID_URL=$MEDEWID_URL MEDEWICTL_CA=$PKI/ca.crt \
+  MEDEWICTL_CERT=$PKI/medewictl.crt MEDEWICTL_KEY=$PKI/medewictl.key \
   medewictl status
 ```
 

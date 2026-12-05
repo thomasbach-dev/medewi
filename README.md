@@ -219,8 +219,8 @@ makes an unsynced clock less likely to prune the raw log; a hard guarantee
 that the clock is synced needs `systemd-time-wait-sync` (your choice; the
 module does not enable it). The module never passes `--insecure-http`.
 
-`medewictl` is the client: `MEDEWID_URL` plus `MEDEWID_CTL_CERT`,
-`MEDEWID_CTL_KEY` and `MEDEWID_CTL_CA` for the client certificate and the
+`medewictl` is the client: `MEDEWID_URL` plus `MEDEWICTL_CERT`,
+`MEDEWICTL_KEY` and `MEDEWICTL_CA` for the client certificate and the
 server CA. Unset, the three files default to `client.crt`, `client.key` and
 `ca.crt` in `$XDG_CONFIG_HOME/medewi` (`~/.config/medewi`). Against a local `medewid --insecure-http`, pass `--insecure` with an
 `http://` URL instead; `--insecure` never skips certificate checks over
