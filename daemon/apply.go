@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -354,8 +355,9 @@ func problemText(p backup.Problem) string {
 }
 
 // edit applies sets to a copy of img and returns it with the change list.
-// Old is the MCu's value; New is the edited entry formatted with the old
-// value's unit. A set Layout.Set refuses is ErrApplyInvalid with its text.
+// The changes come in the order of the MCu's menu (the paths' lines in u);
+// a path u lacks comes last, by path. Old is the MCu's value; New is the
+// edited entry formatted with the old value's unit. A set Layout.Set refuses is ErrApplyInvalid with its text.
 func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []byte, changes []ApplyChange, err error) {
 	out = slices.Clone(img)
 	changes = make([]ApplyChange, 0, len(sets))
@@ -376,6 +378,15 @@ func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []by
 			AlreadySet: bytes.Equal(img[e.Offset:end], out[e.Offset:end]),
 		})
 	}
+	line := func(path string) int {
+		if set, ok := u.Lookup(path); ok {
+			return set.Line
+		}
+		return math.MaxInt
+	}
+	slices.SortStableFunc(changes, func(a, b ApplyChange) int {
+		return cmp.Or(cmp.Compare(line(a.Path), line(b.Path)), cmp.Compare(a.Path, b.Path))
+	})
 	return out, changes, nil
 }
 
