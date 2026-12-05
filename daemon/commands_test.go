@@ -106,6 +106,32 @@ func waitSpecOK(t *testing.T, d *Daemon) {
 	})
 }
 
+// mcqUnanswered is the tuning of a test whose sim leaves MC? unanswered:
+// one try with an hour's first-line timeout, so the session stays
+// connected with its spec check not finished until the test ends.
+func mcqUnanswered(k *tuning) { k.mcqTries, k.mcqSpacing = 1, time.Hour }
+
+// specPendingSim is cfg with MC? unanswered (see mcqUnanswered).
+func specPendingSim(cfg sim.Config) sim.Config {
+	cfg.Responses["MC?"] = []string{}
+	return cfg
+}
+
+// waitSpecPending waits until d is connected and s got MC?: the spec
+// check runs and, with mcqUnanswered, does not finish.
+func waitSpecPending(t *testing.T, s *sim.Server, d *Daemon) {
+	t.Helper()
+	waitFor(t, "connected and MC? sent", func() bool {
+		return d.Status().Connected && count(s.Received(), "MC?") > 0
+	})
+}
+
+// waitSpecMismatch waits until MC? named another XML on d's connection.
+func waitSpecMismatch(t *testing.T, d *Daemon) {
+	t.Helper()
+	waitFor(t, "a spec mismatch", func() bool { st := d.Status(); return st.Connected && st.SpecMismatch })
+}
+
 // TestSetPowerRefusals pins Review Focus 4: each wrong situation has its own
 // error and sends no machine command. With dump set, the case requests both
 // dumps instead of a power change.
@@ -114,6 +140,7 @@ func TestSetPowerRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		cfg     func() sim.Config
+		tune    func(*tuning)
 		prepare func(t *testing.T, s *sim.Server, d *Daemon)
 		want    PowerState
 		dump    bool
@@ -148,10 +175,8 @@ func TestSetPowerRefusals(t *testing.T) {
 				cfg.Responses = map[string][]string{"MC?": {"XML=other"}}
 				return cfg
 			},
-			prepare: func(t *testing.T, s *sim.Server, d *Daemon) {
-				waitFor(t, "connected and MC? sent", func() bool {
-					return d.Status().Connected && count(s.Received(), "MC?") > 0
-				})
+			prepare: func(t *testing.T, _ *sim.Server, d *Daemon) {
+				waitSpecMismatch(t, d)
 			},
 			want:    PowerEco,
 			wantErr: ErrSpecMismatch,
@@ -163,11 +188,26 @@ func TestSetPowerRefusals(t *testing.T) {
 				cfg.Responses["MC?"] = []string{"XML=other"}
 				return cfg
 			},
-			prepare: func(t *testing.T, s *sim.Server, d *Daemon) {
-				waitFor(t, "connected and MC? sent", func() bool {
-					return d.Status().Connected && count(s.Received(), "MC?") > 0
-				})
+			prepare: func(t *testing.T, _ *sim.Server, d *Daemon) {
+				waitSpecMismatch(t, d)
 			},
+			dump:    true,
+			wantErr: ErrDisconnected,
+		},
+		{
+			// Connected, MC? not answered yet: not a mismatch.
+			name:    "spec check not finished",
+			cfg:     func() sim.Config { return specPendingSim(powerSim(idleLines(20))) },
+			tune:    mcqUnanswered,
+			prepare: waitSpecPending,
+			want:    PowerEco,
+			wantErr: ErrDisconnected,
+		},
+		{
+			name:    "spec check not finished dump",
+			cfg:     func() sim.Config { return specPendingSim(dumpSim(idleLines(20), fakeMCm)) },
+			tune:    mcqUnanswered,
+			prepare: waitSpecPending,
 			dump:    true,
 			wantErr: ErrDisconnected,
 		},
@@ -215,7 +255,11 @@ func TestSetPowerRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := startSim(t, tc.cfg())
-			d, _ := runDaemon(t, daemonConfig(s.Addr().String(), openStore(t)))
+			var tune []func(*tuning)
+			if tc.tune != nil {
+				tune = append(tune, tc.tune)
+			}
+			d, _ := runDaemon(t, daemonConfig(s.Addr().String(), openStore(t)), tune...)
 			tc.prepare(t, s, d)
 
 			start := time.Now()

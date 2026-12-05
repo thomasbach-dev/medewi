@@ -44,7 +44,11 @@ func powerFromPayload(p []byte) PowerState {
 type Status struct {
 	Connected bool // a connection passed WaitReady
 	SpecOK    bool // MC? named the loaded spec; reports run only then
-	Ready     bool // the boiler settled on the setpoint and the machine is active
+	// SpecMismatch: MC? named another XML on this connection. Before
+	// MC? has answered, SpecOK and SpecMismatch are both false. Not in
+	// the JSON API.
+	SpecMismatch bool
+	Ready        bool // the boiler settled on the setpoint and the machine is active
 	// MachineReady is the machine's own whole-machine READY ("[READY]"),
 	// which comes minutes after Ready; cleared by eco, standby, cold and
 	// disconnects.

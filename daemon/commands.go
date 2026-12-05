@@ -116,9 +116,10 @@ func (d *Daemon) send(req *request) error {
 
 // refuse runs the checks a request makes before sending anything, in this
 // order: (power only) an open apply (ErrApplyOpen), released
-// (ErrReleased), disconnected, (power only) spec mismatch, no report
-// observed yet on this connection (ErrDisconnected), (power only) cold or
-// unrecognised mode, brew open. A dump needs no known power mode.
+// (ErrReleased), disconnected, (power only) spec mismatch (MC? named
+// another XML), no report observed yet on this connection, which covers
+// a spec check that has not finished (ErrDisconnected), (power only) cold
+// or unrecognised mode, brew open. A dump needs no known power mode.
 func (d *Daemon) refuse(conn *leva.Conn, st Status, power bool) error {
 	switch {
 	case power && d.applyOpen():
@@ -127,7 +128,7 @@ func (d *Daemon) refuse(conn *leva.Conn, st Status, power bool) error {
 		return releasedErr(*st.ReleasedUntil)
 	case conn == nil || !st.Connected:
 		return ErrDisconnected
-	case power && !st.SpecOK:
+	case power && st.SpecMismatch:
 		return ErrSpecMismatch
 	case !st.Reporting:
 		return ErrDisconnected

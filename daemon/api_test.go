@@ -186,11 +186,7 @@ func TestAPIPowerErrorStatus(t *testing.T) {
 			cfg := powerSim(idleLines(20))
 			cfg.Responses = map[string][]string{"MC?": {"XML=other"}}
 			return cfg
-		}, func(t *testing.T, s *sim.Server, d *Daemon) {
-			waitFor(t, "connected and MC? sent", func() bool {
-				return d.Status().Connected && count(s.Received(), "MC?") > 0
-			})
-		}, 409},
+		}, func(t *testing.T, _ *sim.Server, d *Daemon) { waitSpecMismatch(t, d) }, 409},
 		{"no report yet", noReportSim, func(t *testing.T, _ *sim.Server, d *Daemon) { waitSpecOK(t, d) }, 503},
 		{
 			"disconnected", func() sim.Config { return powerSim(idleLines(20)) },

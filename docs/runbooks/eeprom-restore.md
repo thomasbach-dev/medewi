@@ -503,7 +503,10 @@ example, the machine did not go idle), the apply stays open as it was:
 `retry not sent: ...; the apply is still open`.
 
 A retry or rollback is refused while a brew is open, a program shows,
-or medewid is released or not connected.
+or medewid is released or not connected. Right after medewid connects
+again (for example after a failed transfer), it counts as not connected
+until the machine has named its XML and sent a report, about a second:
+wait a moment and try again.
 
 **The way by hand.** When medewid cannot reach the machine (it may sit
 in the bootloader menu), or a retry and a rollback both fail: restore

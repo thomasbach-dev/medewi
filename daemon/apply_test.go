@@ -191,12 +191,23 @@ func TestPlanRefusals(t *testing.T) {
 				return sim.Config{Responses: map[string][]string{"MC?": {"XML=other"}}}
 			},
 			noWait: true,
-			prepare: func(t *testing.T, s *sim.Server, d *Daemon, _ *testClock) {
-				waitFor(t, "connected and MC? sent", func() bool {
-					return d.Status().Connected && count(s.Received(), "MC?") > 0
-				})
+			prepare: func(t *testing.T, _ *sim.Server, d *Daemon, _ *testClock) {
+				waitSpecMismatch(t, d)
 			},
 			wantErr: ErrSpecMismatch,
+		},
+		{
+			// Connected, MC? not answered yet: not a mismatch.
+			name: "spec check not finished",
+			cfg: func() sim.Config {
+				return sim.Config{Responses: map[string][]string{"MC?": {}}}
+			},
+			tune:   mcqUnanswered,
+			noWait: true,
+			prepare: func(t *testing.T, s *sim.Server, d *Daemon, _ *testClock) {
+				waitSpecPending(t, s, d)
+			},
+			wantErr: ErrDisconnected,
 		},
 		{
 			name:   "no report yet",

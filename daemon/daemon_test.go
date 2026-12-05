@@ -169,12 +169,10 @@ func TestSpecMismatchDegrades(t *testing.T) {
 	cfg.Responses = map[string][]string{"MC?": {"XML=other"}}
 	s := startSim(t, cfg)
 	d, _ := runDaemon(t, daemonConfig(s.Addr().String(), openStore(t)))
-	waitFor(t, "connected and MC? sent", func() bool {
-		return d.Status().Connected && count(s.Received(), "MC?") > 0
-	})
+	waitSpecMismatch(t, d)
 	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		st := d.Status()
-		if !st.Connected || st.SpecOK || st.Power != PowerUnknown {
+		if !st.Connected || st.SpecOK || !st.SpecMismatch || st.Power != PowerUnknown {
 			t.Fatalf("status = %+v, want connected, spec mismatch, power unknown", st)
 		}
 	}

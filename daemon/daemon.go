@@ -450,6 +450,7 @@ func (d *Daemon) session(ctx context.Context) (started bool) {
 		slog.Error("machine XML does not match the loaded spec; not starting reports",
 			"machine", name, "spec", d.cfg.SpecName)
 		d.met.specMismatch.Set(1)
+		d.update(func(s *Status) { s.SpecMismatch = true })
 		d.holdUntilEnd(sctx, conn)
 		return false
 	}

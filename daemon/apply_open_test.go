@@ -281,6 +281,54 @@ func TestRetryRefusals(t *testing.T) {
 	}
 }
 
+// A retry or rollback of an apply left open (here: from the store at
+// start) right after a connect: before MC? has answered, the refusal is
+// "not connected", which tells a client to try again; only an MC? that
+// names another XML is a spec mismatch.
+func TestRetrySpecCheck(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		mcq     []string // the sim's MC? reply
+		tune    []func(*tuning)
+		wait    func(t *testing.T, s *sim.Server, d *Daemon)
+		wantErr error
+	}{
+		{
+			name:    "not finished",
+			mcq:     []string{},
+			tune:    []func(*tuning){mcqUnanswered},
+			wait:    waitSpecPending,
+			wantErr: ErrDisconnected,
+		},
+		{
+			name:    "another XML",
+			mcq:     []string{"XML=other"},
+			wait:    func(t *testing.T, _ *sim.Server, d *Daemon) { waitSpecMismatch(t, d) },
+			wantErr: ErrSpecMismatch,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := applySim(t, sim.Config{Responses: map[string][]string{"MC?": tc.mcq}})
+			st := openStore(t)
+			want := storeRecord(t, st, ApplyOpen, "apply", stepEntering)
+			gate := make(chan struct{})
+			close(gate)
+			e := startWith(t, s, st, nil, gate, tc.tune...)
+			tc.wait(t, s, e.d)
+			if err := e.d.RetryApply(reqCtx(t), want.ID); !errors.Is(err, tc.wantErr) {
+				t.Errorf("RetryApply: %v, want %v", err, tc.wantErr)
+			}
+			if err := e.d.RollbackApply(reqCtx(t), want.ID); !errors.Is(err, tc.wantErr) {
+				t.Errorf("RollbackApply: %v, want %v", err, tc.wantErr)
+			}
+			stillOpen(t, e, want.ID)
+			bootConns(t, s, 0)
+		})
+	}
+}
+
 func TestApplyRetryRollbackRace(t *testing.T) {
 	t.Parallel()
 	o := openApply(t, sim.Config{})

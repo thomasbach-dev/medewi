@@ -263,9 +263,13 @@ MEDEWID_URL=$MEDEWID_URL MEDEWICTL_CA=$PKI/ca.crt \
 ```
 
 `connected: true` and `spec_ok: true` mean the daemon talks to the
-machine with the right spec. `spec_ok: false` while connected means the
-XML's name does not match the firmware (see [Files](#2-files)); the
-daemon holds the connection without starting reports until you fix it.
+machine with the right spec. Right after a connect, `spec_ok` is false
+until the machine has answered `MC?` (about a second); requests are
+refused as "not connected" meanwhile. If it stays false while
+connected, the XML's name does not match the firmware (see
+[Files](#2-files)); the daemon holds the connection without starting
+reports until you fix it, and refuses power and apply requests with
+"machine XML does not match the loaded spec".
 
 The module also installs `levalog`, a wrapper that decodes the raw
 traffic log with the module's `xmlFile` built in (root only: the

@@ -257,11 +257,12 @@ func (d *Daemon) freshFrame(st Status) *DisplaySnapshot {
 
 // refuseApply runs the refusals of a plan, confirm, retry or rollback:
 // refuse(conn, st, false), whose last check is the open brew, with a spec
-// mismatch (ErrSpecMismatch) checked after released and disconnected and
-// before "no report yet"; then the program check on st.Display when it is
-// younger than frameMaxAge.
+// mismatch (ErrSpecMismatch: MC? named another XML) checked after
+// released and disconnected and before "no report yet"; a spec check
+// that has not finished is "no report yet" (ErrDisconnected). Then the
+// program check on st.Display when it is younger than frameMaxAge.
 func (d *Daemon) refuseApply(conn *leva.Conn, st Status) error {
-	if st.ReleasedUntil == nil && conn != nil && st.Connected && !st.SpecOK {
+	if st.ReleasedUntil == nil && conn != nil && st.Connected && st.SpecMismatch {
 		return ErrSpecMismatch
 	}
 	if err := d.refuse(conn, st, false); err != nil {
