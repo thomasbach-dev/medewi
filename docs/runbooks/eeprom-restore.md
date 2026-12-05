@@ -94,8 +94,11 @@ with the machine's and refuses another.
 - **An edited image**, to change settings. Make it from the fresh
   backup with `levabak write --set`. Keep the firmware version in its
   name, so `levarestore` can check it. The example sets the eco timer
-  to 46 minutes; `levabak show --eeprom` lists the paths that can be
-  set.
+  to 46 minutes. `--set` takes a setting's path as plain `levabak show`
+  prints it (`Eco/Eco`). Only settings with a known EEPROM entry can
+  be set, and not those of confidence "guess". `levabak show --eeprom`
+  lists those entries with their confidence; its `name` column is
+  medewi's own wording, not the path.
 
   ```sh
   D=private/backups
@@ -284,7 +287,9 @@ the machine: medewid ends its own session for the transfer and takes
 the machine back afterwards. `medewictl apply --help` has the flags.
 
 It takes the settings that `levabak layout` knows, except those of
-confidence "guess"; `levabak show --eeprom` lists the paths. Write each
+confidence "guess". `levabak show --eeprom` lists those entries with
+their confidence; its `name` column is medewi's own wording, not the
+path (see below for the path). Write each
 value as the machine's menu shows it; a unit after the number is
 ignored. There are no range limits: medewid takes every value that the
 entry can store (not negative, a multiple of the entry's step, not too
@@ -301,12 +306,6 @@ levabak show --path 'Eco/' "$D"      # the settings of one menu, with their path
 
 Some names appear in more than one menu; the unit tells them apart
 (minutes, degrees).
-
-After an apply, a retry or a rollback the machine has just restarted:
-for a short while a power switch (`medewictl power ...`) can be refused
-or time out. Try again once `medewictl status` shows the machine ready
-(`connected: true`, `spec_ok: true`); if it is refused again, wait a
-minute more.
 
 ### Prerequisites
 
@@ -486,7 +485,7 @@ apply k3f9x2 (firmware 3.2): open, apply
 13:27:41 session ended, entering the bootloader
 13:28:02 partly written: the transfer was cut after block 40 of 91
 The apply k3f9x2 is open. The machine may show wrong settings.
-After a cut transfer either way works: --retry sends the new settings, --rollback the old ones.
+Either way works here: --retry sends the new settings, --rollback the old ones.
   medewictl apply --retry k3f9x2      send the new settings again
   medewictl apply --rollback k3f9x2   send the old settings
   medewictl apply --close             close it, after a repair by other means
@@ -506,18 +505,13 @@ dumps, if you have no copy yet.
 - After the bootloader refused the image (`partly written: the
   bootloader refused the image ...`): roll back. The status then lists
   the rollback first, with `(advised: the bootloader refused the
-  image)`. The same image would likely be refused again.
+  image)`. The same image would likely be refused again. One exception
+  follows.
 
-**A cut transfer and the settings checksum.** After a cut transfer the
-bootloader has stored the first blocks of the new image. Among them is
-the new settings checksum byte, which no longer fits the old settings
-in the rest of the image. `levabak check` does not see that: its `ok`
-does not test the settings checksum. So do not switch the machine off,
-and do not change settings by hand on the machine. Retry or roll back.
-
-**The bootloader refused the image after the last block.** Then the
-whole image may have landed. The backup and `levabak diff` against the
-pre-apply backup show it:
+**After a refused image: look first.** The bootloader may refuse the
+image only after the last block; then the whole image may have landed.
+Before you roll back, look at what the machine holds: take a backup and
+compare it with the pre-apply backup.
 
 ```sh
 ID=k3f9x2
@@ -528,10 +522,18 @@ NEW=$(ls "$D"/*_after-"$ID".mcu.txt | tail -1); echo "$NEW"
 levabak diff "$OLD" "$NEW"
 ```
 
-If the machine holds the new settings whole (the diff shows the
-plan's changes and nothing else), `--close` is a sound choice. `--close`
-itself also reads `MCm` and says what the machine holds (see "Close"
-below).
+- The diff shows exactly the plan's changes and nothing else (the
+  settings checksum row belongs to them): the image landed whole.
+  `medewictl apply --close` is enough. `--close` also reads `MCm` and
+  says what the machine holds (see "Close" below).
+- The diff shows anything else, or you are unsure: roll back.
+
+**A cut transfer and the settings checksum.** After a cut transfer the
+bootloader has stored the first blocks of the new image. Among them is
+the new settings checksum byte, which no longer fits the old settings
+in the rest of the image. `levabak check` does not see that: its `ok`
+does not test the settings checksum. So do not switch the machine off,
+and do not change settings by hand on the machine. Retry or roll back.
 
 ```sh
 ID=k3f9x2
@@ -588,6 +590,21 @@ says what the machine holds:
   dump): it closes anyway. Check the settings when medewid is back.
 
 The line stays in the record (`medewictl apply --status`).
+
+### The power switch after a restore
+
+After an apply, a retry or a rollback the controller has just
+restarted. medewid refuses a power switch (`medewictl power ...`) until
+two signs hold:
+
+- `medewictl status` shows `connected: true` and `power:` as `active`,
+  `eco` or `standby` (not `unknown`).
+- No apply is open: `medewictl apply --status` shows `no apply` or a
+  `closed` apply. An open apply refuses the power switch until it is
+  closed, however long you wait.
+
+If both hold and the switch is still refused or times out, wait a
+minute and try again.
 
 ## By hand (fallback)
 
@@ -782,8 +799,11 @@ themselves (the newest one).
 
 **To change settings**, make the edited image now and send it in place
 of the copy. Keep the unedited copy as `orig.hex`: it is the way back.
-The example sets the eco timer to 46 minutes; `levabak show --eeprom`
-lists the paths that can be set.
+The example sets the eco timer to 46 minutes. `--set` takes a
+setting's path as plain `levabak show` prints it (`Eco/Eco`). Only
+settings with a known EEPROM entry can be set, and not those of
+confidence "guess"; `levabak show --eeprom` lists those entries with
+their confidence (its `name` column is not the path).
 
 ```sh
 D=private/backups
