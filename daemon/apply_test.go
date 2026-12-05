@@ -1,0 +1,418 @@
+package daemon
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/sim"
+)
+
+// warmUpFrame is a running warm-up on the LCD (from program/lcd_test.go).
+var warmUpFrame = [4]string{"WARM-UP         ", "03m:01s", "  0%", ""}
+
+// showFrame puts rows into the status as the latest LCD frame, taken at at.
+func showFrame(d *Daemon, rows [4]string, at time.Time) {
+	d.update(func(s *Status) { s.Display = &DisplaySnapshot{Rows: rows, At: at} })
+}
+
+// dumpsSent counts the MCu and MCm commands the sim received.
+func dumpsSent(s *sim.Server) (mcu, mcm int) {
+	r := s.Received()
+	return count(r, "MCu"), count(r, "MCm")
+}
+
+func TestPlan(t *testing.T) {
+	t.Parallel()
+	f := applyFixture(t)
+	s := applySim(t, sim.Config{})
+	d, clk := applyDaemon(t, s)
+	showFrame(d, [4]string{"Ready", "", "", ""}, clk.Now())
+	u0, m0 := dumpsSent(s)
+
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Gain", Value: "30"}})
+	if err != nil {
+		t.Fatalf("PlanApply: %v", err)
+	}
+	if a.State != ApplyPlanned || len(a.ID) != 6 || a.Action != "" {
+		t.Errorf("state %q, id %q, action %q", a.State, a.ID, a.Action)
+	}
+	for _, c := range a.ID {
+		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789", c) {
+			t.Errorf("id %q holds %q", a.ID, c)
+		}
+	}
+	want := []ApplyChange{{Path: "Alpha/Gain", Old: "12.5%", New: "30.0%"}}
+	if !slices.Equal(a.Changes, want) {
+		t.Errorf("changes %+v, want %+v", a.Changes, want)
+	}
+	if want := clk.Now().Add(15 * time.Minute); !a.Expires.Equal(want) {
+		t.Errorf("expires %v, want %v", a.Expires, want)
+	}
+	if a.Power != PowerActive || a.Firmware != "3.2" || a.Blind {
+		t.Errorf("power %q, firmware %q, blind %v", a.Power, a.Firmware, a.Blind)
+	}
+	if u, m := dumpsSent(s); u != u0+1 || m != m0+1 {
+		t.Errorf("dumps sent: MCu %d, MCm %d; want %d, %d", u, m, u0+1, m0+1)
+	}
+	if !slices.Equal(s.Image(), f.Image) {
+		t.Error("the sim's image changed")
+	}
+	assertOnlyAllowed(t, s, "MCu", "MCm")
+
+	got, ok := d.Apply()
+	if !ok || got.ID != a.ID || !slices.Equal(got.Changes, a.Changes) {
+		t.Errorf("Apply() = %+v, %v", got, ok)
+	}
+	mcu, mcm, fw, ok := d.ApplyBackup(a.ID)
+	if !ok || fw != "3.2" || !slices.Equal(mcu, f.MCu) || !slices.Equal(mcm, f.MCm) {
+		t.Errorf("ApplyBackup: ok %v, firmware %q, MCu %d lines, MCm %d lines", ok, fw, len(mcu), len(mcm))
+	}
+	if _, _, _, ok := d.ApplyBackup("nosuch"); ok {
+		t.Error("ApplyBackup of an unknown id is ok")
+	}
+}
+
+func TestPlanNoSets(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	d, _ := applyDaemon(t, s)
+	a, err := d.PlanApply(reqCtx(t), nil)
+	if err != nil {
+		t.Fatalf("PlanApply: %v", err)
+	}
+	if a.State != ApplyPlanned || len(a.Changes) != 0 {
+		t.Errorf("state %q, changes %+v", a.State, a.Changes)
+	}
+	if !a.Blind {
+		t.Error("not blind without a frame")
+	}
+}
+
+func TestPlanAlreadySet(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	d, _ := applyDaemon(t, s)
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{
+		{Path: "Alpha/Level", Value: "3"},
+		{Path: "Alpha/Gain", Value: "12.5"},
+	})
+	if err != nil {
+		t.Fatalf("PlanApply: %v", err)
+	}
+	want := []ApplyChange{
+		{Path: "Alpha/Level", Old: "3", New: "3", AlreadySet: true},
+		{Path: "Alpha/Gain", Old: "12.5%", New: "12.5%", AlreadySet: true},
+	}
+	if !slices.Equal(a.Changes, want) {
+		t.Errorf("changes %+v, want %+v", a.Changes, want)
+	}
+}
+
+// TestPlanDumpRetry: a damaged MCu reply is asked for once more.
+func TestPlanDumpRetry(t *testing.T) {
+	t.Parallel()
+	var n atomic.Int32
+	n.Store(1)
+	s := applySim(t, sim.Config{MCuLines: damagedMCu(&n, applyMCuLines)})
+	d, _ := applyDaemon(t, s)
+	if _, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}); err != nil {
+		t.Fatalf("PlanApply: %v", err)
+	}
+	if u, m := dumpsSent(s); u != 2 || m != 1 {
+		t.Errorf("dumps sent: MCu %d, MCm %d; want 2, 1", u, m)
+	}
+}
+
+func TestPlanRefusals(t *testing.T) {
+	t.Parallel()
+	damaged := func() []string {
+		lines := applyMCuLines(applyImage())
+		lines[1] = lines[1][:8]
+		return lines
+	}
+	firstProblem := backup.ParseMCu(damaged()).Problems[0].Text
+	for _, tc := range []struct {
+		name    string
+		cfg     func() sim.Config
+		tune    func(*tuning)
+		prepare func(t *testing.T, s *sim.Server, d *Daemon, clk *testClock)
+		sets    []ApplySet
+		wantErr error
+		text    string // in the error
+		blind   bool   // no error, a blind plan
+		mcu     int    // MCu sent (MCm: one if MCu went well and dumps were taken)
+		mcm     int
+	}{
+		{
+			name: "released",
+			prepare: func(t *testing.T, _ *sim.Server, d *Daemon, _ *testClock) {
+				if _, err := d.Release(reqCtx(t), time.Now().Add(time.Hour)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: ErrReleased,
+		},
+		{
+			name: "disconnected",
+			prepare: func(t *testing.T, s *sim.Server, d *Daemon, _ *testClock) {
+				if err := s.Stop(); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "disconnected", func() bool { return !d.Status().Connected })
+			},
+			wantErr: ErrDisconnected,
+		},
+		{
+			name: "brew open",
+			cfg:  func() sim.Config { return sim.Config{Stream: stream(pumpLines(20)...)} },
+			prepare: func(t *testing.T, _ *sim.Server, d *Daemon, _ *testClock) {
+				waitFor(t, "brew open", func() bool { return d.Status().BrewOpen })
+			},
+			wantErr: ErrBrewOpen,
+		},
+		{
+			name: "program running",
+			prepare: func(_ *testing.T, _ *sim.Server, d *Daemon, clk *testClock) {
+				showFrame(d, warmUpFrame, clk.Now())
+				clk.Advance(29 * time.Second)
+			},
+			wantErr: ErrProgramRunning,
+			text:    "warm-up",
+		},
+		{
+			name: "program frame too old",
+			prepare: func(_ *testing.T, _ *sim.Server, d *Daemon, clk *testClock) {
+				showFrame(d, warmUpFrame, clk.Now())
+				clk.Advance(31 * time.Second)
+			},
+			blind: true,
+			mcu:   1, mcm: 1,
+		},
+		{
+			name:    "unknown path",
+			sets:    []ApplySet{{Path: "Alpha/Nope", Value: "1"}},
+			wantErr: ErrApplyInvalid,
+			text:    `no EEPROM entry for the path "Alpha/Nope"`,
+			mcu:     1, mcm: 1,
+		},
+		{
+			name:    "guess",
+			sets:    []ApplySet{{Path: "Alpha/Guess", Value: "1"}},
+			wantErr: ErrApplyInvalid,
+			text:    "Alpha/Guess: the entry at 0x0014 is a guess",
+			mcu:     1, mcm: 1,
+		},
+		{
+			name:    "not a multiple of the scale",
+			sets:    []ApplySet{{Path: "Alpha/Gain", Value: "12.55"}},
+			wantErr: ErrApplyInvalid,
+			text:    "Alpha/Gain: 12.55 is not a multiple of 0.1",
+			mcu:     1, mcm: 1,
+		},
+		{
+			name:    "a path twice",
+			sets:    []ApplySet{{Path: "Alpha/Level", Value: "4"}, {Path: "Alpha/Gain", Value: "1"}, {Path: "Alpha/Level", Value: "5"}},
+			wantErr: ErrApplyInvalid,
+			text:    `"Alpha/Level"`,
+		},
+		{
+			name:    "no layout",
+			tune:    func(k *tuning) { k.layoutFor = func(string) (backup.Layout, bool) { return backup.Layout{}, false } },
+			wantErr: ErrNoLayout,
+			text:    "3.2",
+		},
+		{
+			name: "damaged MCu twice",
+			cfg: func() sim.Config {
+				var n atomic.Int32
+				n.Store(2)
+				return sim.Config{MCuLines: damagedMCu(&n, applyMCuLines)}
+			},
+			wantErr: ErrApplyInvalid,
+			text:    firstProblem,
+			mcu:     2,
+		},
+		{
+			name: "a short MCm",
+			cfg: func() sim.Config {
+				short := applyMCmLines(applyImage())[:128]
+				mcu := applyMCuLines(applyImage())
+				return sim.Config{
+					Responses: map[string][]string{"MCm": append(short, ":00000001F")},
+					// The sim's image is erased then: print the fixture's MCu.
+					MCuLines: func([]byte) []string { return slices.Clone(mcu) },
+				}
+			},
+			wantErr: ErrApplyInvalid,
+			text:    "2048 bytes",
+			mcu:     1, mcm: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := sim.Config{}
+			if tc.cfg != nil {
+				cfg = tc.cfg()
+			}
+			s := applySim(t, cfg)
+			var tune []func(*tuning)
+			if tc.tune != nil {
+				tune = append(tune, tc.tune)
+			}
+			d, clk := applyDaemon(t, s, tune...)
+			if tc.prepare != nil {
+				tc.prepare(t, s, d, clk)
+			}
+			sets := tc.sets
+			if sets == nil {
+				sets = []ApplySet{{Path: "Alpha/Level", Value: "4"}}
+			}
+			a, err := d.PlanApply(reqCtx(t), sets)
+			switch {
+			case tc.wantErr == nil:
+				if err != nil || a.State != ApplyPlanned || a.Blind != tc.blind {
+					t.Errorf("PlanApply = %+v, %v; want a plan, blind %v", a, err, tc.blind)
+				}
+			case !errors.Is(err, tc.wantErr) || !strings.Contains(err.Error(), tc.text):
+				t.Errorf("error %v, want %v with %q", err, tc.wantErr, tc.text)
+			default:
+				if _, ok := d.Apply(); ok {
+					t.Error("a refused plan is kept")
+				}
+			}
+			if u, m := dumpsSent(s); u != tc.mcu || m != tc.mcm {
+				t.Errorf("dumps sent: MCu %d, MCm %d; want %d, %d", u, m, tc.mcu, tc.mcm)
+			}
+		})
+	}
+}
+
+func TestPlanReplaces(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	d, _ := applyDaemon(t, s)
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "5"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.ID == b.ID {
+		t.Errorf("the second plan has the first one's id %q", a.ID)
+	}
+	if _, _, _, ok := d.ApplyBackup(a.ID); ok {
+		t.Error("ApplyBackup of the replaced plan is ok")
+	}
+	if _, _, _, ok := d.ApplyBackup(b.ID); !ok {
+		t.Error("ApplyBackup of the new plan is not ok")
+	}
+	if got, ok := d.Apply(); !ok || got.ID != b.ID {
+		t.Errorf("Apply() = %q, %v; want %q", got.ID, ok, b.ID)
+	}
+}
+
+func TestPlanExpires(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	d, clk := applyDaemon(t, s)
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(15 * time.Minute)
+	if _, ok := d.Apply(); !ok {
+		t.Error("the plan ran out early")
+	}
+	clk.Advance(time.Second)
+	if got, ok := d.Apply(); ok {
+		t.Errorf("Apply() = %+v after the plan ran out", got)
+	}
+	if _, _, _, ok := d.ApplyBackup(a.ID); ok {
+		t.Error("ApplyBackup of a plan that ran out is ok")
+	}
+}
+
+func TestPlanColdMode(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{Stream: stream(coldLines(20)...)})
+	d, _ := applyDaemon(t, s)
+	waitFor(t, "cold", func() bool { return d.Status().Power == PowerCold })
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}})
+	if err != nil {
+		t.Fatalf("PlanApply: %v", err)
+	}
+	if a.Power != PowerCold {
+		t.Errorf("power %q, want cold", a.Power)
+	}
+}
+
+func TestStatusShowsPlanNot(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	d, _ := applyDaemon(t, s)
+	if _, err := d.PlanApply(reqCtx(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	if st := d.Status(); st.Apply != nil {
+		t.Errorf("Status().Apply = %+v for a plan", st.Apply)
+	}
+}
+
+// TestStatusApplyKept: a disconnect keeps the apply in the status (an
+// apply runs across the disconnect of its own transfer), and Status
+// returns a copy.
+func TestStatusApplyKept(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	d, _ := applyDaemon(t, s)
+	d.update(func(st *Status) { st.Apply = &ApplyStatus{ID: "abc123", State: ApplyRunning, Message: "m"} })
+	d.Status().Apply.Message = "changed"
+	if err := s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "disconnected", func() bool { return !d.Status().Connected })
+	if got := d.Status().Apply; got == nil || *got != (ApplyStatus{ID: "abc123", State: ApplyRunning, Message: "m"}) {
+		t.Errorf("Status().Apply = %+v", got)
+	}
+}
+
+func TestEdit(t *testing.T) {
+	t.Parallel()
+	f := applyFixture(t)
+	u := backup.ParseMCu(f.MCu)
+	out, changes, err := edit(f.Layout, u, f.Image, []ApplySet{
+		{Path: "Alpha/Level", Value: "9"},
+		{Path: "Alpha/Gain", Value: "12.5"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ApplyChange{
+		{Path: "Alpha/Level", Old: "3", New: "9"},
+		{Path: "Alpha/Gain", Old: "12.5%", New: "12.5%", AlreadySet: true},
+	}
+	if !slices.Equal(changes, want) {
+		t.Errorf("changes %+v, want %+v", changes, want)
+	}
+	if !slices.Equal(f.Image, applyImage()) {
+		t.Error("edit changed its input")
+	}
+	img := applyImage()
+	img[0x10] = 9
+	img[0x0F] ^= 3 ^ 9
+	if !slices.Equal(out, img) {
+		t.Error("the edited image is not the old one with Level 9 and the checksum")
+	}
+	// The MCu of the edited image passes the backup check.
+	b := backup.Backup{MCu: backup.ParseMCu(applyMCuLines(out)), MCm: backup.ParseMCm(applyMCmLines(out))}
+	if ps := b.Problems(f.Layout, true); len(ps) != 0 {
+		t.Errorf("problems %+v", ps)
+	}
+}

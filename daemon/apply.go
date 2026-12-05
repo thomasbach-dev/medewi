@@ -1,0 +1,358 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/bootloader"
+	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/program"
+)
+
+// ApplyState is the state of an apply (spec, "States").
+type ApplyState string
+
+// The states of an apply. A plan is "planned" and lives in memory only.
+const (
+	ApplyPlanned ApplyState = "planned"
+	ApplyRunning ApplyState = "running"
+	ApplyOpen    ApplyState = "open"
+	ApplyClosed  ApplyState = "closed"
+)
+
+// ApplySet is one requested setting.
+type ApplySet struct{ Path, Value string }
+
+// ApplyChange is one line of a plan.
+type ApplyChange struct {
+	Path, Old, New string // as the MCu prints them
+	AlreadySet     bool   // Old equals New: no change
+}
+
+// ApplyStep is one step of a running apply, for people.
+type ApplyStep struct {
+	At   time.Time
+	Text string
+}
+
+// Apply is the plan or the record of the current or last apply.
+type Apply struct {
+	ID       string
+	State    ApplyState
+	Action   string // "apply", "retry", "rollback"; "" for a plan
+	Firmware string
+	Changes  []ApplyChange
+	Power    PowerState // when the plan was made
+	Blind    bool       // no LCD frame younger than 30 s
+	Expires  time.Time  // planned only
+	Steps    []ApplyStep
+	// Result is "" while planned or running, and for open the reason.
+	// Closed: one of the Result* constants.
+	Result   string
+	Message  string   // one line for people
+	Findings []string // MCu findings
+	Advice   string   // open: "rollback" after a refused transfer, else ""
+}
+
+// The results of a closed apply.
+const (
+	ResultApplied          = "applied"           // applied and verified
+	ResultAppliedFinding   = "applied-finding"   // MCm right, MCu shows another value
+	ResultAppliedUnchecked = "applied-unchecked" // MCm right, MCu damaged twice
+	ResultNotApplied       = "not-applied"       // nothing sent, or reset only and unchanged
+	ResultRolledBack       = "rolled-back"
+	ResultClosedByHand     = "closed-by-hand"
+)
+
+// Apply refusals. Each means nothing was sent to the bootloader; a plan
+// refused after its dumps sent only MCu and MCm.
+var (
+	ErrApplyRunning   = errors.New("daemon: an apply is running")
+	ErrApplyOpen      = errors.New("daemon: an apply is open")
+	ErrProgramRunning = errors.New("daemon: a program is running")
+	ErrNoLayout       = errors.New("daemon: no layout for this firmware")
+	ErrApplyInvalid   = errors.New("daemon: the plan cannot be made") // wraps Set's text, a duplicate path, a damaged backup
+	ErrNoPlan         = errors.New("daemon: no such plan")            // wrong id, ran out, replaced
+)
+
+// ApplyStatus is the apply in Status: only a running, open or closed
+// one, never a plan.
+type ApplyStatus struct {
+	ID      string
+	State   ApplyState
+	Message string
+}
+
+// applyEntry is a plan or a record with what it keeps beside the Apply.
+type applyEntry struct {
+	Apply
+	sets     []ApplySet
+	mcu, mcm []string // the dumps as the machine sent them
+	old, img []byte   // the image of the dumps, and the edited one
+}
+
+// applyState holds the plan and the record; mu guards both.
+type applyState struct {
+	mu   sync.Mutex
+	plan *applyEntry // nil if none
+	rec  *applyEntry // the current or last record; nil if none
+}
+
+// livePlan returns the plan unless it ran out (tuning.now past Expires),
+// which drops it. Call with d.ap.mu held.
+func (d *Daemon) livePlan() *applyEntry {
+	p := d.ap.plan
+	if p != nil && d.tn.now().After(p.Expires) {
+		d.ap.plan, p = nil, nil
+	}
+	return p
+}
+
+// PlanApply makes a plan (spec, "Plan"). It replaces an earlier plan.
+// It refuses, sending nothing: a path named twice (ErrApplyInvalid), the
+// refusals of refuseApply, a running or open apply (ErrApplyRunning,
+// ErrApplyOpen) and a firmware without a layout (ErrNoLayout). Then it
+// takes MCu and MCm and refuses a damaged backup or a set that
+// backup.Layout.Set refuses (ErrApplyInvalid). A refused plan leaves an
+// earlier one as it was.
+func (d *Daemon) PlanApply(ctx context.Context, sets []ApplySet) (Apply, error) {
+	seen := make(map[string]bool, len(sets))
+	for _, s := range sets {
+		if seen[s.Path] {
+			return Apply{}, fmt.Errorf("%w: the path %q is named twice; name each path once", ErrApplyInvalid, s.Path)
+		}
+		seen[s.Path] = true
+	}
+	var (
+		p    *applyEntry
+		rerr error
+	)
+	// Kept on the worker, so plans are kept in the order they were made.
+	err := d.do(ctx, func(ctx context.Context, conn *leva.Conn) {
+		if p, rerr = d.plan(ctx, conn, slices.Clone(sets)); rerr == nil {
+			d.ap.mu.Lock()
+			d.ap.plan = p
+			d.ap.mu.Unlock()
+		}
+	})
+	if err == nil {
+		err = rerr
+	}
+	if err != nil {
+		return Apply{}, err
+	}
+	slog.Info("apply planned", "id", p.ID, "changes", len(p.Changes))
+	return p.clone(), nil
+}
+
+// plan runs on the worker: the refusals, the backup, the edit.
+func (d *Daemon) plan(ctx context.Context, conn *leva.Conn, sets []ApplySet) (*applyEntry, error) {
+	st := d.Status()
+	if err := d.refuseApply(conn, st); err != nil {
+		return nil, err
+	}
+	d.ap.mu.Lock()
+	rec := d.ap.rec
+	var state ApplyState
+	if rec != nil {
+		state = rec.State
+	}
+	d.ap.mu.Unlock()
+	switch state {
+	case ApplyRunning:
+		return nil, ErrApplyRunning
+	case ApplyOpen:
+		return nil, ErrApplyOpen
+	}
+	l, ok := d.tn.layoutFor(st.Firmware)
+	if !ok {
+		return nil, fmt.Errorf("%w %q; medewid cannot change settings there", ErrNoLayout, st.Firmware)
+	}
+	mcu, mcm, b, err := d.takeBackup(ctx, conn, l)
+	if err != nil {
+		return nil, err
+	}
+	img, changes, err := edit(l, b.MCu, b.MCm.Image, sets)
+	if err != nil {
+		return nil, err
+	}
+	now := d.tn.now()
+	return &applyEntry{
+		Apply: Apply{
+			ID:       d.tn.newID(),
+			State:    ApplyPlanned,
+			Firmware: st.Firmware,
+			Changes:  changes,
+			Power:    st.Power,
+			Blind:    d.freshFrame(st) == nil,
+			Expires:  now.Add(d.tn.planTTL),
+		},
+		sets: sets,
+		mcu:  mcu,
+		mcm:  mcm,
+		old:  b.MCm.Image,
+		img:  img,
+	}, nil
+}
+
+// Apply returns the plan if there is one, else the current or last record.
+func (d *Daemon) Apply() (Apply, bool) {
+	d.ap.mu.Lock()
+	defer d.ap.mu.Unlock()
+	if p := d.livePlan(); p != nil {
+		return p.clone(), true
+	}
+	if r := d.ap.rec; r != nil {
+		return r.clone(), true
+	}
+	return Apply{}, false
+}
+
+// ApplyBackup returns the dumps of the plan or record with this id.
+func (d *Daemon) ApplyBackup(id string) (mcu, mcm []string, firmware string, ok bool) {
+	d.ap.mu.Lock()
+	defer d.ap.mu.Unlock()
+	for _, e := range []*applyEntry{d.livePlan(), d.ap.rec} {
+		if e != nil && e.ID == id {
+			return slices.Clone(e.mcu), slices.Clone(e.mcm), e.Firmware, true
+		}
+	}
+	return nil, nil, "", false
+}
+
+// clone returns a copy of the Apply that shares no memory with e.
+func (e *applyEntry) clone() Apply {
+	a := e.Apply
+	a.Changes = slices.Clone(a.Changes)
+	a.Steps = slices.Clone(a.Steps)
+	a.Findings = slices.Clone(a.Findings)
+	return a
+}
+
+// freshFrame returns the LCD frame of st if it is younger than
+// tuning.frameMaxAge by tuning.now, else nil.
+func (d *Daemon) freshFrame(st Status) *DisplaySnapshot {
+	if f := st.Display; f != nil && d.tn.now().Sub(f.At) < d.tn.frameMaxAge {
+		return f
+	}
+	return nil
+}
+
+// refuseApply runs the refusals of a plan, confirm, retry or rollback:
+// refuse(conn, st, false), whose last check is the open brew, then the
+// program check on st.Display when it is younger than frameMaxAge.
+func (d *Daemon) refuseApply(conn *leva.Conn, st Status) error {
+	if err := d.refuse(conn, st, false); err != nil {
+		return err
+	}
+	if f := d.freshFrame(st); f != nil {
+		if kind, ok := program.Running(f.Rows); ok {
+			return fmt.Errorf("%w: the display shows %s; wait until it ends", ErrProgramRunning, kind)
+		}
+	}
+	return nil
+}
+
+// dumpTries is how often takeBackup asks for each dump.
+const dumpTries = 2
+
+// takeBackup dumps MCu and MCm on the worker and checks them with
+// backup.Backup.Problems and the layout. Two tries per dump. A dump
+// damaged twice, a backup with a problem, or an image that is not
+// bootloader.ImageSize bytes is ErrApplyInvalid with the first problem.
+func (d *Daemon) takeBackup(ctx context.Context, conn *leva.Conn, l backup.Layout) (mcu, mcm []string, b *backup.Backup, err error) {
+	if mcu, err = d.dumpTwice(ctx, conn, "MCu"); err != nil {
+		return nil, nil, nil, err
+	}
+	if mcm, err = d.dumpTwice(ctx, conn, "MCm"); err != nil {
+		return nil, nil, nil, err
+	}
+	b = &backup.Backup{MCu: backup.ParseMCu(mcu), MCm: backup.ParseMCm(mcm)}
+	if ps := b.Problems(l, true); len(ps) > 0 {
+		return nil, nil, nil, fmt.Errorf("%w: the backup is damaged: %s", ErrApplyInvalid, problemText(ps[0]))
+	}
+	if n := len(b.MCm.Image); n != bootloader.ImageSize {
+		return nil, nil, nil, fmt.Errorf("%w: the MCm dump holds %d bytes, want %d", ErrApplyInvalid, n, bootloader.ImageSize)
+	}
+	return mcu, mcm, b, nil
+}
+
+// dumpTwice runs cmd with the dump timings until its reply has no
+// problem, at most dumpTries times. The lines are as the machine sent them.
+func (d *Daemon) dumpTwice(ctx context.Context, conn *leva.Conn, cmd string) ([]string, error) {
+	var last error
+	for try := 1; try <= dumpTries; try++ {
+		lines, err := conn.CommandOpts(ctx, cmd, d.tn.dumpFirstLine, d.tn.dumpIdleGap)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			last = fmt.Errorf("daemon: %s dump: %w", cmd, err)
+		} else if ps := backup.CheckDump(cmd, lines); len(ps) > 0 {
+			last = fmt.Errorf("%w: the %s dump is damaged: %s", ErrApplyInvalid, cmd, problemText(ps[0]))
+		} else {
+			return lines, nil
+		}
+		slog.Warn("dump failed", "cmd", cmd, "try", try, "err", last)
+	}
+	return nil, last
+}
+
+// problemText is a backup problem for people: "MCu line 3: …".
+func problemText(p backup.Problem) string {
+	if p.Line > 0 {
+		return fmt.Sprintf("%s line %d: %s", p.Kind, p.Line, p.Text)
+	}
+	return fmt.Sprintf("%s: %s", p.Kind, p.Text)
+}
+
+// edit applies sets to a copy of img and returns it with the change list.
+// Old is the MCu's value; New is the edited entry formatted with the old
+// value's unit. A set Layout.Set refuses is ErrApplyInvalid with its text.
+func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []byte, changes []ApplyChange, err error) {
+	out = slices.Clone(img)
+	changes = make([]ApplyChange, 0, len(sets))
+	for _, s := range sets {
+		e, err := l.Set(out, s.Path, s.Value)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", ErrApplyInvalid, err)
+		}
+		var old string
+		if set, ok := u.Lookup(s.Path); ok {
+			old = set.Value
+		}
+		end := e.Offset + e.Width()
+		changes = append(changes, ApplyChange{
+			Path:       s.Path,
+			Old:        old,
+			New:        printed(e, out, old),
+			AlreadySet: bytes.Equal(img[e.Offset:end], out[e.Offset:end]),
+		})
+	}
+	return out, changes, nil
+}
+
+// printed is the entry's value in img as the MCu prints it: formatted by
+// the entry with the unit of old, or "-" when it is not set.
+func printed(e backup.Entry, img []byte, old string) string {
+	_, v, _ := e.Decode(img)
+	if math.IsNaN(v) {
+		return "-"
+	}
+	_, unit, _ := backup.SplitNumber(old)
+	return e.Format(v) + unit
+}
+
+// newApplyID returns a short random id that is easy to type: 6 lower-case
+// letters and digits.
+func newApplyID() string { return strings.ToLower(rand.Text()[:6]) }

@@ -63,6 +63,9 @@ type Status struct {
 	// ReleasedUntil is the end of a release (see Daemon.Release); nil when
 	// not released or the release has run out.
 	ReleasedUntil *time.Time
+	// Apply is the running, open or last closed apply; nil while there is
+	// none or only a plan.
+	Apply *ApplyStatus
 }
 
 // DisplaySnapshot is the LCD content of the latest sampled frame.
@@ -93,6 +96,10 @@ func (d *Daemon) Status() Status {
 	if s.Display != nil {
 		ds := *s.Display
 		s.Display = &ds
+	}
+	if s.Apply != nil {
+		a := *s.Apply
+		s.Apply = &a
 	}
 	if r := s.ReleasedUntil; r != nil {
 		s.ReleasedUntil = nil

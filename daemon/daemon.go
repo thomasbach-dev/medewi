@@ -26,6 +26,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/leva"
 	"github.com/thomasbach-dev/medewi/rawlog"
@@ -81,6 +82,16 @@ type tuning struct {
 	// afterReleaseWrite runs between a release store write and the
 	// matching state update; tests widen that window.
 	afterReleaseWrite func()
+
+	// now is the clock of the apply: a plan's end, a frame's age.
+	now func() time.Time
+	// layoutFor gives the EEPROM layout of a firmware version.
+	layoutFor func(string) (backup.Layout, bool)
+	// planTTL is how long a plan is good for; frameMaxAge is how old an
+	// LCD frame may be for the program check.
+	planTTL, frameMaxAge time.Duration
+	// newID makes the id of a plan.
+	newID func() string
 }
 
 func defaultTuning() tuning {
@@ -98,6 +109,11 @@ func defaultTuning() tuning {
 		sessionEnding:        func() {},
 		releaseStoreWrite:    func(ctx context.Context, write func(context.Context) error) error { return write(ctx) },
 		afterReleaseWrite:    func() {},
+		now:                  time.Now,
+		layoutFor:            backup.LayoutFor,
+		planTTL:              15 * time.Minute,
+		frameMaxAge:          30 * time.Second,
+		newID:                newApplyID,
 	}
 }
 
@@ -142,6 +158,8 @@ type Daemon struct {
 	// releaseMu serialises each release store access with its state update
 	// (Release, Reclaim, Run's startup read), so the two never diverge.
 	releaseMu sync.Mutex
+
+	ap applyState // the plan and the apply record
 
 	reqs       chan request  // to the command worker
 	workerDone chan struct{} // closed when the worker has exited
@@ -507,7 +525,7 @@ func (d *Daemon) disconnected(ctx context.Context, conn *leva.Conn, cut brew.Kin
 	}
 	d.det = watch.NewDetector(d.cfg.Watch)
 	d.update(func(s *Status) {
-		*s = Status{Power: PowerUnknown, LastBrew: s.LastBrew, ReleasedUntil: s.ReleasedUntil}
+		*s = Status{Power: PowerUnknown, LastBrew: s.LastBrew, ReleasedUntil: s.ReleasedUntil, Apply: s.Apply}
 	})
 }
 
