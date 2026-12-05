@@ -594,8 +594,6 @@ With decision 5 that is the rollback the barista starts.)
 
 - The program check misses a program that started within the last
   sample period and is blind without sampling.
-- What the LCD shows when the barista leaves the run menu while a
-  program runs is not captured; such a program is not seen.
 - Between a failure and the barista's decision the machine may run on
   a partly written image (factory defaults are possible). The open
   state, the metric and the alert are what make it seen.
