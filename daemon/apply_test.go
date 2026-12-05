@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/sim"
 )
 
@@ -42,7 +44,7 @@ func TestPlan(t *testing.T) {
 		t.Errorf("state %q, id %q, action %q", a.State, a.ID, a.Action)
 	}
 	for _, c := range a.ID {
-		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789", c) {
+		if !strings.ContainsRune("abcdefghjkmnpqrstuvwxyz23456789", c) {
 			t.Errorf("id %q holds %q", a.ID, c)
 		}
 	}
@@ -140,6 +142,7 @@ func TestPlanRefusals(t *testing.T) {
 		name    string
 		cfg     func() sim.Config
 		tune    func(*tuning)
+		noWait  bool // the daemon never sees a report: prepare waits
 		prepare func(t *testing.T, s *sim.Server, d *Daemon, clk *testClock)
 		sets    []ApplySet
 		wantErr error
@@ -164,6 +167,28 @@ func TestPlanRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 				waitFor(t, "disconnected", func() bool { return !d.Status().Connected })
+			},
+			wantErr: ErrDisconnected,
+		},
+		{
+			name: "spec mismatch",
+			cfg: func() sim.Config {
+				return sim.Config{Responses: map[string][]string{"MC?": {"XML=other"}}}
+			},
+			noWait: true,
+			prepare: func(t *testing.T, s *sim.Server, d *Daemon, _ *testClock) {
+				waitFor(t, "connected and MC? sent", func() bool {
+					return d.Status().Connected && count(s.Received(), "MC?") > 0
+				})
+			},
+			wantErr: ErrSpecMismatch,
+		},
+		{
+			name:   "no report yet",
+			cfg:    func() sim.Config { return sim.Config{Stream: []fixture.Event{}} },
+			noWait: true,
+			prepare: func(t *testing.T, _ *sim.Server, d *Daemon, _ *testClock) {
+				waitSpecOK(t, d)
 			},
 			wantErr: ErrDisconnected,
 		},
@@ -264,7 +289,11 @@ func TestPlanRefusals(t *testing.T) {
 			if tc.tune != nil {
 				tune = append(tune, tc.tune)
 			}
-			d, clk := applyDaemon(t, s, tune...)
+			start := applyDaemon
+			if tc.noWait {
+				start = startApplyDaemon
+			}
+			d, clk := start(t, s, tune...)
 			if tc.prepare != nil {
 				tc.prepare(t, s, d, clk)
 			}
@@ -414,5 +443,77 @@ func TestEdit(t *testing.T) {
 	b := backup.Backup{MCu: backup.ParseMCu(applyMCuLines(out)), MCm: backup.ParseMCm(applyMCmLines(out))}
 	if ps := b.Problems(f.Layout, true); len(ps) != 0 {
 		t.Errorf("problems %+v", ps)
+	}
+}
+
+func TestNewApplyID(t *testing.T) {
+	t.Parallel()
+	seen := map[rune]bool{}
+	for range 2000 {
+		id := newApplyID()
+		if len(id) != 6 {
+			t.Fatalf("id %q is %d long, want 6", id, len(id))
+		}
+		for _, c := range id {
+			if !strings.ContainsRune("abcdefghjkmnpqrstuvwxyz23456789", c) {
+				t.Fatalf("id %q holds %q", id, c)
+			}
+			seen[c] = true
+		}
+	}
+	// 12000 draws from 31 characters: each one turns up.
+	if len(seen) != 31 {
+		t.Errorf("%d of 31 characters seen", len(seen))
+	}
+}
+
+// TestPlanRefusedKeepsEarlier: a refused plan leaves the earlier one.
+func TestPlanRefusedKeepsEarlier(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	d, _ := applyDaemon(t, s)
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Nope", Value: "1"}}); !errors.Is(err, ErrApplyInvalid) {
+		t.Fatalf("error %v, want ErrApplyInvalid", err)
+	}
+	if got, ok := d.Apply(); !ok || got.ID != a.ID || got.State != ApplyPlanned {
+		t.Errorf("Apply() = %q %q, %v; want the plan %q", got.ID, got.State, ok, a.ID)
+	}
+}
+
+// TestPlanCallerGone: a caller whose ctx ends after the backup gets the
+// ctx's error and no plan; the earlier plan stays. The ctx is cancelled
+// from tuning.newID, which runs after the backup and before the plan is
+// kept.
+func TestPlanCallerGone(t *testing.T) {
+	t.Parallel()
+	var cancelB atomic.Pointer[context.CancelFunc]
+	s := applySim(t, sim.Config{})
+	d, _ := applyDaemon(t, s, func(k *tuning) {
+		k.newID = func() string {
+			if c := cancelB.Load(); c != nil {
+				(*c)()
+			}
+			return newApplyID()
+		}
+	})
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(reqCtx(t))
+	defer cancel()
+	cancelB.Store(&cancel)
+	if _, err := d.PlanApply(ctx, []ApplySet{{Path: "Alpha/Level", Value: "5"}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error %v, want context.Canceled", err)
+	}
+	if got, ok := d.Apply(); !ok || got.ID != a.ID {
+		t.Errorf("Apply() = %q, %v; want the first plan %q", got.ID, ok, a.ID)
+	}
+	if u, m := dumpsSent(s); u != 2 || m != 2 {
+		t.Errorf("dumps sent: MCu %d, MCm %d; want 2, 2 (the second backup was taken)", u, m)
 	}
 }

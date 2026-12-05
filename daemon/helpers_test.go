@@ -411,6 +411,15 @@ func (c *testClock) Advance(d time.Duration) {
 // tune. It returns once a report line was seen on the connection.
 func applyDaemon(t *testing.T, srv *sim.Server, tune ...func(*tuning)) (*Daemon, *testClock) {
 	t.Helper()
+	d, clk := startApplyDaemon(t, srv, tune...)
+	waitFor(t, "a report line", func() bool { st := d.Status(); return st.Reporting && st.SpecOK })
+	return d, clk
+}
+
+// startApplyDaemon is applyDaemon without the wait, for a sim that never
+// lets the daemon see a report (a spec mismatch, no stream).
+func startApplyDaemon(t *testing.T, srv *sim.Server, tune ...func(*tuning)) (*Daemon, *testClock) {
+	t.Helper()
 	clk := &testClock{t: time.Now()}
 	base := func(k *tuning) {
 		shortDumps(k)
@@ -418,7 +427,6 @@ func applyDaemon(t *testing.T, srv *sim.Server, tune ...func(*tuning)) (*Daemon,
 		k.layoutFor = func(fw string) (backup.Layout, bool) { return applyLayout, fw == "3.2" }
 	}
 	d, _ := runDaemon(t, daemonConfig(srv.Addr().String(), openStore(t)), append([]func(*tuning){base}, tune...)...)
-	waitFor(t, "a report line", func() bool { st := d.Status(); return st.Reporting && st.SpecOK })
 	return d, clk
 }
 

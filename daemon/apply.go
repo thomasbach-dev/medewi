@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -138,8 +137,13 @@ func (d *Daemon) PlanApply(ctx context.Context, sets []ApplySet) (Apply, error) 
 		rerr error
 	)
 	// Kept on the worker, so plans are kept in the order they were made.
+	// A caller that gave up gets no plan, and the earlier one stays.
 	err := d.do(ctx, func(ctx context.Context, conn *leva.Conn) {
-		if p, rerr = d.plan(ctx, conn, slices.Clone(sets)); rerr == nil {
+		p, rerr = d.plan(ctx, conn, slices.Clone(sets))
+		if rerr == nil && ctx.Err() != nil {
+			rerr = ctx.Err()
+		}
+		if rerr == nil {
 			d.ap.mu.Lock()
 			d.ap.plan = p
 			d.ap.mu.Unlock()
@@ -249,9 +253,14 @@ func (d *Daemon) freshFrame(st Status) *DisplaySnapshot {
 }
 
 // refuseApply runs the refusals of a plan, confirm, retry or rollback:
-// refuse(conn, st, false), whose last check is the open brew, then the
-// program check on st.Display when it is younger than frameMaxAge.
+// refuse(conn, st, false), whose last check is the open brew, with a spec
+// mismatch (ErrSpecMismatch) checked after released and disconnected and
+// before "no report yet"; then the program check on st.Display when it is
+// younger than frameMaxAge.
 func (d *Daemon) refuseApply(conn *leva.Conn, st Status) error {
+	if st.ReleasedUntil == nil && conn != nil && st.Connected && !st.SpecOK {
+		return ErrSpecMismatch
+	}
 	if err := d.refuse(conn, st, false); err != nil {
 		return err
 	}
@@ -353,6 +362,27 @@ func printed(e backup.Entry, img []byte, old string) string {
 	return e.Format(v) + unit
 }
 
-// newApplyID returns a short random id that is easy to type: 6 lower-case
-// letters and digits.
-func newApplyID() string { return strings.ToLower(rand.Text()[:6]) }
+// applyIDAlphabet is the alphabet of a plan's id: lower-case letters and
+// digits without the ones easy to mistake (i, l, o, 0, 1).
+const applyIDAlphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+
+// applyIDLen is the length of a plan's id.
+const applyIDLen = 6
+
+// newApplyID returns a short random id that is easy to type, from
+// crypto/rand. Bytes of 248 and above are dropped (248 = 8 x 31), so
+// every character of the alphabet is equally likely.
+func newApplyID() string {
+	limit := byte(256 / len(applyIDAlphabet) * len(applyIDAlphabet))
+	id := make([]byte, 0, applyIDLen)
+	var buf [16]byte
+	for len(id) < applyIDLen {
+		_, _ = rand.Read(buf[:]) // never fails (crypto/rand.Read)
+		for _, b := range buf {
+			if b < limit && len(id) < applyIDLen {
+				id = append(id, applyIDAlphabet[int(b)%len(applyIDAlphabet)])
+			}
+		}
+	}
+	return string(id)
+}
