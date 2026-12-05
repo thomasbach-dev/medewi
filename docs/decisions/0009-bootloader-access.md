@@ -43,7 +43,10 @@ hold for every restore:
    and fits the machine's firmware version. No flag skips a check.
 3. **A read-back.** After every transfer that was acknowledged in full,
    `MCm` is read and compared with the image sent. After a failed
-   transfer the image is restored again.
+   transfer the image is restored again. In medewid's apply the
+   barista starts that restore (a retry or a rollback), not medewid:
+   medewid never resets the controller by itself, also not after a
+   failure.
 4. **The barista decides when.** A restore resets the controller. The
    machine is away for about a minute and comes back as after a
    power-on: it heats, and cold mode is lost. So each run needs her
@@ -55,14 +58,32 @@ hold for every restore:
    yes. Then it may run the command itself, with `--yes`. A yes covers
    one run.
 
-**Who may call the client.** Today one caller:
+**Who may call the client.** Two callers, both through the package
+`restore/`, which is the one caller of `bootloader.Dial`:
 
 - `levarestore` (`cmd/levarestore`), run by a person or by an agent
   after point 5.
-
-The PR that builds `medewictl apply` adds medewid to this list and says
-how it meets the points above. That takes the operator's approval of
-its design, not a new record.
+- medewid's apply (`medewictl apply`,
+  [design](../superpowers/specs/2026-12-04-medewid-apply-design.md)),
+  added by the PR that built it, with the operator's approval of its
+  design. It meets the five points like this:
+  1. One client: medewid sends through `restore/` and so through
+     `bootloader.Restore`. It writes no byte to the bootloader port
+     itself.
+  2. A checked image: the plan takes a fresh `MCu` and `MCm` and checks
+     them as `levabak check` does; the confirm takes `MCm` again and
+     refuses when the settings changed since the plan. Only entries
+     that `backup.Layout.Set` takes can change.
+  3. A read-back: after every transfer that was acknowledged, medewid
+     reads `MCm` and compares it with the image sent, then reads `MCu`.
+     A result that is not verified leaves the apply open; the barista
+     starts the next restore (point 3 above).
+  4. The barista decides when: two steps. The plan shows every change
+     and the cost; the confirm names the plan's id. A retry and a
+     rollback each need their own yes.
+  5. An agent asks first: the rule in `CLAUDE.md` covers
+     `medewictl apply` with `--confirm`, `--retry` and `--rollback`, and
+     the committed Claude Code settings carry "ask" rules for them.
 
 **The first runs.** Until the tool had restored and read back an image
 on the machine once, the operator ran it at the terminal, with the
@@ -95,8 +116,9 @@ longer carries it.
   first run of `levarestore` on the machine (2026-12-04) showed that
   the early close works: the read-back was identical.
 - That an agent asks first is a rule, not a lock. Three things stand
-  behind it: a permission rule of the kind "ask" for `levarestore` in
-  the committed Claude Code settings, the address that `--yes` wants on
-  the command line, and medewid itself, which holds the machine in
-  normal operation. A restore that nobody prepared with
+  behind it: a permission rule of the kind "ask" for `levarestore`
+  (and for `medewictl apply` with `--confirm`, `--retry`, `--rollback`
+  or `--close`) in the committed Claude Code settings, the address
+  that `levarestore --yes` wants on the command line, and medewid
+  itself, which holds the machine in normal operation. A restore that nobody prepared with
   `medewictl release` stops at "another client holds the machine".

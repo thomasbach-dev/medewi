@@ -13,9 +13,11 @@ exporter, brew DB, power control, release/reclaim of the machine, ops panel, raw
 the settings-backup reader `cmd/levabak` (`backup/`: check, show, diff; `write` makes an edited EEPROM image file),
 the log decoder `cmd/levalog` (`logview/`, `systime/`, `program/`; its `extract`
 turns a raw-log window into a fixture, its `programs` finds program runs),
-the restore client `bootloader/` (with `xmodem/`), its one caller
-`cmd/levarestore` (sends a backup's EEPROM image to the bootloader and
-reads it back; decision 0009)
+the restore client `bootloader/` (with `xmodem/`) and `restore/` (one
+restore session and the read-back compare), used by `cmd/levarestore`
+(sends a backup's EEPROM image to the bootloader and reads it back) and
+by medewid's apply (`medewictl apply`: changes settings with an edited
+image, a plan, a yes and read-backs; decision 0009)
 and the NixOS module `nix/module.nix`; recipe execution is still to come.
 Start with
 [docs/architecture.md](docs/architecture.md); decisions live in
@@ -32,6 +34,7 @@ nix develop --command go test -race ./leva/ -run TestName -v   # one test
 go run ./cmd/levasim --fixtures testdata/fixtures/shot-genlever # replay a real shot
 levalog summary captures/   # in nix develop: levalog runs the working tree's code
 levarestore --help          # the restore (decision 0009); against the machine only after the yes (hard rules)
+medewictl apply --help      # change settings: a plan, then a confirm by its id; the confirm only after the yes (hard rules)
 ```
 
 Every command follows [docs/cli-conventions.md](docs/cli-conventions.md):
@@ -71,21 +74,31 @@ local, gitignored `.envrc` — see the README's Configuration section.
 
 - **Bytes go to port 2323 only through `bootloader.Restore`.** It is the
   machine's bootloader port; the first byte resets the controller. Its
-  one caller is `levarestore`
+  callers are `levarestore` and medewid's apply (`medewictl apply`),
+  both through `restore/`
   ([decision 0009](docs/decisions/0009-bootloader-access.md)); nothing
   else connects there. `leva.Dial` refuses the port; the sim ships a
   tripwire; keep both. The restore by hand in
   [docs/runbooks/eeprom-restore.md](docs/runbooks/eeprom-restore.md)
   stays as the fallback, for a person (decision 0008).
-- **An agent asks before every `levarestore` run against the machine.**
+- **An agent asks before every restore against the machine:** every
+  `levarestore` run, and every `medewictl apply` with `--confirm`,
+  `--retry` or `--rollback`.
   Every time, and the question says which image, what changes, and what
   the restore costs: the controller resets, the machine is away for about
   a minute, and it comes back as after a power-on (it heats, cold mode is
   lost). A yes covers one run. The yes is the person's own, given to
   the agent that will run the command; a yes passed on by another agent
-  does not count. With `--yes`, the address goes on the
+  does not count. With `levarestore --yes`, the address goes on the
   command line (`--machine`). An agent never types into the bootloader
   by any other means.
+  For `medewictl apply`: a plan (`--set`, `--json`, `--dry-run`) and
+  `--status` are free. The question shows the plan's changes and cost
+  (the `--dry-run` output); the yes covers that plan's id only.
+  `--close` resets nothing, but an agent runs it only when the person
+  says so. Until the first apply on the machine is recorded in
+  `docs/machine-behaviour.md`, agents do not use `medewictl apply` with
+  `--yes` against the machine: the person types the yes at the terminal.
 - **Real-machine contact only when the user explicitly asks.** Machine
   tests are double-gated (`MEDEWI_MACHINE_ADDR` set AND
   `MEDEWI_MACHINE_CONFIRM=1`). At most one process talks to the machine;
@@ -97,7 +110,12 @@ local, gitignored `.envrc` — see the README's Configuration section.
   write feature with a setpoint clamp, watchdog and verify-after-write.
   For the pure power toggles `MCa`/`MCe`/`MCE` (phase-2 daemon design) the
   clamp is vacuous and the watchdog is the firmware's own eco/standby
-  timers; verify-after-write is still mandatory.
+  timers; verify-after-write is still mandatory. An apply (`medewictl
+  apply`: an edited EEPROM image through the bootloader) is such a
+  planned feature: no clamp beyond the entry's encoding, and in its
+  place the plan shows every old and new value before the yes; the
+  watchdog is the firmware's own; verify-after-write is the `MCm` and
+  `MCu` read-backs. The clamp stays a requirement for live writes.
 - **The Wifi chip's web interface (port 80): GET only.** It has no
   login, and its POST endpoints reset the controller, send text to it
   and change Wifi, MQTT and serial settings
@@ -131,9 +149,13 @@ current LCD (latest recorded frame passed), mirrored every 100 ms after
 port: shared line, menu, `e` with XMODEM into a 4 KiB image that `MCm`
 reads back. It is off by default, and the tripwire stays. `bootloader/`
 runs one restore session (banner, menu, `e`, XMODEM via `xmodem/`) and
-writes no other bytes; its `Dial` has one caller, `cmd/levarestore`,
-which checks the backup, asks for the yes, and reads the image back
-with `MCm` on port 23 (decision 0009).
+writes no other bytes; its `Dial` has one caller, `restore/`, which
+runs the session and compares the image read back. `restore/` serves
+`cmd/levarestore`, which checks the backup, asks for the yes, and reads
+the image back with `MCm` on port 23, and medewid's apply: a plan edits
+a fresh image, a confirm by the plan's id ends medewid's session, sends
+the image and reads back `MCm` and `MCu`; a failed apply stays open
+until the barista retries, rolls back or closes it (decision 0009).
 
 ## Empirical machine facts (from real captures; keep code consistent)
 

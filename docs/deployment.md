@@ -16,11 +16,13 @@ flags and environment variables are in the [README](../README.md#daemon).
   leva! drops off the network, so `medewi_machine_connected` is 0 and
   medewid retries every 30 s. That is normal, not a fault (see
   [Metrics](#metrics)).
-- **Port 2323 is the bootloader.** Only `levarestore` sends bytes
-  there, after the barista's yes
-  ([decision 0009](decisions/0009-bootloader-access.md)); point nothing
-  else at it. medewid refuses it; `MEDEWID_MACHINE_ADDR` is the text
-  interface, normally port 23.
+- **Port 2323 is the bootloader.** Only `levarestore` and medewid's
+  apply (`medewictl apply`) send bytes there, each after the barista's
+  yes ([decision 0009](decisions/0009-bootloader-access.md)); point
+  nothing else at it. `MEDEWID_MACHINE_ADDR` is the text interface,
+  normally port 23, and medewid refuses port 2323 there. medewid takes
+  the bootloader's address from the machine's host, with port 2323
+  (see [Changing settings](#changing-settings-with-medewictl-apply)).
 
 ## 1. Flake input
 
@@ -179,6 +181,7 @@ services.medewid = {
   tlsKey = "/etc/medewid/server.key";
   tlsClientCA = "/etc/medewid/ca.crt";
   tlsMetricsCA = "/etc/medewid/metrics-ca.crt"; # optional: scrape-only certificates
+  # bootloader = "machine.lan:2323"; # for an apply; default: the machine's host, port 2323
   # listen = ":8443";              # all interfaces
   # healthAddr = "127.0.0.1:9114"; # plaintext /healthz
   openFirewall = true;             # opens the listen port; off by default
@@ -364,6 +367,8 @@ services.prometheus.checkConfig = "syntax-only";
 | `medewi_rawlog_write_errors_total` | counter | raw-log write, flush or close errors | — |
 | `medewi_rawlog_redacted_lines_total` | counter | received lines the raw log dropped by its allowlist | — |
 | `medewi_rawlog_bytes` | gauge | raw-log directory size, measured at start and at each new file (hourly rotation, new session) | — |
+| `medewid_apply_open` | gauge | 1 while an apply is open: it did not end verified; retry, roll back or close it | keeps its value |
+| `medewid_applies_total{result}` | counter | applies closed, by result: `applied`, `applied-finding`, `applied-unchecked`, `not-applied`, `rolled-back`, `closed-by-hand` | — |
 | `process_start_time_seconds` | gauge | daemon start (Go process collector, with the other `process_*` metrics) | — |
 
 Gate temperature panels on `medewi_machine_connected == 1` and
@@ -400,7 +405,14 @@ groups:
         expr: changes(medewi_machine_connected[1h]) > 6
       - alert: MedewidRawLogFailing
         expr: increase(medewi_rawlog_write_errors_total[1h]) > 0 or increase(medewi_rawlog_dropped_total[1h]) > 0
+      - alert: MedewidApplyOpen       # the machine may hold a partly written image
+        expr: medewid_apply_open == 1
 ```
+
+`MedewidApplyOpen` has no `for:`: an open apply does not go away by
+itself. The barista retries, rolls back or closes it
+([runbooks/eeprom-restore.md](runbooks/eeprom-restore.md), "An apply is
+open").
 
 ### Grafana dashboard
 
@@ -492,6 +504,22 @@ sudo nix shell nixpkgs#sqlite --command sqlite3 -readonly -header -column "$DB" 
 After the migration an older medewid refuses to start ("unsupported
 schema version 2"), so rolling back needs the database copy taken before
 the upgrade.
+
+### Upgrading to schema v3 (`medewictl apply`)
+
+The first start of the release with `medewictl apply` migrates the
+database to schema v3. It adds the table `apply` for the apply record
+and changes no existing rows. An older medewid refuses a v3 database
+("unsupported schema version 3"). So going back to an older medewid
+needs the database copy from before the upgrade, or a new, empty
+database.
+
+The same release renames medewictl's environment variables:
+`MEDEWID_CTL_CERT`, `MEDEWID_CTL_KEY` and `MEDEWID_CTL_CA` are now
+`MEDEWICTL_CERT`, `MEDEWICTL_KEY` and `MEDEWICTL_CA`. medewictl refuses
+to run while an old name is set and the new one is not, and names the
+new one: rename them in your shell profile, `.envrc` and scripts.
+`MEDEWID_URL` keeps its name.
 
 ## Brew notes
 
@@ -594,3 +622,74 @@ medewictl reclaim
 
 The whole procedure, and what to do when it fails:
 [runbooks/eeprom-restore.md](runbooks/eeprom-restore.md).
+
+## Changing settings with `medewictl apply`
+
+medewid can change settings itself: it edits a fresh EEPROM image and
+sends it through the bootloader, then reads it back
+([decision 0009](decisions/0009-bootloader-access.md),
+[design](superpowers/specs/2026-12-04-medewid-apply-design.md)). Like a
+restore, an apply resets the controller, so each one needs the barista's
+yes. The command, the outcomes and what to do with an open apply:
+[runbooks/eeprom-restore.md](runbooks/eeprom-restore.md), "With
+`medewictl apply`".
+
+What the deployment needs:
+
+- **The bootloader address.** medewid derives it from
+  `MEDEWID_MACHINE_ADDR`: the same host, port 2323. Set it only if that
+  is wrong, with the flag `--bootloader HOST:PORT`, the variable
+  `MEDEWID_BOOTLOADER_ADDR`, or the module option
+  `services.medewid.bootloader`. Its host must be the machine's host,
+  and it must not be the machine's own address (port 23); otherwise
+  medewid does not start (exit 2). Without a bootloader address a
+  confirm, retry or rollback is refused with 409.
+- **The stop timeout.** A stop of medewid (`systemctl stop`,
+  `nixos-rebuild switch`, a reboot) waits for a running bootloader session; the session's own
+  limit is 5 minutes. The module sets `TimeoutStopSec = "6min"` for
+  that. Do not lower it: a cut transfer can leave a partly written
+  image.
+- **The network.** With `ipAddressAllow` set, the machine's address
+  already covers port 2323.
+- **A place for the backups.** Before the question, `medewictl apply`
+  saves the plan's two dumps as an ordinary backup with the note
+  `pre-apply-ID`. It writes them to `--out DIR`, or by default to
+  `$MEDEWICTL_BACKUP_DIR`. `medewictl backup` takes the same default.
+  Set it where `medewictl` runs:
+
+  ```sh
+  export MEDEWICTL_BACKUP_DIR=$HOME/backups/leva
+  ```
+
+  Without either, the dumps stay only in medewid:
+  `medewictl apply --status --out DIR` saves them later.
+- **The alert.** `medewid_apply_open` is 1 while an apply is open; add
+  the alert `MedewidApplyOpen` from [Suggested alerts](#suggested-alerts).
+  `medewid_applies_total{result}` counts the closed applies.
+
+The API, all on the mTLS listener with the client-CA protection of
+`POST /api/power`:
+
+| Endpoint | Body | Reply |
+| --- | --- | --- |
+| `POST /api/apply/plan` | one flat JSON object `{"PATH": "VALUE"}`, both strings; `{}` for no change | the plan: `id`, `changes`, `power`, `blind`, `expires` |
+| `POST /api/apply/{id}/confirm` | `{}` | 202 `{"ok": true}`; the apply runs on in medewid |
+| `POST /api/apply/{id}/retry` | `{}` | 202; open apply: sends the new image again |
+| `POST /api/apply/{id}/rollback` | `{}` | 202; open apply: sends the old image |
+| `POST /api/apply/close` | `{}` | the record, closed; `message` says what the machine holds |
+| `GET /api/apply` | — | the current or last apply: state, changes, steps, result, findings; 404 `no apply` |
+| `GET /api/apply/{id}/backup/mcu`, `…/mcm` | — | the plan's two dumps (license key inside) |
+
+The plan's body is read with Go's standard JSON decoder: a key that
+appears twice is not an error, the last one wins. A value that is not a
+string gets 400. A wrong id gets 404 and does not name the right one. A
+refused confirm, retry or rollback answers 409 with "the apply was not
+started: …; nothing was sent", or with the refusal (an apply is open, a
+brew is open, a program runs, the settings changed since the plan, no
+bootloader address). `GET /api/status` carries the apply's id, state
+and one line; the ops panel shows that line while an apply runs or is
+open.
+
+If medewid cannot read its apply record at start, it does not start;
+the error names the apply record. See the runbook, "medewid does not
+start: the apply record".

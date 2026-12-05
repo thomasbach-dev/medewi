@@ -10,8 +10,9 @@ simulator (`cmd/levasim`), conformance suite (`conformance/`), capture
 tooling (`cmd/levacap`), the always-on daemon `medewid` with its client
 `medewictl`, the log decoder `levalog`, the offline settings-backup
 reader `levabak` and `levarestore`, which puts a backup's EEPROM image
-back on the machine. The only writes to the machine are the power
-toggles and that restore.
+back on the machine. `medewictl apply` changes settings through medewid
+with the same kind of restore. The only writes to the machine are the
+power toggles and these restores.
 
 ## Documentation
 
@@ -24,8 +25,9 @@ toggles and that restore.
   first with `medewictl release`)
 - [Troubleshooting a lost connection](docs/runbooks/troubleshoot-connection.md)
 - [Restoring a backup](docs/runbooks/eeprom-restore.md) with `levarestore`,
-  or by hand as the fallback (bytes reach the bootloader port only through
-  `levarestore`; [decision 0009](docs/decisions/0009-bootloader-access.md))
+  or by hand as the fallback, and changing settings with `medewictl apply`
+  (bytes reach the bootloader port only through `levarestore` and
+  medewid's apply; [decision 0009](docs/decisions/0009-bootloader-access.md))
 - [CLI conventions](docs/cli-conventions.md) (GNU-style `--long` options,
   `--since`/`--until`, `systemd.time(7)` times, exit codes)
 
@@ -34,8 +36,8 @@ toggles and that restore.
 Instance settings come from two environment variables; neither is checked in:
 
 - `MEDEWI_MACHINE_ADDR` — `host:port` of the machine's leva! text interface
-  (port 23; the tools refuse port 2323 here, and `levarestore` takes the
-  bootloader's address from this host).
+  (port 23; the tools refuse port 2323 here, and `levarestore` and
+  medewid take the bootloader's address from this host).
 - `MEDEWI_XML_PATH` — path to your local copy of the firmware release's
   Status-Monitor XML (vendor content, never committed).
 
@@ -73,6 +75,7 @@ environment variables (flags win):
 | `MEDEWID_DISPLAY_FOR` | `--display-for` | `500ms`; at most `2s` |
 | `MEDEWID_RECONNECT_MAX` | `--reconnect-max` | `10s`, at least `1s`; cap of the reconnect backoff, so a power-on is noticed within it |
 | `MEDEWID_LOG_FLAVOUR` | `--log-flavour` | `text`; `systemd` drops timestamps and `level=` and prefixes syslog priorities for the journal |
+| `MEDEWID_BOOTLOADER_ADDR` | `--bootloader` | the machine's host, port 2323; for `medewictl apply`; its host must be the machine's host |
 
 The API requires mutual TLS: set the server certificate, key and client CA.
 Every certificate the client CA signs is an admin. `--tls-metrics-ca`
@@ -203,7 +206,7 @@ and `""` (`medewictl note --clear ID`) removes it. The ops panel does not
 list brews yet, so it has no note field.
 
 NixOS module (`nixosModules.medewid`): options
-`services.medewid.{enable,package,environmentFile,xmlFile,tlsCert,tlsKey,tlsClientCA,tlsMetricsCA,listen,healthAddr,openFirewall,ipAddressAllow}`.
+`services.medewid.{enable,package,environmentFile,xmlFile,tlsCert,tlsKey,tlsClientCA,tlsMetricsCA,bootloader,listen,healthAddr,openFirewall,ipAddressAllow}`.
 Step-by-step deployment (certificates, sandbox, event hook, metrics,
 alerts, backups): [docs/deployment.md](docs/deployment.md).
 The service runs with `DynamicUser`, so it cannot open root-owned files
@@ -235,6 +238,8 @@ medewictl note --clear 42                   # remove it
 medewictl backup [--out DIR] [--note TEXT]   # DIR defaults to $MEDEWICTL_BACKUP_DIR
 medewictl release --until=+1h30min  # free the machine; default +1h; also 15:00 (systemd.time)
 medewictl reclaim                   # take it back early
+medewictl apply --set 'Eco/Setpoint=79'     # change a setting: plan, backup, question, restore, read-back
+medewictl apply --status                    # the current or last apply
 medewictl --insecure --url http://127.0.0.1:8080 status
 ```
 
@@ -273,6 +278,21 @@ medewictl reclaim
 The procedure, and what to do when a run fails, is in
 [docs/runbooks/eeprom-restore.md](docs/runbooks/eeprom-restore.md);
 `levarestore --help` has the outcomes.
+
+`medewictl apply` changes settings through medewid, with no release.
+medewid makes a plan: it takes a fresh backup and sets the values in
+its image. medewictl saves the plan's two dumps as a backup (note
+`pre-apply-ID`, into `--out DIR` or `$MEDEWICTL_BACKUP_DIR`), shows each
+old and new value and the cost, and asks for the word `apply` on the
+terminal. Then medewid sends the image through the bootloader, puts the
+power state back and reads back `MCm` and `MCu`. `--json FILE` takes the
+settings from one flat JSON object of strings, `{"PATH": "VALUE"}`; a
+path given twice is not an error, the last one wins. `--dry-run` makes
+the plan and stops; `--confirm ID --yes` confirms it later, for an
+agent after the barista's yes. A failed apply stays open until the
+barista runs `--retry ID`, `--rollback ID` or `--close`
+([decision 0009](docs/decisions/0009-bootloader-access.md); the
+runbook's part "With `medewictl apply`").
 
 ### Local trial run without TLS
 

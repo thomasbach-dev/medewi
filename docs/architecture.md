@@ -10,7 +10,7 @@ For the "why" behind the shape described here, see the
 flowchart LR
     subgraph machine["Espresso machine"]
         leva["leva! firmware on ito controller<br/>TCP :23, plain-text protocol"]
-        boot["bootloader :2323<br/>(only levarestore, decision 0009)"]
+        boot["bootloader :2323<br/>(only through restore/: levarestore,<br/>medewid's apply; decision 0009)"]
     end
 
     subgraph repo["Medewi (this repo)"]
@@ -106,22 +106,57 @@ a truncated kind naming the cause (`truncated-lost`, `truncated-released`,
 `truncated-shutdown`, `truncated-crash`). See the
 [design](superpowers/specs/2026-11-08-release-machine-design.md).
 
+## Changing settings: the apply
+
+medewid changes settings on the machine with an edited EEPROM image
+(write path B of [decision 0007](decisions/0007-settings-write-mechanisms.md),
+under [decision 0009](decisions/0009-bootloader-access.md)). It takes
+two steps, so the yes covers exactly the changes that were shown:
+
+1. **Plan** (`medewictl apply --set 'PATH=VALUE'`, `POST
+   /api/apply/plan`). medewid takes a fresh `MCu` and `MCm`, checks them,
+   and sets the values in the image with `backup.Layout.Set`. The answer
+   holds an id, each old and new value, and the cost. The plan sends
+   only the two dump commands. A plan lives in memory for 15 minutes.
+2. **Confirm** by the plan's id (`--confirm ID`, `POST
+   /api/apply/{id}/confirm`). medewid takes `MCm` again and refuses if
+   the settings changed since the plan. It stores the old and the new
+   image in the database, ends its own session as a release does, sends
+   the new image through `restore/`, and reconnects. Then it puts the
+   power state back (eco, standby), reads `MCm` and compares it with the
+   image sent, and reads `MCu` to check the settings as the machine
+   shows them.
+
+A result that is not verified leaves the apply **open**. medewid never
+restores by itself. The barista chooses: a retry (the new image again),
+a rollback (the old image) or a close (no restore). Each retry and
+rollback is a new reset and needs its own yes. While an apply is open,
+medewid reads as usual but refuses the power switch and new plans; the
+metric `medewid_apply_open` is 1. The record survives a restart: a
+record left "running" with the step "session ended, entering the
+bootloader" is finished at start from the `MCm` read-back; without that
+step nothing was sent. A stop of medewid waits for a running bootloader
+session. See the
+[design](superpowers/specs/2026-12-04-medewid-apply-design.md).
+
 ## Phase 2 packages (implemented)
 
 - `watch/` — machine-state detector over the decoded report stream
   (READY, steam, eco events).
 - `brew/` — brew recorder: pump runs as episodes, classification, curves.
 - `store/` — SQLite persistence of brews, their curves and an optional
-  free-text note per brew (`notes`, set via `POST /api/brews/{id}/note`). Settings
+  free-text note per brew (`notes`, set via `POST /api/brews/{id}/note`),
+  the machine release and the one apply record (schema version 3). Settings
   backups are files that `medewictl backup` writes, not database rows.
 - `rawlog/` — raw traffic log: gzip'd per-session JSON lines, allowlist
   that keeps license-key replies out, retention, marks as notes, the
   session's XML name as an `xml:` note in every file.
 - `daemon/` — connection supervision, HTTP API, metrics, ops panel
   (`panel.html`, embedded), power control, machine READY (`[READY]`),
-  display sampling and marks.
+  display sampling, marks and the apply (see "Changing settings" above).
 - `cmd/medewid` — the daemon binary (mTLS API, plaintext health listener).
-- `cmd/medewictl` — client for status, power, release/reclaim, marks, brew notes and backups.
+- `cmd/medewictl` — client for status, power, release/reclaim, marks, brew notes, backups
+  and `apply`.
 - `program/` — finds machine program runs (warm-up, autotune, pressure and
   flow test, backflush, descale, purge) in report samples and LCD frames;
   pure, no I/O. `logview` feeds it for `levalog programs`.
@@ -159,14 +194,20 @@ a truncated kind naming the cause (`truncated-lost`, `truncated-released`,
   then close. Its bytes are one CR LF, one `e` and the XMODEM frames,
   nothing else. The outcome says what the controller holds: not started,
   reset only, partly written or sent. `Dial` opens the connection; its
-  one allowed caller is `cmd/levarestore`
+  one allowed caller is `restore/`
   ([decision 0009](decisions/0009-bootloader-access.md)).
+- `restore/` — one restore session (dial the bootloader port, run
+  `bootloader.Restore`, return the outcome and the firmware the banner
+  named) and the compare of the image sent with the image read back
+  (identical, only counters of the state block differ, or more differs,
+  with the rows named). Its callers are `cmd/levarestore` and medewid's
+  apply; each asks for the barista's yes first.
 - `cmd/levarestore` — `levarestore BACKUP`: checks a backup as
   `levabak check` does (with the `.mcu.txt` next to the `.mcm.hex`, if
   there is one, for the cross-check), prints what the restore costs and
   asks for the barista's yes (on the terminal, or `--yes` for a caller
-  that already has it), runs `bootloader.Restore`, then reads the image
-  back with `MCm` on port 23 and compares it byte for byte. Installed on
+  that already has it), runs the session through `restore/`, then reads
+  the image back with `MCm` on port 23 and compares it byte for byte. Installed on
   brewhost by the module; the procedure is
   [runbooks/eeprom-restore.md](runbooks/eeprom-restore.md).
 - `cmd/levalog` — `levalog fields`, `runs`, `events` (with `--every`) and
