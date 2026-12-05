@@ -349,8 +349,8 @@ func TestMigrateV1(t *testing.T) {
 			t.Fatalf("Points(2) = %v, %v; want 1 point", pts, err)
 		}
 		var v int
-		if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&v); err != nil || v != 2 {
-			t.Fatalf("version = %d, %v; want 2", v, err)
+		if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&v); err != nil || v != 3 {
+			t.Fatalf("version = %d, %v; want 3", v, err)
 		}
 		if _, ok, err := s.Release(ctx); err != nil || ok {
 			t.Fatalf("Release = ok %v, %v; want none", ok, err)
