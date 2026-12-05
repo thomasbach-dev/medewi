@@ -290,6 +290,24 @@ ignored. There are no range limits: medewid takes every value that the
 entry can store (not negative, a multiple of the entry's step, not too
 wide). So read the plan: it shows each old and new value.
 
+A path is the one that `levabak show` prints for a setting. Take a
+backup and list it:
+
+```sh
+D=private/backups
+medewictl backup --out "$D"
+levabak show --path 'Eco/' "$D"      # the settings of one menu, with their paths
+```
+
+Some names appear in more than one menu; the unit tells them apart
+(minutes, degrees).
+
+After an apply, a retry or a rollback the machine has just restarted:
+for a short while a power switch (`medewictl power ...`) can be refused
+or time out. Try again once `medewictl status` shows the machine ready
+(`connected: true`, `spec_ok: true`); if it is refused again, wait a
+minute more.
+
 ### Prerequisites
 
 - Machine on, idle; nobody brewing, no program running. medewid refuses
@@ -468,9 +486,11 @@ apply k3f9x2 (firmware 3.2): open, apply
 13:27:41 session ended, entering the bootloader
 13:28:02 partly written: the transfer was cut after block 40 of 91
 The apply k3f9x2 is open. The machine may show wrong settings.
+After a cut transfer either way works: --retry sends the new settings, --rollback the old ones.
   medewictl apply --retry k3f9x2      send the new settings again
   medewictl apply --rollback k3f9x2   send the old settings
   medewictl apply --close             close it, after a repair by other means
+To see what the machine holds now: medewictl backup --out DIR, then levabak diff with the pre-apply backup.
 ```
 
 The first line has the id, the state and the action (`apply`, `retry`
@@ -487,6 +507,31 @@ dumps, if you have no copy yet.
   bootloader refused the image ...`): roll back. The status then lists
   the rollback first, with `(advised: the bootloader refused the
   image)`. The same image would likely be refused again.
+
+**A cut transfer and the settings checksum.** After a cut transfer the
+bootloader has stored the first blocks of the new image. Among them is
+the new settings checksum byte, which no longer fits the old settings
+in the rest of the image. `levabak check` does not see that: its `ok`
+does not test the settings checksum. So do not switch the machine off,
+and do not change settings by hand on the machine. Retry or roll back.
+
+**The bootloader refused the image after the last block.** Then the
+whole image may have landed. The backup and `levabak diff` against the
+pre-apply backup show it:
+
+```sh
+ID=k3f9x2
+D=private/backups
+OLD=$(ls "$D"/*_pre-apply-"$ID".mcu.txt | tail -1); echo "$OLD"
+medewictl backup --out "$D" --note "after-$ID"
+NEW=$(ls "$D"/*_after-"$ID".mcu.txt | tail -1); echo "$NEW"
+levabak diff "$OLD" "$NEW"
+```
+
+If the machine holds the new settings whole (the diff shows the
+plan's changes and nothing else), `--close` is a sound choice. `--close`
+itself also reads `MCm` and says what the machine holds (see "Close"
+below).
 
 ```sh
 ID=k3f9x2
