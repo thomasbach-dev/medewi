@@ -910,3 +910,118 @@ func TestStatusShowsApply(t *testing.T) {
 		t.Errorf("no apply, but: %q", stdout)
 	}
 }
+
+// The help says where a setting's path comes from.
+func TestApplyHelpTellsPaths(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"medewictl", []string{"--help"}, []string{
+			"usage: medewictl",
+			"levabak show",
+			"medewictl backup --out DIR\n",
+			"levabak show --path 'Eco/' DIR",
+			"the unit tells them apart",
+		}},
+		{"apply", []string{"apply", "--help"}, []string{"--rollback", "--set", "levabak show"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, srv := newFake(t)
+			code, _, stderr := execApply(t, srv, nil, tc.args...)
+			if code != 0 {
+				t.Fatalf("exit %d, stderr %q", code, stderr)
+			}
+			inOrder(t, stderr, tc.want...)
+			if c := f.seen(); len(c) != 0 {
+				t.Errorf("sent %v", c)
+			}
+		})
+	}
+}
+
+// A refused plan for an unknown path points to where paths come from; other
+// refusals do not.
+func TestApplyPlanRefusedHint(t *testing.T) {
+	const hint = "paths are those of \"levabak show\"; see medewictl --help\n"
+	f, srv := newFake(t)
+	f.planCode = http.StatusBadRequest
+	code, _, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--set", "Alpha/Gain=3")
+	if code != 1 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	inOrder(t, stderr, "Alpha/Gain: unknown path\n", "medewictl: "+hint)
+
+	f.planCode = http.StatusConflict
+	_, _, stderr = execApply(t, srv, newTTY("apply\n"), "apply", "--set", "Alpha/Gain=3")
+	if strings.Contains(stderr, "levabak show") {
+		t.Errorf("409: hint printed: %q", stderr)
+	}
+	// A refused confirm is no plan request: no hint.
+	f.planCode = 0
+	f.confirm, f.confErr = http.StatusBadRequest, "bad"
+	_, _, stderr = execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
+	if strings.Contains(stderr, "levabak show") {
+		t.Errorf("confirm 400: hint printed: %q", stderr)
+	}
+}
+
+// An id that does not have an id's form is refused before any request and
+// before any question.
+func TestApplyBadID(t *testing.T) {
+	for _, flag := range []string{"confirm", "retry", "rollback"} {
+		for _, id := range []string{"--help", "K3F9X2", "k3f9x", "k3f9x22", "k3f9x1", "k3f9xo", "k3f9x-"} {
+			for _, yes := range []bool{false, true} {
+				args := []string{"apply", "--" + flag, id}
+				if yes {
+					args = append(args, "--yes")
+				}
+				f, srv := newFake(t)
+				tty := newTTY("apply\n")
+				code, stdout, stderr := execApply(t, srv, tty, args...)
+				want := "medewictl: --" + flag + " wants an apply id, such as k3f9x2 (see medewictl apply --status); got \"" + id + "\"\n"
+				if code != 2 || stderr != want {
+					t.Errorf("%v: exit %d, stderr %q, want 2 and %q", args, code, stderr, want)
+				}
+				if stdout != "" || tty.opened != 0 || len(f.seen()) != 0 {
+					t.Errorf("%v: stdout %q, tty opened %d, calls %v", args, stdout, tty.opened, f.seen())
+				}
+			}
+		}
+	}
+}
+
+// After a cut transfer (no advice) the open end says either way works, and
+// it always says how to see what the machine holds.
+func TestApplyOpenGuidance(t *testing.T) {
+	const either = "After a cut transfer either way works: --retry sends the new settings, --rollback the old ones.\n"
+	const holds = "To see what the machine holds now: medewictl backup --out DIR, then levabak diff with the pre-apply backup.\n"
+	reason := "partly written: the transfer was cut after block 40 of 91"
+	open := record("open", reason, reason, goodSteps[:2]...)
+
+	f, srv := newFake(t)
+	f.polls = []any{open}
+	out := t.TempDir()
+	code, _, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--out", out, "--set", "Eco/Setpoint=79")
+	if code != 1 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	inOrder(t, stderr, "is open.", either, "--retry "+testID, "--rollback "+testID, "--close", holds, "The old image: ")
+
+	f.polls = []any{open}
+	_, stdout, _ := execApply(t, srv, nil, "apply", "--status")
+	inOrder(t, stdout, "is open.", either, "--retry "+testID, "--rollback "+testID, "--close", holds)
+
+	// Advised rollback: the advised line, not the either-way line.
+	open.Advice = "rollback"
+	f.polls = []any{open}
+	_, _, stderr = execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
+	inOrder(t, stderr, "(advised: the bootloader refused the image)", "--close", holds)
+	f.polls = []any{open}
+	_, stdout, _ = execApply(t, srv, nil, "apply", "--status")
+	inOrder(t, stdout, "(advised: the bootloader refused the image)", "--close", holds)
+	if strings.Contains(stderr+stdout, "either way") {
+		t.Errorf("advised rollback, but either-way line:\nstderr %s\nstdout %s", stderr, stdout)
+	}
+}

@@ -77,6 +77,13 @@ func usage(w io.Writer) {
   e.g. medewictl apply --out ~/backups --set 'Eco/Setpoint=79'
        medewictl apply --dry-run --set 'Eco/Setpoint=79'
 
+  PATH is a setting's path as levabak show prints it. Take a backup
+  and list it:
+       medewictl backup --out DIR
+       levabak show --path 'Eco/' DIR      # the settings of one menu, with their paths
+  Some names appear in more than one menu; the unit tells them apart
+  (minutes, degrees).
+
 Defaults come from $MEDEWID_URL (e.g. https://brewhost:8443),
 $MEDEWICTL_CERT, $MEDEWICTL_KEY and $MEDEWICTL_CA; unset cert,
 key and ca fall back to client.crt, client.key and ca.crt in

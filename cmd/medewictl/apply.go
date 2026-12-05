@@ -103,7 +103,7 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 	cfg.register(fs)
 	var sets []string
 	var jsonFile, confirmID, retryID, rollbackID string
-	fs.StringArrayVar(&sets, "set", nil, "change the setting PATH to VALUE ('PATH=VALUE', split at the first =); repeatable")
+	fs.StringArrayVar(&sets, "set", nil, "change the setting PATH to VALUE ('PATH=VALUE', split at the first =); repeatable; PATH as levabak show prints it (see medewictl --help)")
 	fs.StringVar(&jsonFile, "json", "", "send FILE (- for stdin) as the plan: one flat JSON object of strings, {\"PATH\": \"VALUE\"}; a key given twice: the last one wins")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "make the plan, show it, save the backup, and stop")
 	fs.StringVar(&o.outDir, "out", "", "directory for the backup of the plan's dumps (env "+envBackupDir+")")
@@ -142,6 +142,9 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 		if fs.Changed(f.name) {
 			if f.id == "" {
 				return usageErr("--%s needs an ID (the plan's id)", f.name)
+			}
+			if !isApplyID(f.id) {
+				return usageErr("--%s wants an apply id, such as k3f9x2 (see medewictl apply --status); got %q", f.name, f.id)
 			}
 			o.action, o.id = f.name, f.id
 		}
@@ -183,6 +186,24 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 		}
 	}
 	return o, 0, false
+}
+
+// applyIDAlphabet holds the characters of an apply id, as medewid makes
+// them (no i, l, o, 0, 1).
+const applyIDAlphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+
+// isApplyID reports whether s has the form of an apply id: 6 characters
+// from applyIDAlphabet.
+func isApplyID(s string) bool {
+	if len(s) != 6 {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune(applyIDAlphabet, c) {
+			return false
+		}
+	}
+	return true
 }
 
 // readPlanFile reads a plan's body: one flat JSON object of strings.
@@ -237,7 +258,11 @@ func (c *applyClient) plan(o applyOpts) int {
 		return c.fail("%v", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return c.fail("plan refused (%s): %s", resp.Status, apiError(body))
+		code := c.fail("plan refused (%s): %s", resp.Status, apiError(body))
+		if resp.StatusCode == http.StatusBadRequest {
+			c.fail(`paths are those of "levabak show"; see medewictl --help`)
+		}
+		return code
 	}
 	var p applyRec
 	if err := json.Unmarshal(body, &p); err != nil || p.ID == "" {
@@ -541,8 +566,12 @@ func (c *applyClient) openEnd(w io.Writer, a applyRec, oldImage string) {
 		rollback = fmt.Sprintf("  medewictl apply --rollback %s   send the old settings (advised: the bootloader refused the image)\n", a.ID)
 		lines = rollback + retry
 	}
+	if a.Advice == "" {
+		lines = "After a cut transfer either way works: --retry sends the new settings, --rollback the old ones.\n" + lines
+	}
 	_, _ = fmt.Fprintf(w, "The apply %s is open. The machine may show wrong settings.\n%s"+
-		"  medewictl apply --close             close it, after a repair by other means\n", a.ID, lines)
+		"  medewictl apply --close             close it, after a repair by other means\n"+
+		"To see what the machine holds now: medewictl backup --out DIR, then levabak diff with the pre-apply backup.\n", a.ID, lines)
 	if oldImage != "" {
 		_, _ = fmt.Fprintf(w, "The old image: %s\n", oldImage)
 	}
