@@ -23,6 +23,7 @@ import (
 	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/bootloader"
 	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/restore"
 	"github.com/thomasbach-dev/medewi/systime"
 )
 
@@ -42,7 +43,7 @@ type env struct {
 	// session runs the restore; nil means the real one.
 	session func(ctx context.Context, e env, j job) int
 	// dialMachine and dialBootloader open the two connections; nil means
-	// leva.Dial and bootloader.Dial.
+	// leva.Dial and restore.Send's default.
 	dialMachine    func(ctx context.Context, addr string) (*leva.Conn, error)
 	dialBootloader func(ctx context.Context, addr string) (net.Conn, error)
 }
@@ -193,7 +194,9 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 		return o, fail(e.stderr, 2, "%s %q: that is the bootloader port; give the port-23 address", from, o.machine), true
 	}
 	if o.bootloader == "" {
-		o.bootloader = net.JoinHostPort(host, strconv.Itoa(bootloaderPort))
+		if o.bootloader, err = restore.BootloaderAddr(o.machine); err != nil {
+			return o, fail(e.stderr, 2, "%s %q: %v", from, o.machine, err), true
+		}
 	}
 	bhost, bport, err := splitAddr(o.bootloader)
 	switch {
