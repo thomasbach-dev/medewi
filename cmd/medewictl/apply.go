@@ -188,14 +188,18 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 	return o, 0, false
 }
 
-// applyIDAlphabet holds the characters of an apply id, as medewid makes
-// them (no i, l, o, 0, 1).
-const applyIDAlphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+// applyIDAlphabet and applyIDLen are the form of an apply id, as medewid
+// makes them (daemon.ApplyIDAlphabet and daemon.ApplyIDLen; a test keeps
+// them equal without linking the daemon into this binary).
+const (
+	applyIDAlphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+	applyIDLen      = 6
+)
 
-// isApplyID reports whether s has the form of an apply id: 6 characters
-// from applyIDAlphabet.
+// isApplyID reports whether s has the form of an apply id: applyIDLen
+// characters from applyIDAlphabet.
 func isApplyID(s string) bool {
-	if len(s) != 6 {
+	if len(s) != applyIDLen {
 		return false
 	}
 	for _, c := range s {
@@ -567,7 +571,7 @@ func (c *applyClient) openEnd(w io.Writer, a applyRec, oldImage string) {
 		lines = rollback + retry
 	}
 	if a.Advice == "" {
-		lines = "After a cut transfer either way works: --retry sends the new settings, --rollback the old ones.\n" + lines
+		lines = "Either way works here: --retry sends the new settings, --rollback the old ones.\n" + lines
 	}
 	_, _ = fmt.Fprintf(w, "The apply %s is open. The machine may show wrong settings.\n%s"+
 		"  medewictl apply --close             close it, after a repair by other means\n"+

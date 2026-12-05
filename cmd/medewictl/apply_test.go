@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/thomasbach-dev/medewi/daemon"
 )
 
 const testID = "k3f9x2"
@@ -992,10 +994,51 @@ func TestApplyBadID(t *testing.T) {
 	}
 }
 
-// After a cut transfer (no advice) the open end says either way works, and
-// it always says how to see what the machine holds.
+// The client checks an id's form with the daemon's alphabet and length.
+// The import is test-only: the medewictl binary does not link the daemon.
+func TestApplyIDFormMatchesDaemon(t *testing.T) {
+	if applyIDAlphabet != daemon.ApplyIDAlphabet || applyIDLen != daemon.ApplyIDLen {
+		t.Fatalf("client id form %q/%d, daemon %q/%d", applyIDAlphabet, applyIDLen, daemon.ApplyIDAlphabet, daemon.ApplyIDLen)
+	}
+}
+
+// No 400 hint on retry or rollback: they are no plan request.
+func TestApplyRestartNoPathHint(t *testing.T) {
+	for _, form := range []string{"retry", "rollback"} {
+		f, srv := newFake(t)
+		f.confirm, f.confErr = http.StatusBadRequest, "bad"
+		code, _, stderr := execApply(t, srv, nil, "apply", "--"+form, testID, "--yes")
+		if code != 1 || strings.Contains(stderr, "levabak show") {
+			t.Errorf("%s 400: exit %d, stderr %q", form, code, stderr)
+		}
+	}
+}
+
+// The open apply's lines are absent for a closed and for a running apply.
+func TestApplyGuidanceOnlyWhenOpen(t *testing.T) {
+	for _, a := range []tApply{
+		record("closed", "applied", "applied and verified", goodSteps...),
+		record("running", "", "", goodSteps[:2]...),
+	} {
+		f, srv := newFake(t)
+		f.polls = []any{a}
+		_, stdout, stderr := execApply(t, srv, nil, "apply", "--status")
+		if strings.Contains(stdout+stderr, "Either way works") || strings.Contains(stdout+stderr, "To see what the machine holds") {
+			t.Errorf("%s: stdout %q, stderr %q", a.State, stdout, stderr)
+		}
+	}
+	_, srv := newFake(t)
+	code, stdout, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
+	if code != 0 || strings.Contains(stdout+stderr, "Either way works") || strings.Contains(stdout+stderr, "To see what the machine holds") {
+		t.Errorf("good run: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// Without advice (a cut transfer, a read-back that differs, a machine that
+// did not come back) the open end says either way works, and it always
+// says how to see what the machine holds.
 func TestApplyOpenGuidance(t *testing.T) {
-	const either = "After a cut transfer either way works: --retry sends the new settings, --rollback the old ones.\n"
+	const either = "Either way works here: --retry sends the new settings, --rollback the old ones.\n"
 	const holds = "To see what the machine holds now: medewictl backup --out DIR, then levabak diff with the pre-apply backup.\n"
 	reason := "partly written: the transfer was cut after block 40 of 91"
 	open := record("open", reason, reason, goodSteps[:2]...)
@@ -1021,7 +1064,7 @@ func TestApplyOpenGuidance(t *testing.T) {
 	f.polls = []any{open}
 	_, stdout, _ = execApply(t, srv, nil, "apply", "--status")
 	inOrder(t, stdout, "(advised: the bootloader refused the image)", "--close", holds)
-	if strings.Contains(stderr+stdout, "either way") {
+	if strings.Contains(stderr+stdout, "Either way") {
 		t.Errorf("advised rollback, but either-way line:\nstderr %s\nstdout %s", stderr, stdout)
 	}
 }

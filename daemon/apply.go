@@ -406,25 +406,25 @@ func printed(e backup.Entry, img []byte, old string) string {
 	return e.Format(v) + unit
 }
 
-// applyIDAlphabet is the alphabet of a plan's id: lower-case letters and
+// ApplyIDAlphabet is the alphabet of a plan's id: lower-case letters and
 // digits without the ones easy to mistake (i, l, o, 0, 1).
-const applyIDAlphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+const ApplyIDAlphabet = "abcdefghjkmnpqrstuvwxyz23456789"
 
-// applyIDLen is the length of a plan's id.
-const applyIDLen = 6
+// ApplyIDLen is the length of a plan's id.
+const ApplyIDLen = 6
 
 // newApplyID returns a short random id that is easy to type, from
 // crypto/rand. Bytes of 248 and above are dropped (248 = 8 x 31), so
 // every character of the alphabet is equally likely.
 func newApplyID() string {
-	limit := byte(256 / len(applyIDAlphabet) * len(applyIDAlphabet))
-	id := make([]byte, 0, applyIDLen)
+	limit := byte(256 / len(ApplyIDAlphabet) * len(ApplyIDAlphabet))
+	id := make([]byte, 0, ApplyIDLen)
 	var buf [16]byte
-	for len(id) < applyIDLen {
+	for len(id) < ApplyIDLen {
 		_, _ = rand.Read(buf[:]) // never fails (crypto/rand.Read)
 		for _, b := range buf {
-			if b < limit && len(id) < applyIDLen {
-				id = append(id, applyIDAlphabet[int(b)%len(applyIDAlphabet)])
+			if b < limit && len(id) < ApplyIDLen {
+				id = append(id, ApplyIDAlphabet[int(b)%len(ApplyIDAlphabet)])
 			}
 		}
 	}
