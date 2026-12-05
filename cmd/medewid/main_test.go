@@ -344,7 +344,7 @@ func clearEnv(t *testing.T) {
 		"MEDEWID_DB", "MEDEWID_LISTEN", "MEDEWID_TLS_CERT", "MEDEWID_TLS_KEY",
 		"MEDEWID_TLS_CLIENT_CA", "MEDEWID_TLS_METRICS_CA", "MEDEWID_HEALTH_ADDR", "MEDEWID_EVENT_EXEC",
 		"MEDEWID_RAW_DIR", "MEDEWID_RAW_RETENTION", "MEDEWID_RAW_MAX_MB",
-		"MEDEWID_DISPLAY_EVERY", "MEDEWID_DISPLAY_FOR", "MEDEWID_RECONNECT_MAX",
+		"MEDEWID_DISPLAY_EVERY", "MEDEWID_DISPLAY_FOR", "MEDEWID_RECONNECT_MAX", "MEDEWID_BOOTLOADER_ADDR",
 	} {
 		t.Setenv(k, "")
 	}
@@ -765,5 +765,57 @@ func TestHelpShowsReconnectDefault(t *testing.T) {
 	code, se := runExit(t, "--help")
 	if code != 0 || !strings.Contains(se, "reconnect-max") || !strings.Contains(se, "(default 10s)") {
 		t.Errorf("exit %d; help:\n%s", code, se)
+	}
+}
+
+func TestBootloaderAddr(t *testing.T) {
+	for _, c := range []struct {
+		name, machine, flag, want, errHas string
+	}{
+		{"unset", "brew.example:23", "", "", ""},
+		{"same host", "brew.example:23", "brew.example:2323", "brew.example:2323", ""},
+		{"host case", "Brew.Example:23", "brew.EXAMPLE:2400", "brew.EXAMPLE:2400", ""},
+		{"other host", "brew.example:23", "other.example:2323", "", "not the machine's host"},
+		{"machine's own address", "brew.example:23", "brew.example:23", "", "port-23 address"},
+		{"no port", "brew.example:23", "brew.example", "", "--bootloader"},
+		{"bad port", "brew.example:23", "brew.example:0", "", "--bootloader"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := bootloaderAddr(c.machine, c.flag)
+			if c.errHas == "" {
+				if err != nil || got != c.want {
+					t.Fatalf("got %q, %v; want %q", got, err, c.want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.errHas) {
+				t.Fatalf("err = %v, want it to contain %q", err, c.errHas)
+			}
+		})
+	}
+}
+
+func TestBootloaderFlagRefused(t *testing.T) {
+	clearEnv(t)
+	machine, xml := startSim(t)
+	args := append(baseArgs(t, machine, xml), "--insecure-http")
+	for name, extra := range map[string][]string{
+		"other host": {"--bootloader", "other.invalid:2323"},
+		"own port":   {"--bootloader", machine},
+	} {
+		code, se := runExit(t, append(args, extra...)...)
+		if code != 2 || !strings.Contains(se, "--bootloader") {
+			t.Errorf("%s: exit %d, stderr %q; want 2 naming --bootloader", name, code, se)
+		}
+	}
+	// The environment variable is checked too; the flag wins over it.
+	t.Setenv("MEDEWID_BOOTLOADER_ADDR", "other.invalid:2323")
+	if code, se := runExit(t, args...); code != 2 || !strings.Contains(se, "--bootloader") {
+		t.Errorf("env: exit %d, stderr %q", code, se)
+	}
+	host, _, _ := net.SplitHostPort(machine)
+	r := start(t, append(args, "--bootloader", net.JoinHostPort(host, "2323"))...)
+	if code := r.shutdown(); code != 0 {
+		t.Fatalf("flag over env: exit %d\n%s", code, r.stderr.String())
 	}
 }

@@ -39,7 +39,10 @@ pkgs.testers.runNixOSTest {
   nodes.brewhost = {
     imports = [ self.nixosModules.medewid ];
     networking.hosts."127.0.0.1" = [ "brewhost" ];
-    environment.systemPackages = [ pkgs.curl ];
+    environment.systemPackages = [
+      pkgs.curl
+      self.packages.${system}.medewictl
+    ];
 
     # Secrets live outside the store in a real deployment; here they are
     # copied to /etc/medewi (root-owned 0600) to exercise LoadCredential.
@@ -130,6 +133,12 @@ pkgs.testers.runNixOSTest {
     brewhost.succeed(scraper + api + "/metrics | grep '^medewi_machine_connected 1' >/dev/null")
     code = brewhost.succeed("curl -s -o /dev/null -w '%{http_code}' --cacert ${pki}/ca.crt --cert ${pki}/scraper.crt --key ${pki}/scraper.key " + api + "/api/backup/mcu")
     assert code == "403", code
+
+    # medewictl reaches the apply API over mTLS; nothing was applied yet.
+    ctl = ("MEDEWID_URL=" + api + " MEDEWICTL_CERT=${pki}/client.crt "
+      "MEDEWICTL_KEY=${pki}/client.key MEDEWICTL_CA=${pki}/ca.crt ")
+    out = brewhost.succeed(ctl + "medewictl apply --status").strip()
+    assert out == "no apply", out
 
     # The tripwire never fired: medewid kept off the bootloader port.
     brewhost.fail("journalctl -u levasim | grep 'TRIPWIRE:' >/dev/null")
