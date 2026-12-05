@@ -158,23 +158,36 @@ one, a new plan is refused.
 
 ### Plan
 
-`POST /api/apply/plan` with the list of pairs (may be empty). The body
-is JSON, as for every call of the API today, with path and value as
-two fields:
+`POST /api/apply/plan` with the settings to change. The body is JSON,
+as for every call of the API today: one flat object that maps each
+path to its value. It may be empty (`{}`).
 
 ```json
-{"set": [{"path": "Eco/Setpoint", "value": "79"}]}
+{"Eco/Setpoint": "79", "PID 1/Setpoint": "93.5"}
 ```
 
-`medewictl` splits each `--set 'PATH=VALUE'` at the first `=`.
+- Values are strings, written as the MCu prints them (a unit after
+  the number is ignored, as with `levabak write --set`). A value that
+  is not a string is refused.
+- The body is read with Go's standard `encoding/json`, with no parser
+  of our own. So a key that appears twice is not an error: the last
+  one wins. The help and the API documentation say so.
+- An object has no order. The plan lists its changes in the order of
+  the machine's menu (the paths' lines in the `MCu`).
+
+`medewictl` builds this object from its `--set 'PATH=VALUE'` flags; it
+splits each at the first `=` and refuses a path given twice on the
+command line.
 
 `medewictl apply --json FILE` sends a file in exactly this form
 (`-` reads standard input). It takes the place of `--set`; giving
-both is wrong usage. `medewictl` checks only that the file is JSON of
-this shape; medewid judges paths and values. A file that lists many
-settings of which few differ is fine: those already set are listed as
-"already set" and are no change. A command that writes the current
-settings in this form is a separate issue.
+both is wrong usage. `medewictl` checks only that the file is a JSON
+object of strings; medewid judges paths and values. A file that lists
+many settings of which few differ is fine: those already set are
+listed as "already set" and are no change. A command that writes the
+current settings in this form is a separate issue (#108); the form is
+flat on purpose, so that such a file reads as a plain list of
+settings.
 
 medewid refuses, sending nothing new to the machine, when:
 
@@ -195,8 +208,8 @@ It applies each pair with `backup.Layout.Set`. Its refusals (unknown
 path, an entry of confidence "guess", a negative value, one that is
 not a multiple of the scale or does not fit the entry's width, a byte
 outside the checksum's region) are
-refusals of the plan, with `Set`'s text. A path named twice is a
-refusal.
+refusals of the plan, with `Set`'s text. A path cannot come twice: `medewictl` refuses it for `--set`, and in a
+JSON body the last one wins.
 
 The answer holds:
 

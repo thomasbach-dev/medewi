@@ -435,7 +435,7 @@ Start-up in `Run`, after the release is read: a record in state "running" → af
 
 | Call | Body | Answer |
 |---|---|---|
-| `POST /api/apply/plan` | `{"set":[{"path":"…","value":"…"}]}` | 200, the apply JSON |
+| `POST /api/apply/plan` | `{"PATH":"VALUE", …}` (one flat object of strings; `{}` for none) | 200, the apply JSON |
 | `POST /api/apply/{id}/confirm`, `/retry`, `/rollback` | `{}` | 202 `{"ok":true}` |
 | `POST /api/apply/close` | `{}` | 200, the apply JSON |
 | `GET /api/apply` | | 200, the apply JSON; 404 `{"ok":false,"error":"no apply"}` when there is none |
@@ -451,9 +451,9 @@ The apply JSON:
  "result":"","message":"","findings":[],"advice":""}
 ```
 
-`GET /api/status` gains `"apply": {"id","state","message"}` or `null`. Status codes: `ErrApplyInvalid` 400; `ErrNoPlan` and `ErrNoOpenApply` 404; `ErrApplyRunning`, `ErrApplyOpen`, `ErrProgramRunning`, `ErrPlanStale`, `ErrNoLayout` 409; `ErrApplyStore` 500; the existing ones as they are. The plan route reads up to 256 KiB (the others keep `maxBodyBytes`).
+`GET /api/status` gains `"apply": {"id","state","message"}` or `null`. Status codes: `ErrApplyInvalid` 400; `ErrNoPlan` and `ErrNoOpenApply` 404; `ErrApplyRunning`, `ErrApplyOpen`, `ErrProgramRunning`, `ErrPlanStale`, `ErrNoLayout` 409; `ErrApplyStore` 500; the existing ones as they are. The plan route reads up to 256 KiB (the others keep `maxBodyBytes`). The plan body is decoded with `encoding/json` into a `map[string]string`: no parser of our own, so a repeated key is not an error and the last one wins (a doc comment and the help say so); a value that is not a string is a 400. The handler hands the pairs to `PlanApply` sorted by path, and `PlanApply` orders `Changes` by the path's line in the plan's `MCu` (change `edit`/`PlanApply` for that; a path the MCu lacks comes last).
 
-- [ ] **Step 1: Failing tests**, in the style of `api_test.go`: one per route for the good case and the JSON shape above (decode into a struct and compare fields); `TestAPIApplyStatusCodes` (table over the errors above); `TestAPIApplyPlanLargeBody` (a body of 100 KiB with 2,000 sets is read and refused with 400 by `Set`, not cut; a body of 300 KiB gets a 4xx and no dump was taken); `TestAPIApplyWrongIDDoesNotLeak` (the 404 body does not contain the real id); `TestAPIStatusApply`; `TestAPIApplyBackup` (the lines equal the plan's dumps; wrong id 404); `TestAPIApplyNeedsJSON` (415 without the content type, as the other POST routes).
+- [ ] **Step 1: Failing tests**, in the style of `api_test.go`: one per route for the good case and the JSON shape above (decode into a struct and compare fields); `TestAPIApplyStatusCodes` (table over the errors above); `TestAPIApplyPlanBody` (a flat object makes the plan; `{}` makes the no-change plan; a repeated key takes the last value; a number or a nested object as a value is 400; the old `{"set":[…]}` form is 400; two changes come back in the MCu's order whatever the order of the keys); `TestAPIApplyPlanLargeBody` (a body of 100 KiB with 2,000 paths is read and refused with 400 by `Set`, not cut; a body of 300 KiB gets a 4xx and no dump was taken); `TestAPIApplyWrongIDDoesNotLeak` (the 404 body does not contain the real id); `TestAPIStatusApply`; `TestAPIApplyBackup` (the lines equal the plan's dumps; wrong id 404); `TestAPIApplyNeedsJSON` (415 without the content type, as the other POST routes).
 - [ ] **Step 2–3:** Run (fail), implement. The panel shows the status' apply line when the state is open or running, in the style of its release line; no button.
 - [ ] **Step 4:** Run `nix develop --command go test -race ./daemon/`; PASS. Gate.
 - [ ] **Step 5:** Commit `feat(daemon): the apply API; the status shows an open apply`.
@@ -483,7 +483,7 @@ medewictl apply --status [--out DIR]
 Test seams, as `cmd/levarestore/main.go` has them: `tty func() (io.ReadWriteCloser, error)` (opens `/dev/tty`), `pollEvery time.Duration`, `now func() time.Time`.
 
 Behaviour to fix here (the rest is in the spec):
-- Exactly one of `--set`/`--json`, `--confirm`, `--retry`, `--rollback`, `--close`, `--status`; anything else is exit 2 with one line that names the forms. `--yes` without an id form: exit 2, "`--yes` needs --confirm ID, --retry ID or --rollback ID: a yes covers a plan that was shown". `--dry-run` only with `--set`/`--json`. `--set` is split at the first `=`; no `=` or an empty path is exit 2. `--json FILE`: read (`-` is stdin), must decode to the request shape with nothing else in it, else exit 2.
+- Exactly one of `--set`/`--json`, `--confirm`, `--retry`, `--rollback`, `--close`, `--status`; anything else is exit 2 with one line that names the forms. `--yes` without an id form: exit 2, "`--yes` needs --confirm ID, --retry ID or --rollback ID: a yes covers a plan that was shown". `--dry-run` only with `--set`/`--json`. `--set` is split at the first `=`; no `=` or an empty path is exit 2. `--json FILE`: read (`-` is stdin), must decode with `encoding/json` into a `map[string]string` (a flat object of strings), else exit 2; it is sent as it is. `--set` flags build the same object; a path given twice with `--set` is exit 2.
 - The plan is printed as in the spec's example. The question (the cost lines and `Type "apply" to go on: `) goes to the tty in **one write** together with the plan when stdout is not a terminal, as `levarestore`'s `confirm` does; any answer but `apply` is exit 1, "not applied: no yes". No tty: exit 1 with a line that names `--dry-run` and `--confirm ID --yes`.
 - The backup: fetch both dumps of the plan and write them with `backupName(now, firmware, "pre-apply-"+id, ext)` into `--out` or `$MEDEWICTL_BACKUP_DIR`, before the question; with neither, print the "kept in medewid" line.
 - After a confirm, retry or rollback: poll `GET /api/apply` every `pollEvery` (1 s), print each new step once, stop when the state is closed or open. Closed: print `message`; exit 0 for `applied`, `applied-unchecked` (plus a warning on stderr), `rolled-back`; exit 1 for `applied-finding` (print the findings) and `not-applied`. Open: print the reason, the three commands with the id (the advised one first when `advice` is set) and the old image's path if a backup was written; exit 1. A poll that fails three times in a row: exit 1, "lost medewid; the apply runs on: medewictl apply --status".
@@ -499,7 +499,7 @@ Behaviour to fix here (the rest is in the spec):
   - `TestApplyDryRun`: prints the plan and id, writes the backup, sends no confirm, exit 0.
   - `TestApplyConfirmYes`: `--confirm ID --yes` asks nothing, opens no tty.
   - `TestApplyUsage` (table → exit 2): `--set a=1 --yes`; `--set a=1 --json f`; `--set novalue`; `--json` with a file that is not the shape; `--confirm` with `--dry-run`; two of the forms; none of them.
-  - `TestApplySetAndJSONSame`: `--set 'A/B=1' --set 'C=x=y'` and a JSON file with the same pairs send the same body (`C` gets the value `x=y`).
+  - `TestApplySetAndJSONSame`: `--set 'A/B=1' --set 'C=x=y'` and a JSON file `{"A/B":"1","C":"x=y"}` send bodies that decode to the same map. `--set a=1 --set a=2` is exit 2. A `--json` file whose value is a number is exit 2.
   - `TestApplyOpenEnd`: polls end open with advice rollback → exit 1; stderr lists `--rollback ID` before `--retry ID`, then `--close`.
   - `TestApplyExitCodes` (table over the results).
   - `TestApplyLostDaemon`: three failed polls → exit 1 with the line above.
