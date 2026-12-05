@@ -1273,3 +1273,26 @@ func TestConfirmDumpErrText(t *testing.T) {
 		t.Errorf("plan: %v", pe)
 	}
 }
+
+// A refusal after the last block says that all blocks were sent; earlier
+// refusals and cuts stay "partly written". A refusal advises the rollback.
+func TestPartialReason(t *testing.T) {
+	refused := func(acked int) error {
+		return &xmodem.TransferError{Blocks: 91, Acked: acked, Err: xmodem.ErrCancelled}
+	}
+	for _, tc := range []struct {
+		err            error
+		reason, advice string
+	}{
+		{refused(91), "the bootloader refused the image at its end: all 91 blocks were sent, and the image may be stored whole", "rollback"},
+		{refused(40), "partly written: the bootloader refused the image after block 40 of 91", "rollback"},
+		{refused(0), "partly written: the bootloader refused the image before the first block was acknowledged", "rollback"},
+		{&xmodem.TransferError{Blocks: 91, Acked: 91, Err: errors.New("timeout")}, "partly written: the transfer was cut after block 91 of 91", ""},
+		{errors.New("eof"), "partly written: the transfer was cut (eof)", ""},
+	} {
+		reason, advice := partial(tc.err)
+		if reason != tc.reason || advice != tc.advice {
+			t.Errorf("%v: %q, %q; want %q, %q", tc.err, reason, advice, tc.reason, tc.advice)
+		}
+	}
+}

@@ -404,7 +404,8 @@ func notStarted(res restore.Result, firmware string) string {
 }
 
 // partial is the reason of a partly written transfer and the advice: a
-// transfer the bootloader refused advises the rollback.
+// transfer the bootloader refused advises the rollback. A refusal after
+// the last block says that all blocks were sent.
 func partial(err error) (reason, advice string) {
 	var te *xmodem.TransferError
 	if !errors.As(err, &te) {
@@ -415,6 +416,10 @@ func partial(err error) (reason, advice string) {
 		where = "before the first block was acknowledged"
 	}
 	if errors.Is(err, xmodem.ErrCancelled) {
+		if te.Blocks > 0 && te.Acked == te.Blocks {
+			return fmt.Sprintf("the bootloader refused the image at its end: all %d blocks were sent, "+
+				"and the image may be stored whole", te.Blocks), "rollback"
+		}
 		return "partly written: the bootloader refused the image " + where, "rollback"
 	}
 	return "partly written: the transfer was cut " + where, ""
