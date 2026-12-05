@@ -467,7 +467,7 @@ The old image: private/backups/2026-12-04T132710Z_3.2_pre-apply-k3f9x2.mcm.hex
 `medewictl` fetches the plan's two dumps and writes them as
 `medewictl backup` does, with the note `pre-apply-ID`, into `--out
 DIR`. Its default is the new environment variable
-`MEDEWICTL_BACKUP_DIR`. `medewictl backup` takes the same variable as
+`MEDEWID_CTL_BACKUP_DIR`. `medewictl backup` takes the same variable as
 the default of its `--out` (today `--out` is required there; without
 either it stays a usage error; `--out -` is as before). That is its
 own small commit. For `apply` with neither, no copy is written and the line
@@ -578,7 +578,7 @@ so and loses the line afterwards.
   read the status, retry or rollback, and the way by hand:
   `medewictl release`, `levarestore` with the pre-apply backup,
   `medewictl reclaim`, `medewictl apply --close`).
-- The help of `medewictl`; `MEDEWICTL_BACKUP_DIR` in the README's
+- The help of `medewictl`; `MEDEWID_CTL_BACKUP_DIR` in the README's
   configuration section and in `docs/deployment.md`.
 
 ## Done when
