@@ -373,6 +373,7 @@ func TestApplyDryRun(t *testing.T) {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
 	inOrder(t, stdout, "plan "+testID, "Eco/Setpoint   77 °C -> 79 °C", "backup: ", "This resets the controller.",
+		"medewictl apply --confirm "+testID+" (asks at the terminal)",
 		"medewictl apply --confirm "+testID+" --yes")
 	if n := dirNames(t, out); len(n) != 2 {
 		t.Errorf("backup files %v", n)
@@ -417,6 +418,121 @@ func TestApplyConfirmAsks(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, "ran out") {
 		t.Errorf("no plan: exit %d, stderr %q", code, stderr)
 	}
+	// A plan with another id: it was replaced.
+	other := testPlan()
+	other.ID = "zz99zz"
+	f.polls = []any{other}
+	code, _, stderr = execApply(t, srv, newTTY("apply\n"), "apply", "--confirm", testID)
+	if code != 1 || !strings.Contains(stderr, "ran out") || !strings.Contains(stderr, "replaced") {
+		t.Errorf("other id: exit %d, stderr %q", code, stderr)
+	}
+	// The same id, but no longer a plan: it was confirmed already.
+	for _, state := range []string{"running", "open", "closed"} {
+		f.polls = []any{record(state, "", "")}
+		tty := newTTY("apply\n")
+		code, _, stderr = execApply(t, srv, tty, "apply", "--confirm", testID)
+		want := "apply " + testID + " was already confirmed; see: medewictl apply --status"
+		if code != 1 || !strings.Contains(stderr, want) || strings.Contains(stderr, "ran out") || tty.opened != 0 {
+			t.Errorf("%s: exit %d, stderr %q, tty opened %d", state, code, stderr, tty.opened)
+		}
+	}
+}
+
+// failTTY is a terminal whose write fails.
+type failTTY struct{ fakeTTY }
+
+func (*failTTY) Write([]byte) (int, error) { return 0, errors.New("broken terminal") }
+
+// The answers that are not a yes, and a terminal that cannot be written.
+func TestApplyAnswers(t *testing.T) {
+	for name, answer := range map[string]string{"empty": "\n", "eof": "", "spaces": "  \n", "upper": "APPLY\n"} {
+		t.Run(name, func(t *testing.T) {
+			f, srv := newFake(t)
+			code, _, stderr := execApply(t, srv, newTTY(answer), "apply", "--set", "Eco/Setpoint=79")
+			if code != 1 || !strings.Contains(stderr, "not applied: no yes") {
+				t.Errorf("exit %d, stderr %q", code, stderr)
+			}
+			for _, c := range f.seen() {
+				if strings.HasSuffix(c, "/confirm") {
+					t.Errorf("confirm sent")
+				}
+			}
+		})
+	}
+	t.Run("write fails", func(t *testing.T) {
+		f, srv := newFake(t)
+		clearEnv(t)
+		var out, errb bytes.Buffer
+		e := env{
+			stdout: &out, stderr: &errb, stdin: strings.NewReader(""), now: func() time.Time { return testNow },
+			tty: func() (io.ReadWriteCloser, error) { return &failTTY{fakeTTY{in: strings.NewReader("apply\n")}}, nil },
+		}
+		code := runEnv(append(tlsArgs(t, srv), "apply", "--set", "Eco/Setpoint=79"), e)
+		if code != 1 || !strings.Contains(errb.String(), "broken terminal") {
+			t.Errorf("exit %d, stderr %q", code, errb.String())
+		}
+		for _, c := range f.seen() {
+			if strings.HasSuffix(c, "/confirm") {
+				t.Errorf("confirm sent")
+			}
+		}
+	})
+}
+
+// When standard output is the terminal, the plan is shown once: in the
+// question.
+func TestApplyStdoutTerminal(t *testing.T) {
+	_, srv := newFake(t)
+	clearEnv(t)
+	tty := newTTY("apply\n")
+	var out, errb bytes.Buffer
+	e := env{
+		stdout: &out, stderr: &errb, stdin: strings.NewReader(""), stdoutTerminal: true,
+		now: func() time.Time { return testNow },
+		tty: func() (io.ReadWriteCloser, error) { return tty, nil },
+	}
+	if code := runEnv(append(tlsArgs(t, srv), "apply", "--set", "Eco/Setpoint=79"), e); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, errb.String())
+	}
+	if strings.Contains(out.String(), "plan "+testID) || strings.Contains(out.String(), "This resets") {
+		t.Errorf("stdout repeats the plan:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "applied and verified\n") || len(tty.writes) != 1 || !strings.Contains(tty.writes[0], "plan "+testID) {
+		t.Errorf("stdout %q, tty %q", out.String(), tty.writes)
+	}
+}
+
+func TestApplyUnexpectedState(t *testing.T) {
+	for _, state := range []string{"planned", "weird"} {
+		t.Run(state, func(t *testing.T) {
+			f, srv := newFake(t)
+			f.polls = []any{record("running", "", "", goodSteps[:1]...), record(state, "", "")}
+			code, _, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
+			want := "unexpected state " + state + "; see: medewictl apply --status"
+			if code != 1 || !strings.Contains(stderr, want) {
+				t.Errorf("exit %d, stderr %q", code, stderr)
+			}
+		})
+	}
+}
+
+// The backup's two names take the plan's firmware, not each dump's header.
+func TestApplyBackupFirmwareFromPlan(t *testing.T) {
+	f, srv := newFake(t)
+	f.plan.Firmware = "3.3"
+	out := t.TempDir()
+	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--out", out, "--set", "a=1")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, stderr)
+	}
+	want := "2026-12-04T132710Z_3.3_pre-apply-" + testID
+	if !strings.Contains(stdout, "backup: "+filepath.Join(out, want)+".{mcu.txt,mcm.hex}\n") {
+		t.Errorf("stdout %q", stdout)
+	}
+	n := dirNames(t, out)
+	if len(n) != 2 || n[0] != want+".mcm.hex" || n[1] != want+".mcu.txt" {
+		t.Errorf("files %v", n)
+	}
 }
 
 func TestApplyUsage(t *testing.T) {
@@ -443,6 +559,7 @@ func TestApplyUsage(t *testing.T) {
 		{"out with close", []string{"--close", "--out", "x"}, "--out"},
 		{"arguments", []string{"--status", "extra"}, "extra"},
 		{"empty id", []string{"--confirm", ""}, "ID"},
+		{"yes with dry-run", []string{"--set", "a=1", "--dry-run", "--yes"}, "--yes needs --confirm ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, srv := newFake(t)
@@ -558,9 +675,18 @@ func TestApplyPlanLines(t *testing.T) {
 	f.plan.Power, f.plan.Blind = "active", false
 	_, stdout, _ = execApply(t, srv, nil, "apply", "--dry-run", "--set", "x=1")
 	inOrder(t, stdout, "(already set)", "nothing changes; the image is written back as it is\n", "This resets")
-	if strings.Contains(stdout, "Power is") || strings.Contains(stdout, "cold mode will be lost") || strings.Contains(stdout, "cannot see") {
+	if strings.Contains(stdout, "Power is") || strings.Contains(stdout, "cold mode will be lost") ||
+		strings.Contains(stdout, "cannot see") || strings.Contains(stdout, "not known") {
 		t.Errorf("active, not blind:\n%s", stdout)
 	}
+	for _, power := range []string{"unknown", "", "turbo"} {
+		f.plan.Power = power
+		_, stdout, _ = execApply(t, srv, nil, "apply", "--dry-run", "--set", "x=1")
+		if !strings.Contains(stdout, "The power state is not known; medewid does not switch it back.\n") {
+			t.Errorf("power %q:\n%s", power, stdout)
+		}
+	}
+	f.plan.Power = "active"
 	f.plan.Changes = []tChange{}
 	_, stdout, _ = execApply(t, srv, nil, "apply", "--dry-run", "--set", "x=1")
 	if !strings.Contains(stdout, "nothing changes; the image is written back as it is\n") {

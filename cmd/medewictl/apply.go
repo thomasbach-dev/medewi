@@ -243,14 +243,15 @@ func (c *applyClient) plan(o applyOpts) int {
 	if err := json.Unmarshal(body, &p); err != nil || p.ID == "" {
 		return c.fail("plan: cannot read the answer: %s", bytes.TrimSpace(body))
 	}
-	backupLine, oldImage, code := c.saveBackup(p.ID, o.outDir)
+	backupLine, oldImage, code := c.saveBackup(p.ID, p.Firmware, o.outDir)
 	if code != 0 {
 		return code
 	}
 	sum := planText(p) + backupLine + costText(p)
 	if o.dryRun {
 		c.out(sum)
-		c.out(fmt.Sprintf("dry run: nothing applied. After a yes: medewictl apply --confirm %s --yes\n", p.ID))
+		c.out(fmt.Sprintf("dry run: nothing applied. Next: medewictl apply --confirm %s (asks at the terminal), "+
+			"or after the person's yes: medewictl apply --confirm %s --yes\n", p.ID, p.ID))
 		return 0
 	}
 	hint := fmt.Sprintf("no terminal to ask on: plan %s was not applied. "+
@@ -261,15 +262,16 @@ func (c *applyClient) plan(o applyOpts) int {
 	return c.start("confirm", p.ID, oldImage)
 }
 
-// saveBackup fetches the plan's two dumps and writes them into dir. It
-// returns the backup line and the old image's path ("" without dir).
-func (c *applyClient) saveBackup(id, dir string) (line, oldImage string, code int) {
+// saveBackup fetches the plan's two dumps and writes them into dir; both
+// names carry firmware, the plan's. It returns the backup line and the old
+// image's path ("" without dir).
+func (c *applyClient) saveBackup(id, firmware, dir string) (line, oldImage string, code int) {
 	if dir == "" {
 		return "backup: kept in medewid; save it with medewictl apply --status --out DIR\n", "", 0
 	}
 	type dump struct {
-		ext, fw string
-		body    []byte
+		ext  string
+		body []byte
 	}
 	var dumps []dump
 	for _, k := range []struct{ name, ext string }{{"mcu", "mcu.txt"}, {"mcm", "mcm.hex"}} {
@@ -280,17 +282,14 @@ func (c *applyClient) saveBackup(id, dir string) (line, oldImage string, code in
 		if resp.StatusCode != http.StatusOK {
 			return "", "", c.fail("backup %s (%s): %s", k.name, resp.Status, apiError(body))
 		}
-		dumps = append(dumps, dump{k.ext, resp.Header.Get("X-Medewi-Firmware"), body})
+		dumps = append(dumps, dump{k.ext, body})
 	}
-	now := c.e.now()
-	var stem string
+	stem := filepath.Join(dir, strings.TrimSuffix(backupName(c.e.now(), firmware, "pre-apply-"+id, "x"), ".x"))
 	for _, d := range dumps {
-		name := backupName(now, d.fw, "pre-apply-"+id, d.ext)
-		path := filepath.Join(dir, name)
+		path := stem + "." + d.ext
 		if err := writeAtomic(path, d.body); err != nil {
 			return "", "", c.fail("backup: %v", err)
 		}
-		stem = strings.TrimSuffix(path, "."+d.ext)
 		if d.ext == "mcm.hex" {
 			oldImage = path
 		}
@@ -351,6 +350,9 @@ func costText(p applyRec) string {
 		s += fmt.Sprintf("Power is %s now; medewid switches back to %s afterwards.\n", p.Power, p.Power)
 	case "cold":
 		s += "The machine is in cold mode; cold mode will be lost.\n"
+	case "active":
+	default:
+		s += "The power state is not known; medewid does not switch it back.\n"
 	}
 	if p.Blind {
 		s += "medewid cannot see whether a program runs.\n"
@@ -359,8 +361,9 @@ func costText(p applyRec) string {
 }
 
 // ask shows sum and the question on the terminal in one write. Standard
-// output gets sum too, after the answer, unless it is the terminal. It
-// returns 0 for a yes. noTTY is the refusal when there is no terminal.
+// output gets sum too, right after that write and before the answer is
+// read, unless it is the terminal. It returns 0 for a yes. noTTY is the
+// refusal when there is no terminal.
 func (c *applyClient) ask(sum, noTTY string) int {
 	t, err := c.e.tty()
 	if err != nil {
@@ -414,7 +417,10 @@ func (c *applyClient) confirm(id string, yes bool) int {
 		if err != nil {
 			return c.fail("%v", err)
 		}
-		if p == nil || p.State != "planned" || p.ID != id {
+		switch {
+		case p != nil && p.ID == id && p.State != "planned":
+			return c.fail("apply %s was already confirmed; see: medewictl apply --status", id)
+		case p == nil || p.ID != id:
 			return c.ranOut(id)
 		}
 		hint := fmt.Sprintf("no terminal to ask on: plan %s was not applied. "+
@@ -488,23 +494,27 @@ func (c *applyClient) follow(id, oldImage string) int {
 		}
 		printed = len(a.Steps)
 		switch a.State {
+		case "running":
 		case "closed":
-			c.message(*a)
+			c.out(messageLine(*a))
 			return c.closedEnd(*a)
 		case "open":
-			c.message(*a)
+			c.out(messageLine(*a))
 			c.openEnd(c.e.stderr, *a, oldImage)
 			return 1
+		default:
+			return c.fail("unexpected state %s; see: medewictl apply --status", a.State)
 		}
 	}
 }
 
-// message prints the closing message unless it is the last step already.
-func (c *applyClient) message(a applyRec) {
+// messageLine is the closing message as a line, or "" when there is none
+// or it is the last step already (medewid stores it as one).
+func messageLine(a applyRec) string {
 	if a.Message == "" || (len(a.Steps) > 0 && a.Steps[len(a.Steps)-1].Text == a.Message) {
-		return
+		return ""
 	}
-	c.out(a.Message + "\n")
+	return a.Message + "\n"
 }
 
 // closedEnd maps a closed apply's result to the exit code.
@@ -580,9 +590,7 @@ func (c *applyClient) status(dir string) int {
 		for _, s := range a.Steps {
 			fmt.Fprintf(&b, "%s %s\n", s.At.Local().Format(time.TimeOnly), s.Text)
 		}
-		if a.Message != "" && (len(a.Steps) == 0 || a.Steps[len(a.Steps)-1].Text != a.Message) {
-			b.WriteString(a.Message + "\n")
-		}
+		b.WriteString(messageLine(*a))
 		for _, f := range a.Findings {
 			b.WriteString("finding: " + f + "\n")
 		}
@@ -592,7 +600,7 @@ func (c *applyClient) status(dir string) int {
 		}
 	}
 	if dir != "" {
-		line, _, code := c.saveBackup(a.ID, dir)
+		line, _, code := c.saveBackup(a.ID, a.Firmware, dir)
 		if code != 0 {
 			return code
 		}
