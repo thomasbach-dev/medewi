@@ -504,6 +504,74 @@ func clearEnv(t *testing.T) {
 	}
 }
 
+func TestBackupOutFromEnv(t *testing.T) {
+	srv := backupServer(http.StatusOK)
+	defer srv.Close()
+	dir := t.TempDir()
+	t.Setenv("MEDEWICTL_BACKUP_DIR", dir)
+	code, _, stderr := exec(t, srv, "backup")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	if got := splitBackupNames(t, dirNames(t, dir)); got != "3.2" {
+		t.Errorf("name rest = %q", got)
+	}
+}
+
+func TestBackupOutFlagWins(t *testing.T) {
+	srv := backupServer(http.StatusOK)
+	defer srv.Close()
+	a, b := t.TempDir(), t.TempDir()
+	t.Setenv("MEDEWICTL_BACKUP_DIR", a)
+	if code, _, stderr := exec(t, srv, "backup", "--out", b); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	if n := dirNames(t, a); len(n) != 0 {
+		t.Errorf("env dir got %v", n)
+	}
+	if n := dirNames(t, b); len(n) != 2 {
+		t.Errorf("flag dir got %v", n)
+	}
+}
+
+func TestBackupOutDashWithEnv(t *testing.T) {
+	srv := backupServer(http.StatusOK)
+	defer srv.Close()
+	dir := t.TempDir()
+	t.Setenv("MEDEWICTL_BACKUP_DIR", dir)
+	code, stdout, stderr := exec(t, srv, "backup", "--out", "-")
+	if code != 0 || !strings.Contains(stdout, mcuBody) {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if n := dirNames(t, dir); len(n) != 0 {
+		t.Errorf("env dir got %v", n)
+	}
+}
+
+func TestBackupNoOut(t *testing.T) {
+	srv := backupServer(http.StatusOK)
+	defer srv.Close()
+	t.Setenv("MEDEWICTL_BACKUP_DIR", "")
+	code, _, stderr := exec(t, srv, "backup")
+	want := "backup needs --out DIR (or --out -), or MEDEWICTL_BACKUP_DIR"
+	if code != 2 || !strings.Contains(stderr, want) {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
 func TestRenamedVariables(t *testing.T) {
 	clearEnv(t)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -232,7 +232,7 @@ medewictl power eco            # active | eco | standby
 medewictl mark pre-infusion over
 medewictl note 42 a bit sour, grind finer   # note on brew 42 (id from status' last_brew)
 medewictl note --clear 42                   # remove it
-medewictl backup --out DIR [--note TEXT]
+medewictl backup [--out DIR] [--note TEXT]   # DIR defaults to $MEDEWICTL_BACKUP_DIR
 medewictl release --until=+1h30min  # free the machine; default +1h; also 15:00 (systemd.time)
 medewictl reclaim                   # take it back early
 medewictl --insecure --url http://127.0.0.1:8080 status

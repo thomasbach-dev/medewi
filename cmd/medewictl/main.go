@@ -23,6 +23,9 @@ import (
 
 const requestTimeout = 60 * time.Second
 
+// envBackupDir names the directory backup writes to when --out is not given.
+const envBackupDir = "MEDEWICTL_BACKUP_DIR"
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -50,8 +53,9 @@ func usage(w io.Writer) {
   note ID TEXT...           set the note of brew ID (one line, at most 200
                              bytes; ID as in status' last_brew)
   note --clear ID           remove the note of brew ID
-  backup --out DIR|- [--note TEXT]
-                             save MCu and MCm; --note TEXT is appended to both
+  backup [--out DIR|-] [--note TEXT]
+                             save MCu and MCm; --out defaults to
+                             $MEDEWICTL_BACKUP_DIR; --note TEXT is appended to both
                              file names (letters, digits, . - _ kept, others
                              become _)
   release [--until TIME]     free the machine (default +1h; e.g. +1h30min, 15:00)
@@ -118,7 +122,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	cfg.register(sfs)
 	var outDir, note string
 	if sub == "backup" {
-		sfs.StringVar(&outDir, "out", "", "output directory, or - for stdout")
+		sfs.StringVar(&outDir, "out", "", "output directory, or - for stdout (env "+envBackupDir+")")
 		sfs.StringVar(&note, "note", "", "text appended to the file names (unsafe characters become _)")
 	}
 	var clearNote bool
@@ -182,8 +186,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	case "backup":
+		if outDir == "" {
+			outDir = os.Getenv(envBackupDir)
+		}
 		if len(rest) != 0 || outDir == "" {
-			_, _ = fmt.Fprintln(stderr, "medewictl: backup needs --out DIR (or --out -)")
+			_, _ = fmt.Fprintln(stderr, "medewictl: backup needs --out DIR (or --out -), or "+envBackupDir)
 			return 2
 		}
 		if note != "" && strings.Trim(safeName(note, '_'), "._") == "" {

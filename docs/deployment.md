@@ -541,7 +541,7 @@ real directory; `/var/lib/medewid` is only a symlink) and snapshot
 `medewi.db` and `medewi.db-wal` together. The raw traffic log under
 `raw/` is a seven-day troubleshooting buffer and needs no backup.
 
-**Controller settings.** `medewictl backup --out DIR [--note TEXT]` dumps the machine's
+**Controller settings.** `medewictl backup [--out DIR] [--note TEXT]` (DIR defaults to `$MEDEWICTL_BACKUP_DIR`) dumps the machine's
 settings (license key inside; files `0600`). They change only when
 someone edits them on the machine, so run it after such changes and
 before every firmware flash. A schedule is optional; the daemon refuses
