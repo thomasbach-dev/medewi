@@ -79,7 +79,7 @@ const (
 // refused after its dumps sent only MCu and MCm.
 var (
 	ErrApplyRunning   = errors.New("daemon: an apply is running")
-	ErrApplyOpen      = errors.New("daemon: an apply is open")
+	ErrApplyOpen      = errors.New("daemon: an apply is open; see: medewictl apply --status")
 	ErrProgramRunning = errors.New("daemon: a program is running")
 	ErrNoLayout       = errors.New("daemon: no layout for this firmware")
 	ErrApplyInvalid   = errors.New("daemon: the plan cannot be made") // wraps Set's text, a duplicate path, a damaged backup
