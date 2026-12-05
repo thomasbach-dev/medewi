@@ -721,6 +721,7 @@ func TestApplyMCu(t *testing.T) {
 		mcu      int       // MCu sent after the transfer
 		set      *ApplySet // the plan's one set; nil: setGain
 		before   []byte    // the image before the plan; nil: the fixture's
+		step     string    // the MCu step of a run without findings; "": not checked
 	}{
 		{
 			name: "unset, set to a number, still shows -°",
@@ -739,6 +740,7 @@ func TestApplyMCu(t *testing.T) {
 			set:    &ApplySet{Path: "Alpha/Temp", Value: "-"},
 			result: ResultApplied,
 			mcu:    1,
+			step:   "MCu: Alpha/Temp shows -°; nothing else changed",
 		},
 		{
 			name: "set, made not set, still shows the number",
@@ -773,6 +775,7 @@ func TestApplyMCu(t *testing.T) {
 			set:    &ApplySet{Path: "Alpha/Mode", Value: "2"},
 			result: ResultApplied,
 			mcu:    1,
+			step:   "MCu: Alpha/Mode shows Auto; nothing else changed",
 		},
 		{
 			name: "a word that does not change (not compared)",
@@ -790,6 +793,7 @@ func TestApplyMCu(t *testing.T) {
 			set:    &ApplySet{Path: "Alpha/Temp", Value: "92"},
 			result: ResultApplied,
 			mcu:    1,
+			step:   "MCu: Alpha/Temp shows 92°; nothing else changed",
 		},
 		{
 			name:     "another value on a changed path",
@@ -847,6 +851,9 @@ func TestApplyMCu(t *testing.T) {
 			}
 			if tc.result == ResultAppliedUnchecked && got.Message != "applied; the settings as the machine shows them were not checked" {
 				t.Errorf("message %q", got.Message)
+			}
+			if tc.step != "" && !slices.Contains(stepTexts(got), tc.step) {
+				t.Errorf("steps %q, want %q among them", stepTexts(got), tc.step)
 			}
 		})
 	}

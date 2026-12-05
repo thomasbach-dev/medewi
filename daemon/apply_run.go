@@ -555,7 +555,7 @@ func (d *Daemon) checkMCu(ctx context.Context, a *applyRun, img []byte) {
 	var shown []string
 	for _, c := range a.e.Changes {
 		if !c.AlreadySet {
-			shown = append(shown, c.Path+" shows "+c.New)
+			shown = append(shown, c.Path+" shows "+mcuShows(after, c.Path))
 		}
 	}
 	if len(shown) == 0 {
@@ -590,12 +590,6 @@ func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.M
 			out = append(out, f)
 		}
 	}
-	shown := func(path string) string {
-		if s, ok := after.Lookup(path); ok {
-			return strings.TrimSpace(s.Value)
-		}
-		return "nothing"
-	}
 	for _, c := range changes {
 		if c.AlreadySet {
 			continue
@@ -612,7 +606,7 @@ func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.M
 	for _, p := range backup.CrossCheck(after, &backup.MCm{Image: img}, l) {
 		for _, s := range after.Settings {
 			if c, ok := changed[s.Path]; ok && s.Line == p.Line {
-				add(s.Path, fmt.Sprintf("%s: asked %s, shown %s", s.Path, c.New, shown(s.Path)))
+				add(s.Path, fmt.Sprintf("%s: asked %s, shown %s", s.Path, c.New, mcuShows(after, s.Path)))
 			}
 		}
 	}
@@ -622,6 +616,15 @@ func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.M
 		}
 	}
 	return out
+}
+
+// mcuShows is the value m shows for path, trimmed; "nothing" when m
+// lacks the path.
+func mcuShows(m *backup.MCu, path string) string {
+	if s, ok := m.Lookup(path); ok {
+		return strings.TrimSpace(s.Value)
+	}
+	return "nothing"
 }
 
 // applyStep appends a step to the record; a failed write does not stop
