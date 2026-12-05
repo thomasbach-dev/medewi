@@ -692,14 +692,23 @@ func TestApplyReadBack(t *testing.T) {
 // changedMCu is an MCuLines hook that prints line i as line, once the
 // image differs from the fixture's (after the transfer).
 func changedMCu(i int, line string) func([]byte) []string {
+	return changedMCuFrom(applyImage(), i, line)
+}
+
+// changedMCuFrom is changedMCu for a test whose image before the plan is
+// base.
+func changedMCuFrom(base []byte, i int, line string) func([]byte) []string {
 	return func(img []byte) []string {
 		lines := applyMCuLines(img)
-		if !bytes.Equal(img, applyImage()) {
+		if !bytes.Equal(img, base) {
 			lines[i] = line
 		}
 		return lines
 	}
 }
+
+// temp60 is the fixture's image with Alpha/Temp set to 60 (raw 61).
+func temp60() []byte { return imageWith(applyImage(), 0x17, 61) }
 
 func TestApplyMCu(t *testing.T) {
 	t.Parallel()
@@ -711,7 +720,53 @@ func TestApplyMCu(t *testing.T) {
 		findings []string
 		mcu      int       // MCu sent after the transfer
 		set      *ApplySet // the plan's one set; nil: setGain
+		before   []byte    // the image before the plan; nil: the fixture's
 	}{
+		{
+			name: "unset, set to a number, still shows -°",
+			hook: func(*atomic.Int32) func([]byte) []string {
+				return changedMCuFrom(applyImage(), 5, applyLeaf("Temp", "-\xb0"))
+			},
+			set:      &ApplySet{Path: "Alpha/Temp", Value: "92"},
+			result:   ResultAppliedFinding,
+			findings: []string{"Alpha/Temp: asked 92°, still shows -°"},
+			mcu:      1,
+		},
+		{
+			name:   "set, made not set",
+			hook:   func(*atomic.Int32) func([]byte) []string { return applyMCuLines },
+			before: temp60(),
+			set:    &ApplySet{Path: "Alpha/Temp", Value: "-"},
+			result: ResultApplied,
+			mcu:    1,
+		},
+		{
+			name: "set, made not set, still shows the number",
+			hook: func(*atomic.Int32) func([]byte) []string {
+				return changedMCuFrom(temp60(), 5, applyLeaf("Temp", "60\xb0"))
+			},
+			before:   temp60(),
+			set:      &ApplySet{Path: "Alpha/Temp", Value: "-"},
+			result:   ResultAppliedFinding,
+			findings: []string{"Alpha/Temp: asked -, still shows 60°"},
+			mcu:      1,
+		},
+		{
+			name: "a changed path missing from the MCu",
+			hook: func(*atomic.Int32) func([]byte) []string {
+				return func(img []byte) []string {
+					lines := applyMCuLines(img)
+					if !bytes.Equal(img, applyImage()) {
+						lines = slices.Delete(lines, 5, 6) // no Temp line
+					}
+					return lines
+				}
+			},
+			set:      &ApplySet{Path: "Alpha/Temp", Value: "92"},
+			result:   ResultAppliedFinding,
+			findings: []string{"Alpha/Temp: asked 92°, not shown"},
+			mcu:      1,
+		},
 		{
 			name:   "a word that changes (not compared)",
 			hook:   func(*atomic.Int32) func([]byte) []string { return applyMCuLines },
@@ -726,7 +781,7 @@ func TestApplyMCu(t *testing.T) {
 			},
 			set:      &ApplySet{Path: "Alpha/Mode", Value: "2"},
 			result:   ResultAppliedFinding,
-			findings: []string{"Alpha/Mode: asked 2, shown On (unchanged)"},
+			findings: []string{"Alpha/Mode: asked 2, still shows On"},
 			mcu:      1,
 		},
 		{
@@ -769,6 +824,9 @@ func TestApplyMCu(t *testing.T) {
 			t.Parallel()
 			var n atomic.Int32
 			s := applySim(t, sim.Config{MCuLines: tc.hook(&n)})
+			if tc.before != nil {
+				s.SetImage(tc.before) // MCm and MCu answer from it from here
+			}
 			e := startApply(t, s, nil)
 			set := setGain
 			if tc.set != nil {

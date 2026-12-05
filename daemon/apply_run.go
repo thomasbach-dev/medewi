@@ -506,14 +506,15 @@ func (d *Daemon) checkMCu(ctx context.Context, a *applyRun, img []byte) {
 	d.applyEnd(a, ApplyClosed, ResultApplied, msgApplied)
 }
 
-// mcuFindings compares the MCu after the transfer with the plan's. A
-// changed path is judged by number where the layout compares its entry
-// (a backup.CrossCheck problem of the new MCu against img), else by
-// change (the MCu shows the same value as before, although the image
-// changed): the MCu's words for such entries (a profile's name, a word
-// for 0 or 1) cannot be checked against a number. Every other setting
-// that differs is a finding too. Each names path, asked and shown; one
-// per path.
+// mcuFindings compares the MCu after the transfer with the plan's. Every
+// changed path is a finding when the new MCu lacks it or still shows the
+// value the plan's MCu showed (the image changed, the MCu did not; this
+// also covers values CrossCheck skips, such as "-°" and words). Where
+// the layout compares the entry, a backup.CrossCheck problem of the new
+// MCu against img is a finding too (a wrong number). The MCu's words are
+// never compared with the asked value as text. Every other setting that
+// differs is a finding as well. Each names path, asked and shown; one
+// line per path.
 func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.MCu, img []byte) []string {
 	changed := map[string]ApplyChange{}
 	for _, c := range changes {
@@ -535,26 +536,24 @@ func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.M
 		}
 		return "nothing"
 	}
+	for _, c := range changes {
+		if c.AlreadySet {
+			continue
+		}
+		now, inAfter := after.Lookup(c.Path)
+		was, inBefore := before.Lookup(c.Path)
+		switch {
+		case !inAfter:
+			add(c.Path, fmt.Sprintf("%s: asked %s, not shown", c.Path, c.New))
+		case inBefore && strings.TrimSpace(was.Value) == strings.TrimSpace(now.Value):
+			add(c.Path, fmt.Sprintf("%s: asked %s, still shows %s", c.Path, c.New, strings.TrimSpace(now.Value)))
+		}
+	}
 	for _, p := range backup.CrossCheck(after, &backup.MCm{Image: img}, l) {
 		for _, s := range after.Settings {
 			if c, ok := changed[s.Path]; ok && s.Line == p.Line {
 				add(s.Path, fmt.Sprintf("%s: asked %s, shown %s", s.Path, c.New, shown(s.Path)))
 			}
-		}
-	}
-	compared := map[string]bool{}
-	for _, e := range l.At(img) {
-		if e.MCuPath != "" {
-			compared[e.MCuPath] = e.Compare
-		}
-	}
-	for _, c := range changes {
-		if c.AlreadySet || compared[c.Path] {
-			continue
-		}
-		was, ok := before.Lookup(c.Path)
-		if ok && strings.TrimSpace(was.Value) == shown(c.Path) {
-			add(c.Path, fmt.Sprintf("%s: asked %s, shown %s (unchanged)", c.Path, c.New, shown(c.Path)))
 		}
 	}
 	for _, c := range backup.Diff(&backup.Backup{MCu: before}, &backup.Backup{MCu: after}, l, true) {
