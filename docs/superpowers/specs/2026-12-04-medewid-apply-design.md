@@ -289,6 +289,11 @@ the barista carries the cost. It is a belt, not a lock.
    back, it stops here:** nothing was sent, the apply is closed as
    "not applied". (A release goes on without the banner; an apply does
    not.)
+   Then medewid stores the step "session ended, entering the
+   bootloader" in the record. If it cannot save that step, it sends
+   nothing: the apply closes as "not applied" (a retry or rollback
+   stays open). So a record without the step means that nothing was
+   sent (see "Restart and stop").
 2. The shared restore code (see "The shared package") dials the
    bootloader port and runs `bootloader.Restore` with the new image
    and the firmware version of the plan. medewid writes no byte to
@@ -320,9 +325,21 @@ In this order:
    - identical, or only counters of the state block differ: good.
    - more differs, or no whole dump: the apply is **open**.
 3. **`MCu`** (only after a good `MCm` against the new image). Two
-   tries for a damaged one. Each changed path must show the new value,
-   and no other setting may differ from the plan's `MCu`
-   (`backup.Diff`, section "setting").
+   tries for a damaged one. The checks (refined while building):
+   - For a setting whose `MCu` value is a number, the number is
+     checked against the EEPROM image, as `levabak check` does
+     (`backup.CrossCheck`). A wrong number is a finding.
+   - For every changed setting, a value that the machine still shows
+     unchanged (as in the plan's `MCu`), or does not show at all, is a
+     finding.
+   - A setting that is not part of the plan and differs from the
+     plan's `MCu` is a finding.
+   - One limit: for a setting the machine shows as a word, medewid can
+     see that the shown value changed, but not that it changed to the
+     right word. The `MCu`'s words are never compared with the asked
+     value as text.
+
+   The results:
    - As expected: closed, "applied and verified".
    - Another value somewhere: closed, "applied, with a finding", and
      the finding names path, asked and shown. No restore is offered:
@@ -366,6 +383,12 @@ Retry and rollback:
   ("applied and verified" for a retry, "rolled back and verified" for
   a rollback; a rollback skips the `MCu` step). Anything else: open
   again.
+- A retry or rollback that sends nothing (no banner, the step before
+  the transfer not saved, the bootloader not started) leaves the apply
+  open, with the same id: "retry not sent: …; the apply is still
+  open". Only a first apply that sends nothing closes as "not
+  applied". The machine of an open apply may hold a partly written
+  image, so nothing that sent no byte may close it.
 - After a refused transfer (the bootloader said no to the image) the
   message advises the rollback, not the retry.
 
@@ -383,14 +406,25 @@ Close:
 - **A stop of medewid during a transfer** (systemd) must not cut it.
   medewid finishes the bootloader session, then exits. The unit's stop
   timeout must allow for that; the session's own limit is 5 minutes
-  (`levarestore`'s).
-- **At start, a record in state "running"** means medewid went away in
-  the middle. It connects as usual, reads `MCm`, and goes on from
-  "After the transfer", step 2, with the new image as the one to
-  expect (step 1, the power, is skipped: the noted state is stale). A
-  good compare closes the apply as applied; anything else makes it
-  open. medewid sends nothing to the bootloader at start.
+  (`levarestore`'s). The module sets `TimeoutStopSec` to 6 minutes.
+- **At start, a record in state "running" without the step "session
+  ended, entering the bootloader"** sent nothing: that step is stored
+  before the first byte goes out. A first apply is closed as "not
+  applied: nothing was sent (medewid stopped)"; a retry or rollback
+  goes back to open, with the same id.
+- **At start, a record in state "running" with that step** means
+  medewid went away in the middle. It connects as usual, reads `MCm`,
+  and goes on from "After the transfer", step 2, with the image that
+  was sent as the one to expect: the new image, or the old one for a
+  rollback (step 1, the power, is skipped: the noted state is stale).
+  A good compare closes the apply as applied (or rolled back);
+  anything else makes it open. medewid sends nothing to the
+  bootloader at start.
 - **A record in state "open"** stays open.
+- **A record that medewid cannot read** stops the start: medewid
+  refuses to start with an error that names the apply record. It
+  cannot know whether a transfer ran. The runbook says how to check
+  the machine and remove the record.
 
 ## The API
 
