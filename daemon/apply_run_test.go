@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/bootloader"
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/leva"
@@ -972,7 +973,7 @@ func TestApplyMachineNotBack(t *testing.T) {
 	})
 	clk.Store(e.clk)
 	got := confirmed(t, e.d, setGain)
-	if got.State != ApplyOpen || got.Result != "the machine did not come back within 3m0s" {
+	if got.State != ApplyOpen || got.Result != "the machine did not come back within 3 minutes" {
 		t.Errorf("state %q, result %q", got.State, got.Result)
 	}
 	if !bytes.Equal(s.Image(), gain30()) {
@@ -1157,7 +1158,7 @@ func TestApplyCancelInStartReports(t *testing.T) {
 	e.d.ap.mu.Unlock()
 	e.d.startRun(&applyRun{e: rec, img: rec.img, prior: img, expectMCu: true, verified: ResultApplied, h: h, l: applyLayout})
 	got := waitApplyEnd(t, e.d)
-	if got.State != ApplyClosed || got.Result != ResultNotApplied || got.Message != msgNotIdle {
+	if got.State != ApplyClosed || got.Result != ResultNotApplied || got.Message != "not applied: nothing was sent (the machine did not go idle)" {
 		t.Errorf("state %q, result %q, message %q", got.State, got.Result, got.Message)
 	}
 	noTransfer(t, s)
@@ -1183,7 +1184,7 @@ func TestApplyStoreWriteFails(t *testing.T) {
 			name:    "every write after the confirm",
 			fail:    func(call int) bool { return call > 1 },
 			result:  ResultNotApplied,
-			message: msgNotSaved + "; the record could not be saved",
+			message: "not applied: nothing was sent (the record could not be saved before the transfer); the record could not be saved",
 			stored:  "running",
 			writes:  5, // the confirm's, two for the dropped step, two for the end
 		},
@@ -1191,7 +1192,7 @@ func TestApplyStoreWriteFails(t *testing.T) {
 			name:    "the step before the transfer",
 			fail:    func(call int) bool { return call == 2 || call == 3 },
 			result:  ResultNotApplied,
-			message: msgNotSaved,
+			message: "not applied: nothing was sent (the record could not be saved before the transfer)",
 			stored:  "closed",
 			writes:  4, // the confirm's, two for the step, one for the end
 		},
@@ -1261,6 +1262,54 @@ func TestApplyConfirmShortMCm(t *testing.T) {
 	}
 }
 
+// A confirm whose edit fails was not started; the error gives the edit's
+// own reason, without the plan's wording.
+func TestApplyConfirmEditFails(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	var confirming atomic.Bool
+	noGain := applyLayout
+	noGain.Entries = slices.DeleteFunc(slices.Clone(applyLayout.Entries), func(e backup.Entry) bool { return e.Name == "gain" })
+	e := startApply(t, s, nil, func(k *tuning) {
+		k.layoutFor = func(fw string) (backup.Layout, bool) {
+			if confirming.Load() {
+				return noGain, fw == "3.2"
+			}
+			return applyLayout, fw == "3.2"
+		}
+	})
+	p := planApply(t, e.d, setGain)
+	confirming.Store(true)
+	err := e.d.ConfirmApply(reqCtx(t), p.ID)
+	want := `daemon: the apply was not started: no EEPROM entry for the path "Alpha/Gain"; nothing was sent`
+	if !errors.Is(err, ErrApplyNotStarted) || err.Error() != want {
+		t.Errorf("error %v, want %q", err, want)
+	}
+	if n := s.BootloaderConns(); n != 0 {
+		t.Errorf("bootloader connections %d", n)
+	}
+}
+
+// The limit of the wait for the machine, for people.
+func TestWaitText(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{3 * time.Minute, "3 minutes"},
+		{time.Minute, "1 minute"},
+		{90 * time.Second, "90 seconds"},
+		{time.Second, "1 second"},
+		{1500 * time.Millisecond, "2 seconds"},
+		{300 * time.Millisecond, "1 second"},
+	} {
+		if got := waitText(tc.d); got != tc.want {
+			t.Errorf("waitText(%v) = %q, want %q", tc.d, got, tc.want)
+		}
+	}
+}
+
 // The confirm's wording of a dump that failed on every try.
 func TestConfirmDumpErrText(t *testing.T) {
 	t.Parallel()
@@ -1287,7 +1336,8 @@ func TestPartialReason(t *testing.T) {
 		{refused(91), "the bootloader refused the image at its end: all 91 blocks were sent, and the image may be stored whole", "rollback"},
 		{refused(40), "partly written: the bootloader refused the image after block 40 of 91", "rollback"},
 		{refused(0), "partly written: the bootloader refused the image before the first block was acknowledged", "rollback"},
-		{&xmodem.TransferError{Blocks: 91, Acked: 91, Err: errors.New("timeout")}, "partly written: the transfer was cut after block 91 of 91", ""},
+		{&xmodem.TransferError{Blocks: 91, Acked: 91, Err: errors.New("timeout")}, "the end of the transfer was not acknowledged: all 91 blocks were sent, and the image may be stored whole", ""},
+		{&xmodem.TransferError{Blocks: 91, Acked: 90, Err: errors.New("timeout")}, "partly written: the transfer was cut after block 90 of 91", ""},
 		{errors.New("eof"), "partly written: the transfer was cut (eof)", ""},
 	} {
 		reason, advice := partial(tc.err)

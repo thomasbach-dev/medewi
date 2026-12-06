@@ -191,7 +191,7 @@ func (d *Daemon) plan(ctx context.Context, conn *leva.Conn, sets []ApplySet) (*a
 	}
 	img, changes, err := edit(l, b.MCu, b.MCm.Image, sets)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrApplyInvalid, err)
 	}
 	now := d.tn.now()
 	return &applyEntry{
@@ -358,14 +358,16 @@ func problemText(p backup.Problem) string {
 // edit applies sets to a copy of img and returns it with the change list.
 // The changes come in the order of the MCu's menu (the paths' lines in u);
 // a path u lacks comes last, by path. Old is the MCu's value; New is the
-// edited entry formatted with the old value's unit. A set Layout.Set refuses is ErrApplyInvalid with its text.
+// edited entry formatted with the old value's unit. A set Layout.Set
+// refuses returns Set's error as is: the plan words it as ErrApplyInvalid,
+// the confirm as ErrApplyNotStarted.
 func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []byte, changes []ApplyChange, err error) {
 	out = slices.Clone(img)
 	changes = make([]ApplyChange, 0, len(sets))
 	for _, s := range sets {
 		e, err := l.Set(out, s.Path, s.Value)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %w", ErrApplyInvalid, err)
+			return nil, nil, err
 		}
 		var old string
 		if set, ok := u.Lookup(s.Path); ok {

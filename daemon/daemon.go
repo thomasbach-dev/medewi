@@ -13,9 +13,11 @@
 // The only strings it sends are the handshake and stream commands "MC?",
 // "MCr" and "MC ", the display mirror "MC@", the dumps "MCu" and "MCm", and
 // the power toggles "MCa", "MCe" and "MCE". The one exception is an apply
-// (ConfirmApply): it ends the session as a release does and hands the
-// edited EEPROM image to restore.Send for the bootloader port; medewid
-// writes no byte to that connection itself.
+// (ConfirmApply, and RetryApply and RollbackApply on an open one): it
+// ends the session as a release does and sends an EEPROM image (the
+// edited one, or the old one for a rollback) to the bootloader port
+// through restore.Send, so through bootloader.Restore. The daemon's own
+// code writes no byte to that connection.
 package daemon
 
 import (

@@ -40,8 +40,6 @@ const (
 	msgUnchecked      = "applied; the settings as the machine shows them were not checked"
 	msgRolledBack     = "rolled back and verified"
 	msgResetUnchanged = "not applied: the controller was reset, the settings are unchanged"
-	msgNotIdle        = "not applied: nothing was sent (" + whyNotIdle + ")"
-	msgNotSaved       = "not applied: nothing was sent (" + whyNotSaved + ")"
 )
 
 // Why a run sent nothing (notSent).
@@ -331,7 +329,7 @@ func (d *Daemon) runApply(a *applyRun) {
 func (d *Daemon) afterTransfer(ctx context.Context, a *applyRun, start time.Time, expect []byte, what string, resetOnly bool) {
 	if !d.waitBack(ctx, start) {
 		if ctx.Err() == nil {
-			reason := fmt.Sprintf("the machine did not come back within %v", d.tn.backWait)
+			reason := "the machine did not come back within " + waitText(d.tn.backWait)
 			d.applyEnd(a, ApplyOpen, reason, reason)
 		}
 		return
@@ -403,9 +401,23 @@ func notStarted(res restore.Result, firmware string) string {
 	return "no reason given"
 }
 
+// waitText words a wait's limit for people: in minutes when it is a whole
+// number of them, else in seconds, rounded up.
+func waitText(d time.Duration) string {
+	n, unit := int64(d/time.Minute), "minute"
+	if d%time.Minute != 0 {
+		n, unit = int64((d+time.Second-1)/time.Second), "second"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
+}
+
 // partial is the reason of a partly written transfer and the advice: a
 // transfer the bootloader refused advises the rollback. A refusal after
-// the last block says that all blocks were sent.
+// the last block, or an end of transfer with no answer, says that all
+// blocks were sent.
 func partial(err error) (reason, advice string) {
 	var te *xmodem.TransferError
 	if !errors.As(err, &te) {
@@ -415,12 +427,16 @@ func partial(err error) (reason, advice string) {
 	if te.Acked == 0 {
 		where = "before the first block was acknowledged"
 	}
-	if errors.Is(err, xmodem.ErrCancelled) {
-		if te.Blocks > 0 && te.Acked == te.Blocks {
-			return fmt.Sprintf("the bootloader refused the image at its end: all %d blocks were sent, "+
-				"and the image may be stored whole", te.Blocks), "rollback"
-		}
+	allSent := te.Blocks > 0 && te.Acked == te.Blocks
+	switch {
+	case errors.Is(err, xmodem.ErrCancelled) && allSent:
+		return fmt.Sprintf("the bootloader refused the image at its end: all %d blocks were sent, "+
+			"and the image may be stored whole", te.Blocks), "rollback"
+	case errors.Is(err, xmodem.ErrCancelled):
 		return "partly written: the bootloader refused the image " + where, "rollback"
+	case allSent:
+		return fmt.Sprintf("the end of the transfer was not acknowledged: all %d blocks were sent, "+
+			"and the image may be stored whole", te.Blocks), ""
 	}
 	return "partly written: the transfer was cut " + where, ""
 }

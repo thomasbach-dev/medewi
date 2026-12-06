@@ -740,7 +740,7 @@ func TestStartRunningNotBack(t *testing.T) {
 	clk.Store(e.clk)
 	close(gate)
 	got := waitApplyEnd(t, e.d)
-	if got.State != ApplyOpen || got.Result != "the machine did not come back within 3m0s" {
+	if got.State != ApplyOpen || got.Result != "the machine did not come back within 3 minutes" {
 		t.Errorf("state %q, result %q", got.State, got.Result)
 	}
 	bootConns(t, s, 0)

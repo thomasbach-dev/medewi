@@ -33,8 +33,10 @@ var (
 	ErrPowerUnknown = errors.New("daemon: machine reports an unrecognised power mode")
 )
 
-// powerCmd maps a target state to its power toggle. These and the dump
-// commands are the only writes medewid ever sends.
+// powerCmd maps a target state to its power toggle. These are the only
+// commands to port 23 that change the machine; the other writes are an
+// apply's EEPROM image, which goes through restore.Send (see the package
+// comment).
 var powerCmd = map[PowerState]string{
 	PowerActive:  "MCa",
 	PowerEco:     "MCe",
