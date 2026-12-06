@@ -132,7 +132,7 @@ restores by itself. The barista chooses: a retry (the new image again),
 a rollback (the old image) or a close (no restore). Each retry and
 rollback is a new reset and needs its own yes. While an apply is open,
 medewid reads as usual but refuses the power switch and new plans; the
-metric `medewid_apply_open` is 1. The record survives a restart: a
+metric `medewi_apply_open` is 1. The record survives a restart: a
 record left "running" with the step "session ended, entering the
 bootloader" is finished at start from the `MCm` read-back; without that
 step nothing was sent. A stop of medewid waits for a running bootloader

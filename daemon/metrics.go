@@ -95,10 +95,10 @@ func newMetrics(reg prometheus.Registerer) *metrics {
 		reconnects:   c("medewi_reconnects_total", "Connection attempts after the first, failed ones included."),
 		releasedUntil: g("medewi_machine_released_until_seconds",
 			"Unix time the machine release ends; 0 when not released."),
-		applyOpen: g("medewid_apply_open",
+		applyOpen: g("medewi_apply_open",
 			"1 while an apply is open: it did not end verified; retry, roll back or close it."),
 		applies: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "medewid_applies_total", Help: "Applies closed, by result.",
+			Name: "medewi_applies_total", Help: "Applies closed, by result.",
 		}, []string{"result"}),
 	}
 	m.fragments = prometheus.NewCounterFunc(prometheus.CounterOpts{

@@ -705,7 +705,7 @@ func (d *Daemon) applyUpdate(a *applyRun, fn func(*Apply)) { _ = d.updateEntry(a
 
 // updateEntry is applyUpdate on e; the error is the write's, nil once
 // it was stored. A change into closed counts the result in
-// medewid_applies_total.
+// medewi_applies_total.
 func (d *Daemon) updateEntry(e *applyEntry, fn func(*Apply)) error {
 	return d.changeEntry(e, fn, false)
 }
@@ -788,7 +788,7 @@ func (d *Daemon) saveApply(e *applyEntry, x Apply) error {
 }
 
 // showApply puts x into the status: its state and one line, the message
-// or, while running, the last step; and sets medewid_apply_open. Call it
+// or, while running, the last step; and sets medewi_apply_open. Call it
 // before x becomes the record (see updateEntry).
 func (d *Daemon) showApply(x Apply) {
 	as := ApplyStatus{ID: x.ID, State: x.State, Message: x.Message}

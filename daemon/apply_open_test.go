@@ -763,8 +763,8 @@ func TestStartOpen(t *testing.T) {
 	if st := e.d.Status(); st.Apply == nil || st.Apply.State != ApplyOpen {
 		t.Errorf("Status().Apply = %+v", st.Apply)
 	}
-	if v := val(t, reg, "medewid_apply_open"); v != 1 {
-		t.Errorf("medewid_apply_open = %v, want 1", v)
+	if v := val(t, reg, "medewi_apply_open"); v != 1 {
+		t.Errorf("medewi_apply_open = %v, want 1", v)
 	}
 	if _, err := e.d.PlanApply(reqCtx(t), nil); !errors.Is(err, ErrApplyOpen) {
 		t.Errorf("PlanApply: %v, want ErrApplyOpen", err)
@@ -787,23 +787,23 @@ func TestApplyMetrics(t *testing.T) {
 	e := startApply(t, s, func(c *Config) { c.Registry = reg }, func(k *tuning) {
 		k.restoreOpts.Sender = xmodem.Sender{Retries: 2}
 	})
-	if v := val(t, reg, "medewid_apply_open"); v != 0 {
-		t.Errorf("medewid_apply_open before = %v, want 0", v)
+	if v := val(t, reg, "medewi_apply_open"); v != 0 {
+		t.Errorf("medewi_apply_open before = %v, want 0", v)
 	}
 	if a := confirmed(t, e.d, setGain); a.State != ApplyOpen {
 		t.Fatalf("state %q", a.State)
 	}
-	if v := val(t, reg, "medewid_apply_open"); v != 1 {
-		t.Errorf("medewid_apply_open while open = %v, want 1", v)
+	if v := val(t, reg, "medewi_apply_open"); v != 1 {
+		t.Errorf("medewi_apply_open while open = %v, want 1", v)
 	}
 	if _, err := e.d.CloseApply(reqCtx(t)); err != nil {
 		t.Fatal(err)
 	}
-	if v := val(t, reg, "medewid_apply_open"); v != 0 {
-		t.Errorf("medewid_apply_open after the close = %v, want 0", v)
+	if v := val(t, reg, "medewi_apply_open"); v != 0 {
+		t.Errorf("medewi_apply_open after the close = %v, want 0", v)
 	}
-	if v := val(t, reg, "medewid_applies_total", "result", ResultClosedByHand); v != 1 {
-		t.Errorf("medewid_applies_total{result=closed-by-hand} = %v, want 1", v)
+	if v := val(t, reg, "medewi_applies_total", "result", ResultClosedByHand); v != 1 {
+		t.Errorf("medewi_applies_total{result=closed-by-hand} = %v, want 1", v)
 	}
 }
 
@@ -816,11 +816,11 @@ func TestApplyMetricsApplied(t *testing.T) {
 	if a := confirmed(t, e.d, setGain); a.Result != ResultApplied {
 		t.Fatalf("result %q", a.Result)
 	}
-	if v := val(t, reg, "medewid_applies_total", "result", ResultApplied); v != 1 {
-		t.Errorf("medewid_applies_total{result=applied} = %v, want 1", v)
+	if v := val(t, reg, "medewi_applies_total", "result", ResultApplied); v != 1 {
+		t.Errorf("medewi_applies_total{result=applied} = %v, want 1", v)
 	}
-	if v := val(t, reg, "medewid_apply_open"); v != 0 {
-		t.Errorf("medewid_apply_open = %v, want 0", v)
+	if v := val(t, reg, "medewi_apply_open"); v != 0 {
+		t.Errorf("medewi_apply_open = %v, want 0", v)
 	}
 }
 
@@ -1002,8 +1002,8 @@ func TestCloseStoreFails(t *testing.T) {
 	if _, rec := storedApply(t, e.st); rec.State != "open" {
 		t.Errorf("stored state %q", rec.State)
 	}
-	if v := val(t, reg, "medewid_apply_open"); v != 1 {
-		t.Errorf("medewid_apply_open = %v, want 1", v)
+	if v := val(t, reg, "medewi_apply_open"); v != 1 {
+		t.Errorf("medewi_apply_open = %v, want 1", v)
 	}
 	if _, err := e.d.SetPower(reqCtx(t), PowerEco); !errors.Is(err, ErrApplyOpen) {
 		t.Errorf("SetPower: %v, want ErrApplyOpen", err)

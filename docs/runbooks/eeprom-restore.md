@@ -477,7 +477,7 @@ What you see:
 
 - medewictl ends with `The apply ID is open.` and three commands.
 - `medewictl status` and the ops panel show the apply's line.
-- The metric `medewid_apply_open` is 1, and the alert
+- The metric `medewi_apply_open` is 1, and the alert
   `MedewidApplyOpen` goes off (if you set it up, `docs/deployment.md`).
 - medewid refuses the power switch and new plans: `an apply is open;
   see: medewictl apply --status`.

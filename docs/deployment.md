@@ -371,8 +371,8 @@ services.prometheus.checkConfig = "syntax-only";
 | `medewi_rawlog_write_errors_total` | counter | raw-log write, flush or close errors | — |
 | `medewi_rawlog_redacted_lines_total` | counter | received lines the raw log dropped by its allowlist | — |
 | `medewi_rawlog_bytes` | gauge | raw-log directory size, measured at start and at each new file (hourly rotation, new session) | — |
-| `medewid_apply_open` | gauge | 1 while an apply is open: it did not end verified; retry, roll back or close it | keeps its value |
-| `medewid_applies_total{result}` | counter | applies closed, by result: `applied`, `applied-finding`, `applied-unchecked`, `not-applied`, `rolled-back`, `closed-by-hand` | — |
+| `medewi_apply_open` | gauge | 1 while an apply is open: it did not end verified; retry, roll back or close it | keeps its value |
+| `medewi_applies_total{result}` | counter | applies closed, by result: `applied`, `applied-finding`, `applied-unchecked`, `not-applied`, `rolled-back`, `closed-by-hand` | — |
 | `process_start_time_seconds` | gauge | daemon start (Go process collector, with the other `process_*` metrics) | — |
 
 Gate temperature panels on `medewi_machine_connected == 1` and
@@ -410,7 +410,7 @@ groups:
       - alert: MedewidRawLogFailing
         expr: increase(medewi_rawlog_write_errors_total[1h]) > 0 or increase(medewi_rawlog_dropped_total[1h]) > 0
       - alert: MedewidApplyOpen       # the machine may hold a partly written image
-        expr: medewid_apply_open == 1
+        expr: medewi_apply_open == 1
 ```
 
 `MedewidApplyOpen` has no `for:`: an open apply does not go away by
@@ -667,9 +667,9 @@ What the deployment needs:
 
   Without either, the dumps stay only in medewid:
   `medewictl apply --status --out DIR` saves them later.
-- **The alert.** `medewid_apply_open` is 1 while an apply is open; add
+- **The alert.** `medewi_apply_open` is 1 while an apply is open; add
   the alert `MedewidApplyOpen` from [Suggested alerts](#suggested-alerts).
-  `medewid_applies_total{result}` counts the closed applies.
+  `medewi_applies_total{result}` counts the closed applies.
 
 The API, all on the mTLS listener with the client-CA protection of
 `POST /api/power`:
