@@ -110,6 +110,7 @@ type Conn struct {
 	banners   atomic.Uint64
 	frames    atomic.Uint64
 	fragments atomic.Uint64
+	stream    atomic.Uint64
 }
 
 // Dial connects to a leva! controller's command port. The port is resolved
@@ -188,6 +189,11 @@ func (c *Conn) Banners() uint64 { return c.banners.Load() }
 
 // Frames returns the number of "<…>" display frames seen so far.
 func (c *Conn) Frames() uint64 { return c.frames.Load() }
+
+// StreamLines returns the number of report records ("{") and display
+// frames ("<") seen so far, also those no stream of this Conn asked for:
+// a stream left on by another client shows only so.
+func (c *Conn) StreamLines() uint64 { return c.stream.Load() }
 
 // Fragments returns the number of report or frame pieces dropped because a
 // stream switch cut them off (see split).
@@ -581,6 +587,7 @@ func isDigit(b byte) bool { return b >= '0' && b <= '9' }
 func (c *Conn) route(line []byte) {
 	switch {
 	case bytes.HasPrefix(line, []byte("{")):
+		c.stream.Add(1)
 		c.mu.Lock()
 		deliver := c.reporting
 		c.mu.Unlock()
@@ -599,6 +606,7 @@ func (c *Conn) route(line []byte) {
 		c.banners.Add(1)
 	case bytes.HasPrefix(line, []byte("<")):
 		c.frames.Add(1)
+		c.stream.Add(1)
 		c.mu.Lock()
 		deliver := c.display
 		c.mu.Unlock()

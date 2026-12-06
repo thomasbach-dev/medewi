@@ -733,3 +733,34 @@ func TestTapTXBeforeReply(t *testing.T) {
 		}
 	}
 }
+
+// StreamLines counts report records and display frames, whether or not a
+// stream was started on this connection: a stream left on by another
+// client shows only there. Banners and other text do not count.
+func TestStreamLinesCounted(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line string
+		want uint64
+	}{
+		{"report", "{ -1PID091.20091.0008-001.70009.20000.00000~ 6D}", 1},
+		{"display frame", "<102WARM-UP         01m:34s                       0% 0.0b\x05  4s 239ml>", 1},
+		{"banner", "$id: leva! (3.2)", 0},
+		{"other text", "e - write eeprom", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, s := newPair(t)
+			// The notice after the line is routed after it: once it is
+			// read, the line has been counted.
+			s.write(t, tc.line+"\r\n[end]\r\n")
+			select {
+			case <-c.Notices():
+			case <-time.After(2 * time.Second):
+				t.Fatal("no notice")
+			}
+			if got := c.StreamLines(); got != tc.want {
+				t.Errorf("StreamLines() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

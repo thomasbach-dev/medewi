@@ -69,13 +69,13 @@ func TestAPIStatus(t *testing.T) {
 		t.Fatalf("code = %d", rec.Code)
 	}
 	m := decode[map[string]any](t, rec)
-	for _, k := range []string{"connected", "spec_ok", "ready", "machine_ready", "brew_open", "power", "firmware", "temp", "setpoint", "last_brew", "display", "released_until"} {
+	for _, k := range []string{"connected", "spec_ok", "ready", "machine_ready", "brew_open", "power", "firmware", "temp", "setpoint", "last_brew", "display", "released_until", "apply"} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("status lacks key %q: %v", k, m)
 		}
 	}
-	if len(m) != 12 {
-		t.Errorf("status has %d keys, want 12: %v", len(m), m)
+	if len(m) != 13 {
+		t.Errorf("status has %d keys, want 13: %v", len(m), m)
 	}
 	if m["power"] != "active" || m["connected"] != true || m["spec_ok"] != true {
 		t.Errorf("status = %v", m)
@@ -186,11 +186,7 @@ func TestAPIPowerErrorStatus(t *testing.T) {
 			cfg := powerSim(idleLines(20))
 			cfg.Responses = map[string][]string{"MC?": {"XML=other"}}
 			return cfg
-		}, func(t *testing.T, s *sim.Server, d *Daemon) {
-			waitFor(t, "connected and MC? sent", func() bool {
-				return d.Status().Connected && count(s.Received(), "MC?") > 0
-			})
-		}, 409},
+		}, func(t *testing.T, _ *sim.Server, d *Daemon) { waitSpecMismatch(t, d) }, 409},
 		{"no report yet", noReportSim, func(t *testing.T, _ *sim.Server, d *Daemon) { waitSpecOK(t, d) }, 503},
 		{
 			"disconnected", func() sim.Config { return powerSim(idleLines(20)) },

@@ -98,6 +98,18 @@ in
       '';
     };
 
+    bootloader = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "192.168.178.50:2323";
+      description = ''
+        The machine's bootloader address `HOST:PORT`, which an apply sends
+        the EEPROM image to. Its host must be the machine's host, and it
+        must not be the machine's own address. `null` (the default) takes
+        the host of `MEDEWID_MACHINE_ADDR` with port 2323.
+      '';
+    };
+
     listen = lib.mkOption {
       type = lib.types.str;
       default = ":8443";
@@ -154,7 +166,8 @@ in
           "--tls-key ${credArg "tls-key"}"
           "--tls-client-ca ${credArg "tls-client-ca"}"
         ]
-        + lib.optionalString (cfg.tlsMetricsCA != null) " --tls-metrics-ca ${credArg "tls-metrics-ca"}";
+        + lib.optionalString (cfg.tlsMetricsCA != null) " --tls-metrics-ca ${credArg "tls-metrics-ca"}"
+        + lib.optionalString (cfg.bootloader != null) " --bootloader ${lib.escapeShellArg cfg.bootloader}";
         EnvironmentFile = cfg.environmentFile;
         LoadCredential = [
           "${xmlName}:${cfg.xmlFile}"
@@ -167,6 +180,9 @@ in
         StateDirectory = "medewid";
         Restart = "always";
         RestartSec = 5;
+        # A stop must not cut a bootloader session: medewid finishes a
+        # running transfer first. The session's own limit is 5 minutes.
+        TimeoutStopSec = "6min";
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         ProtectHome = true;

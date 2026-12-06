@@ -4,7 +4,19 @@
     "ask": [
       "Bash(levarestore *)",
       "Bash(* levarestore *)",
-      "Bash(*/levarestore *)"
+      "Bash(*/levarestore *)",
+      "Bash(medewictl *apply *--confirm*)",
+      "Bash(* medewictl *apply *--confirm*)",
+      "Bash(*/medewictl *apply *--confirm*)",
+      "Bash(medewictl *apply *--retry*)",
+      "Bash(* medewictl *apply *--retry*)",
+      "Bash(*/medewictl *apply *--retry*)",
+      "Bash(medewictl *apply *--rollback*)",
+      "Bash(* medewictl *apply *--rollback*)",
+      "Bash(*/medewictl *apply *--rollback*)",
+      "Bash(medewictl *apply *--close*)",
+      "Bash(* medewictl *apply *--close*)",
+      "Bash(*/medewictl *apply *--close*)"
     ]
   }
 }

@@ -103,6 +103,7 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 	fset.SetOutput(stderr)
 	machine := fset.String("machine", firstEnv("MEDEWID_MACHINE_ADDR", "MEDEWI_MACHINE_ADDR"), "machine command address host:port (env MEDEWID_MACHINE_ADDR, MEDEWI_MACHINE_ADDR)")
 	xmlPath := fset.String("xml", firstEnv("MEDEWID_XML_PATH", "MEDEWI_XML_PATH"), "vendor status-monitor XML path (env MEDEWID_XML_PATH, MEDEWI_XML_PATH)")
+	bootloader := fset.String("bootloader", os.Getenv("MEDEWID_BOOTLOADER_ADDR"), "the machine's bootloader address host:port, for an apply (default: the machine's host, port 2323) (env MEDEWID_BOOTLOADER_ADDR)")
 	dbPath := fset.String("db", envOr("MEDEWID_DB", defaultDB), "SQLite database path (env MEDEWID_DB)")
 	listen := fset.String("listen", envOr("MEDEWID_LISTEN", defaultListen), "API listen address (env MEDEWID_LISTEN)")
 	certFile := fset.String("tls-cert", os.Getenv("MEDEWID_TLS_CERT"), "server certificate PEM (env MEDEWID_TLS_CERT)")
@@ -167,6 +168,10 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 	}
 	if *xmlPath == "" {
 		return exit(2, "--xml (or MEDEWID_XML_PATH / MEDEWI_XML_PATH) is required")
+	}
+	blAddr, err := bootloaderAddr(*machine, *bootloader)
+	if err != nil {
+		return exit(2, "%v", err)
 	}
 	if !logFlavours[*logFlavour] {
 		return exit(2, "--log-flavour must be text or systemd, not %q", *logFlavour)
@@ -288,18 +293,19 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 		)
 	}
 	d := daemon.New(daemon.Config{
-		Addr:         *machine,
-		Spec:         spec,
-		SpecName:     specName,
-		Store:        st,
-		Brew:         brew.DefaultConfig(),
-		Watch:        watch.DefaultConfig(),
-		EventExec:    *eventExec,
-		Registry:     reg,
-		Raw:          raw,
-		DisplayEvery: displayEvery,
-		DisplayFor:   displayFor,
-		BackoffMax:   reconnectMax,
+		Addr:           *machine,
+		BootloaderAddr: blAddr,
+		Spec:           spec,
+		SpecName:       specName,
+		Store:          st,
+		Brew:           brew.DefaultConfig(),
+		Watch:          watch.DefaultConfig(),
+		EventExec:      *eventExec,
+		Registry:       reg,
+		Raw:            raw,
+		DisplayEvery:   displayEvery,
+		DisplayFor:     displayFor,
+		BackoffMax:     reconnectMax,
 	})
 
 	handler := daemon.NewHandler(d, promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
@@ -357,7 +363,10 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 	}
 
 	// Drain HTTP first, then stop the daemon; the deferred raw-log and store
-	// closes run last.
+	// closes run last. shutdownTimeout bounds only the HTTP drain: Run
+	// finishes a running bootloader transfer (up to 5 minutes) before it
+	// returns, and main waits for it below without a bound. The unit's
+	// TimeoutStopSec allows for that.
 	sctx, scancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer scancel()
 	for _, s := range []*http.Server{mainSrv, healthSrv} {
@@ -373,6 +382,34 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 	}
 	wg.Wait()
 	return code
+}
+
+// bootloaderAddr checks the --bootloader value against the machine's address,
+// by the rules of levarestore: the same host, and not the machine's own
+// port-23 address. It returns "" for no value: the daemon then takes the
+// machine's host with port 2323.
+func bootloaderAddr(machine, flag string) (string, error) {
+	if flag == "" {
+		return "", nil
+	}
+	host, mport, merr := net.SplitHostPort(machine)
+	bhost, bport, err := net.SplitHostPort(flag)
+	if err == nil {
+		if n, perr := strconv.ParseUint(bport, 10, 16); perr != nil || n == 0 {
+			err = errors.New("the port is not a number from 1 to 65535")
+		}
+	}
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("--bootloader %q: %w; give HOST:PORT", flag, err)
+	case merr != nil:
+		return "", fmt.Errorf("--machine %q: %w; give HOST:PORT", machine, merr)
+	case strings.EqualFold(bhost, host) && bport == mport:
+		return "", fmt.Errorf("--bootloader %q is the machine's port-23 address; give the bootloader's address (the machine's host, port 2323)", flag)
+	case !strings.EqualFold(bhost, host):
+		return "", fmt.Errorf("--bootloader %q: its host is not the machine's host %q; both ports are on the machine", flag, host)
+	}
+	return flag, nil
 }
 
 // loadTLS builds the server config: TLS 1.3 and a verified client

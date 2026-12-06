@@ -5,14 +5,18 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/backup/backuptest"
 	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/leva"
@@ -215,6 +219,262 @@ func assertOnlyAllowed(t *testing.T, s *sim.Server, extra ...string) {
 			t.Errorf("daemon sent %q", c)
 		}
 	}
+}
+
+// The apply fixture: an invented EEPROM layout, an image that fits it and
+// the MCu the simulator prints for an image. No real menu label, offset
+// or value is in it. backup/write_test.go has a similar layout, but it
+// cannot move to backup/backuptest: package backup's own tests import
+// backuptest, which then cannot import backup.
+//
+// The layout: a checksum byte at 0x0F, an XOR over [0x10, 0x20); five
+// entries in that region (a mode the MCu prints as a word, not compared;
+// a temperature with Sub 1, unset in the image, printed "-°"); a state block of 4 bytes in [0x100, 0x120)
+// whose only entry is a counter.
+var applyLayout = backup.Layout{
+	Firmware: "3.2",
+	Entries: []backup.Entry{
+		{Offset: 0x10, Type: "u8", Scale: 1, Name: "level", MCuPath: "Alpha/Level", Compare: true, Confidence: "confirmed"},
+		{Offset: 0x12, Type: "u16", Scale: 0.1, Name: "gain", MCuPath: "Alpha/Gain", Compare: true, Confidence: "likely"},
+		{Offset: 0x14, Type: "u8", Scale: 1, Name: "guessed", MCuPath: "Alpha/Guess", Compare: true, Confidence: "guess"},
+		{Offset: 0x16, Type: "u8", Scale: 1, Name: "mode", MCuPath: "Alpha/Mode", Confidence: "confirmed"},
+		{Offset: 0x17, Type: "u8", Scale: 1, Sub: 1, Name: "temp", MCuPath: "Alpha/Temp", Compare: true, Confidence: "likely"},
+	},
+	Checksum: backup.Checksum{Offset: 0x0F, From: 0x10, To: 0x20},
+	State: backup.Block{From: 0x100, To: 0x120, Size: 4, Entries: []backup.Entry{
+		{Offset: 0, Type: "u16", Scale: 1, Name: "counter", Confidence: "likely"},
+	}},
+}
+
+// applyStateBase is where the fixture's image holds the state block.
+const applyStateBase = 0x108
+
+// applyImage returns the fixture's 4096-byte image: Level 3, Gain 12.5,
+// Guess 7, Mode 1 ("On"), Temp unset (raw 0), the counter at 298, a few bytes outside every entry, and the
+// checksum over the region.
+func applyImage() []byte {
+	img := make([]byte, 4096)
+	img[0x10] = 3
+	img[0x12], img[0x13] = 125, 0 // 12.5
+	img[0x14] = 7
+	img[0x16] = 1                                              // Mode "On"
+	img[0x18] = 0x42                                           // in the region, no entry
+	copy(img[applyStateBase:], []byte{0x2A, 0x01, 0x05, 0x09}) // counter 0x012A
+	for i := 0x800; i < 0x900; i++ {
+		img[i] = byte(i)
+	}
+	var sum byte
+	for _, b := range img[0x10:0x20] {
+		sum ^= b
+	}
+	img[0x0F] = sum
+	return img
+}
+
+// applyLeaf is an MCu leaf cell: the label left, the value right-aligned.
+func applyLeaf(label, value string) string {
+	return backuptest.Cell(1, label+strings.Repeat(" ", max(2, 15-len(label)-len(value)))+value)
+}
+
+// applyModes are the words the MCu prints for Alpha/Mode 0, 1, 2.
+var applyModes = []string{"Off", "On", "Auto"}
+
+// applyMCuLines is the MCu the machine prints for img under applyLayout:
+// Level as a number, Gain with one decimal and a "%" unit, Guess as a
+// number, Mode as a word (applyModes), Temp with a degree sign ("-°"
+// when unset), then Cancel. It is the default sim.Config.MCuLines of applySim.
+func applyMCuLines(img []byte) []string {
+	val := func(off int) string {
+		for _, e := range applyLayout.Entries {
+			if e.Offset == off {
+				_, v, _ := e.Decode(img)
+				return e.Format(v)
+			}
+		}
+		panic("no entry")
+	}
+	temp := val(0x17) + "\xb0" // the MCu's Latin-1 degree sign
+	if temp == "\xb0" {
+		temp = "-\xb0" // unset
+	}
+	return []string{
+		backuptest.Cell(0, "Alpha..."),
+		applyLeaf("Level", val(0x10)),
+		applyLeaf("Gain", val(0x12)+"%"),
+		applyLeaf("Guess", val(0x14)),
+		applyLeaf("Mode", applyModes[img[0x16]%byte(len(applyModes))]),
+		applyLeaf("Temp", temp),
+		backuptest.Cell(0, "Cancel"),
+	}
+}
+
+// applyMCmLines is the MCm the machine sends for img.
+func applyMCmLines(img []byte) []string {
+	return strings.Split(strings.TrimSuffix(string(backup.EncodeMCm(img, false)), "\n"), "\n")
+}
+
+// damagedMCu returns an MCuLines hook that answers with a damaged reply
+// (Level's line cut short) while *n is above zero, counting it down, and
+// with next's reply after that.
+func damagedMCu(n *atomic.Int32, next func([]byte) []string) func([]byte) []string {
+	return func(img []byte) []string {
+		lines := next(img)
+		if n.Add(-1) >= 0 {
+			lines[1] = lines[1][:8]
+		}
+		return lines
+	}
+}
+
+// applyFix is the apply fixture, checked: the image, its MCm and MCu
+// dumps, and the layout.
+type applyFix struct {
+	Layout backup.Layout
+	Image  []byte
+	MCm    []string // the image as the machine sends it
+	MCu    []string // applyMCuLines(Image)
+}
+
+// applyFixture returns the fixture after checking that its dumps pass
+// backup.Backup.Problems with the layout, as a plan checks a backup.
+func applyFixture(t *testing.T) applyFix {
+	t.Helper()
+	img := applyImage()
+	f := applyFix{
+		Layout: applyLayout,
+		Image:  img,
+		MCm:    applyMCmLines(img),
+		MCu:    applyMCuLines(img),
+	}
+	b := backup.Backup{MCu: backup.ParseMCu(f.MCu), MCm: backup.ParseMCm(f.MCm)}
+	if ps := b.Problems(f.Layout, true); len(ps) != 0 {
+		t.Fatalf("the apply fixture has problems: %+v", ps)
+	}
+	if base, ok := f.Layout.State.Find(img); !ok || base != applyStateBase {
+		t.Fatalf("state block at %#x, %v; want %#x", base, ok, applyStateBase)
+	}
+	return f
+}
+
+// applySim starts a simulator for apply tests. Unset fields of cfg get:
+// the stream idleLines (active, ready), the banner of firmware 3.2 every
+// 30 ms, Speed 10, a one-minute idle timeout, MC? answering "XML=test",
+// MCm answering with the fixture's image (also the sim's stored image),
+// MCuLines = applyMCuLines, and the bootloader port on 127.0.0.1 (off
+// limits to the daemon until a confirm). A test that sets
+// cfg.Responses keeps its entries; MC? and MCm are added where missing.
+// It also gets a tripwire. The test ends with a check that no forbidden
+// bootloader key arrived and that the tripwire saw nothing.
+func applySim(t *testing.T, cfg sim.Config) *sim.Server {
+	t.Helper()
+	f := applyFixture(t)
+	if cfg.Stream == nil {
+		cfg.Stream = stream(idleLines(20)...)
+	}
+	if cfg.Banner == "" {
+		cfg.Banner = "$id: leva! (3.2)"
+	}
+	if cfg.BannerInterval == 0 {
+		cfg.BannerInterval = 30 * time.Millisecond
+	}
+	if cfg.Speed == 0 {
+		cfg.Speed = 10
+	}
+	if cfg.IdleTimeout == 0 {
+		cfg.IdleTimeout = time.Minute
+	}
+	resp := map[string][]string{"MC?": {"XML=test"}, "MCm": f.MCm}
+	maps.Copy(resp, cfg.Responses)
+	cfg.Responses = resp
+	if cfg.MCuLines == nil {
+		cfg.MCuLines = applyMCuLines
+	}
+	if cfg.BootloaderAddr == "" {
+		cfg.BootloaderAddr = "127.0.0.1:0"
+	}
+	if cfg.TripwireAddr == "" {
+		cfg.TripwireAddr = "127.0.0.1:0"
+	}
+	s := startSim(t, cfg)
+	t.Cleanup(func() {
+		if n := s.BootloaderForbidden(); n != 0 {
+			t.Errorf("BootloaderForbidden = %d, want 0", n)
+		}
+		if n := s.TripwireHits(); n != 0 {
+			t.Errorf("TripwireHits = %d, want 0", n)
+		}
+	})
+	return s
+}
+
+// testClock is a settable clock for tuning.now.
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+// Advance moves the clock by d.
+func (c *testClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// applyDaemon runs a daemon on srv with a fresh store, short dump
+// timings, tuning.layoutFor giving applyLayout for firmware 3.2 and
+// tuning.now on the returned clock (it starts at the real time), then
+// tune. It returns once a report line was seen on the connection.
+func applyDaemon(t *testing.T, srv *sim.Server, tune ...func(*tuning)) (*Daemon, *testClock) {
+	t.Helper()
+	d, clk := startApplyDaemon(t, srv, tune...)
+	waitFor(t, "a report line", func() bool { st := d.Status(); return st.Reporting && st.SpecOK })
+	return d, clk
+}
+
+// startApplyDaemon is applyDaemon without the wait, for a sim that never
+// lets the daemon see a report (a spec mismatch, no stream).
+func startApplyDaemon(t *testing.T, srv *sim.Server, tune ...func(*tuning)) (*Daemon, *testClock) {
+	t.Helper()
+	e := runApplyDaemon(t, srv, nil, tune...)
+	return e.d, e.clk
+}
+
+// applyEnv is a daemon of the apply tests with its clock, its store and
+// the stop of its Run.
+type applyEnv struct {
+	d    *Daemon
+	clk  *testClock
+	st   *store.Store
+	stop func()
+}
+
+// runApplyDaemon is startApplyDaemon with a change of the Config
+// (cfgFn, may be nil), and it returns the store and the stop too. The
+// daemon's bootloader address is the sim's bootloader port.
+func runApplyDaemon(t *testing.T, srv *sim.Server, cfgFn func(*Config), tune ...func(*tuning)) applyEnv {
+	t.Helper()
+	clk := &testClock{t: time.Now()}
+	base := func(k *tuning) {
+		shortDumps(k)
+		k.now = clk.Now
+		k.layoutFor = func(fw string) (backup.Layout, bool) { return applyLayout, fw == "3.2" }
+	}
+	st := openStore(t)
+	cfg := daemonConfig(srv.Addr().String(), st)
+	if a := srv.BootloaderAddr(); a != nil {
+		cfg.BootloaderAddr = a.String()
+	}
+	if cfgFn != nil {
+		cfgFn(&cfg) // may give a store of its own
+	}
+	d, stop := runDaemon(t, cfg, append([]func(*tuning){base}, tune...)...)
+	return applyEnv{d: d, clk: clk, st: cfg.Store, stop: stop}
 }
 
 // lockedBuffer is an io.Writer safe for concurrent slog use.

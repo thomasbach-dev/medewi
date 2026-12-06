@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -16,15 +15,14 @@ import (
 	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/bootloader"
 	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/restore"
 	"github.com/thomasbach-dev/medewi/xmodem"
 )
 
 // Rule: levarestore writes nothing to the bootloader connection itself.
-// Every byte to it comes from bootloader.Restore (decision 0009). On
-// port 23 the only command sent is MCm, for the read-back.
-
-// sessionLimit is the deadline of the bootloader session.
-const sessionLimit = 5 * time.Minute
+// Every byte to it comes from bootloader.Restore, through restore.Send
+// (decision 0009). On port 23 the only command sent is MCm, for the
+// read-back.
 
 // readySettle is WaitReady's settle time; source: defaultSettle in
 // daemon/daemon.go, the value medewid uses on the same port.
@@ -52,40 +50,27 @@ func restoreSession(ctx context.Context, e env, j job) int {
 // sendImage runs the bootloader session and reports its outcome; for
 // Sent it goes on with the read-back.
 func sendImage(ctx context.Context, e env, j job, wl *wireLog) int {
-	dialBoot := e.dialBootloader
-	if dialBoot == nil {
-		dialBoot = bootloader.Dial
-	}
-	sctx, cancel := context.WithTimeout(ctx, sessionLimit)
-	defer cancel()
-	c, err := dialBoot(sctx, j.bootloader)
-	if err != nil {
-		return fail(e.stderr, 1, "bootloader %s: %v: nothing was sent", j.bootloader, err)
-	}
-	blocks := (len(bootloader.Text(j.img)) + xmodem.BlockSize - 1) / xmodem.BlockSize
-	var seen string // the banner's firmware version
-	out, err := bootloader.Restore(sctx, c, j.img, bootloader.Options{
-		Wire:     wl.chunk,
-		Sender:   senderLimits,
-		Firmware: j.firmware,
-		Banner: func(line string) {
-			seen = leva.FirmwareVersion(line)
-			if seen != j.firmware {
-				return // Restore stops before the first byte
-			}
-			_, _ = fmt.Fprintf(e.stdout, "banner seen (firmware %s), entering the bootloader\n", seen)
+	res := restore.Send(ctx, j.bootloader, j.img, j.firmware, restore.Options{
+		Dial:   e.dialBootloader,
+		Wire:   wl.chunk,
+		Sender: senderLimits,
+		Banner: func(firmware string, blocks int) {
+			_, _ = fmt.Fprintf(e.stdout, "banner seen (firmware %s), entering the bootloader\n", firmware)
 			_, _ = fmt.Fprintf(e.stdout, "will send %d blocks\n", blocks)
 		},
 	})
-	cancel()
-	why := cause(ctx, err)
-	switch out {
+	var de *restore.DialError
+	if errors.As(res.Err, &de) {
+		return fail(e.stderr, 1, "bootloader %s: %v: nothing was sent", j.bootloader, de.Err)
+	}
+	why := cause(ctx, res.Err)
+	switch res.Outcome {
 	case bootloader.NotStarted:
 		switch {
-		case errors.Is(err, bootloader.ErrBusy):
+		case errors.Is(res.Err, bootloader.ErrBusy):
 			why = "Another client holds the machine: release medewid (medewictl release) and close other apps, then run this again."
-		case errors.Is(err, bootloader.ErrFirmware):
-			why = fmt.Sprintf("The machine runs firmware %s, the image is for firmware %s.", orUnknown(seen), j.firmware)
+		case errors.Is(res.Err, bootloader.ErrFirmware):
+			why = fmt.Sprintf("The machine runs firmware %s, the image is for firmware %s.", orUnknown(res.Seen), j.firmware)
 		}
 		return fail(e.stderr, 1, "not started: nothing was sent. %s", why)
 	case bootloader.ResetOnly:
@@ -102,7 +87,7 @@ func sendImage(ctx context.Context, e env, j job, wl *wireLog) int {
 		_, _ = fmt.Fprintln(e.stdout, "sent")
 		return readBack(ctx, e, j)
 	}
-	return fail(e.stderr, 1, "unknown outcome %v: %s", out, why)
+	return fail(e.stderr, 1, "unknown outcome %v: %s", res.Outcome, why)
 }
 
 // cause words the error of a session: an interrupt and the session's
@@ -112,7 +97,7 @@ func cause(ctx context.Context, err error) string {
 	case ctx.Err() != nil:
 		return "interrupted"
 	case errors.Is(err, context.DeadlineExceeded):
-		return fmt.Sprintf("the session took more than %v", sessionLimit)
+		return fmt.Sprintf("the session took more than %v", restore.SessionLimit)
 	case err == nil:
 		return ""
 	}
@@ -207,64 +192,21 @@ func (r *readBacker) try(ctx context.Context) ([]byte, error) {
 // sent, else 1 with the differing EEPROM rows, each named, and a verdict:
 // only counters of the state block differ, or more.
 func compare(e env, j job, got []byte) int {
-	if bytes.Equal(got, j.img) {
+	c := restore.Compare(j.img, got, j.firmware)
+	if c.Identical {
 		_, _ = fmt.Fprintln(e.stdout, "read-back: identical to the image sent")
 		return 0
 	}
-	sent := &backup.Backup{MCm: &backup.MCm{Image: j.img}}
-	read := &backup.Backup{MCm: &backup.MCm{Image: got}}
-	l, haveLayout := backup.LayoutFor(j.firmware)
-	if !haveLayout {
-		l = backup.Layout{}
-	}
 	warn(e.stderr, "read-back: differs from the image sent")
-	counters := true
-	for _, c := range backup.Diff(sent, read, l, haveLayout) {
-		if c.Section != "eeprom" {
-			continue
-		}
-		label, counter := rowLabel(c, l, j.img, got)
-		counters = counters && counter
-		_, _ = fmt.Fprintf(e.stderr, "  %s  %s  sent %s, read %s\n", c.Key, label, c.A, c.B)
+	for _, r := range c.Rows {
+		_, _ = fmt.Fprintf(e.stderr, "  %s  %s  sent %s, read %s\n", r.Key, r.Label, r.Sent, r.Read)
 	}
-	if !counters {
+	if !c.OnlyCounters {
 		return fail(e.stderr, 1, "More than counters differ: run the same command again (it asks for the yes again). "+
 			"If it differs again: docs/runbooks/eeprom-restore.md, \"By hand (fallback)\".")
 	}
 	warn(e.stderr, "Only counters differ. The settings are as sent; the machine counted between the restore and the read-back.")
 	return fail(e.stderr, 1, "Exit code 1 because the read-back is not identical.")
-}
-
-// rowLabel names what a row of backup.Diff's EEPROM rows is, and says
-// whether it is a counter of the state block. The rows of the block's
-// entries carry the read image's offsets; Diff names them only when both
-// images hold the block.
-func rowLabel(c backup.Change, l backup.Layout, sent, read []byte) (label string, counter bool) {
-	off, err := strconv.ParseInt(c.Key, 0, 0)
-	if err != nil {
-		return c.Note, false
-	}
-	_, inSent := l.State.Find(sent)
-	base, inRead := l.State.Find(read)
-	switch {
-	case c.Note == "state block moved":
-		return "(the state block moved)", false
-	case strings.HasPrefix(c.Note, "in the state block"):
-		return "(no known entry) " + c.Note, false
-	case c.Note == "" && inSent && inRead && int(off) >= base && int(off) < base+l.State.Size:
-		return "(no known entry) in the state block", false
-	case c.Note == "":
-		return "(no known entry)", false
-	}
-	if inSent && inRead {
-		if _, counter, ok := l.StateEntry(read, int(off)); ok {
-			if counter {
-				return c.Note + "; a counter in the state block", true
-			}
-			return c.Note + "; a setpoint in the state block", false
-		}
-	}
-	return c.Note, false
 }
 
 // wireLog writes the chunks of the bootloader session to w, one line

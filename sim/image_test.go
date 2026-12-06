@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -223,6 +224,41 @@ func TestMCmImageHook(t *testing.T) {
 	expectImage(t, h, b)
 }
 
+func TestMCuLinesHook(t *testing.T) {
+	a := testImage(0x5A)
+	seen := 0
+	s := start(t, Config{
+		Responses: map[string][]string{"MCu": {"old"}},
+		MCuLines: func(img []byte) []string {
+			seen++
+			img[0] = 0 // a copy: the stored image stays
+			return []string{"hook", strconv.Itoa(len(img))}
+		},
+	})
+	c, r := dial(t, s)
+	readLine(t, r, c)
+	ask := func() {
+		t.Helper()
+		if _, err := c.Write([]byte("MCu\r\n")); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range []string{"hook", "4096"} {
+			if got := readLine(t, r, c); got != w+"\r\n" {
+				t.Fatalf("got %q, want %q", got, w)
+			}
+		}
+	}
+	ask()
+	s.writeImage(hexText(a), &hexStream{})
+	ask()
+	if seen != 2 {
+		t.Fatalf("hook ran %d times, want 2", seen)
+	}
+	if !bytes.Equal(s.Image(), a) {
+		t.Error("stored image changed")
+	}
+}
+
 func TestMCmAfterWrite(t *testing.T) {
 	a := testImage(0x5A)
 	s := start(t, Config{Responses: map[string][]string{"MCm": {"old"}}})
@@ -240,5 +276,38 @@ func TestMCmAfterWrite(t *testing.T) {
 		if got := readLine(t, r, c); got != w+"\r\n" {
 			t.Fatalf("line %d = %q, want %q", i, got, w)
 		}
+	}
+}
+
+// SetImage replaces the stored image; MCm answers from it as after a
+// write, and later changes to the caller's slice do not reach it.
+func TestSetImage(t *testing.T) {
+	a, b := testImage(0x5A), testImage(0x33)
+	seen := 0
+	s := start(t, Config{
+		Responses: map[string][]string{"MCm": mcmLines(a)},
+		MCmImage: func(img []byte) []byte {
+			seen++
+			return img
+		},
+	})
+	in := append([]byte(nil), b...)
+	s.SetImage(in)
+	in[0] ^= 0xFF
+	if !bytes.Equal(s.Image(), b) {
+		t.Fatal("Image() is not the image set")
+	}
+	c, r := dial(t, s)
+	readLine(t, r, c)
+	if _, err := c.Write([]byte("MCm\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	for i, w := range mcmLines(b) {
+		if got := readLine(t, r, c); got != w+"\r\n" {
+			t.Fatalf("line %d = %q, want %q", i, got, w)
+		}
+	}
+	if seen != 1 {
+		t.Errorf("MCmImage ran %d times, want 1", seen)
 	}
 }

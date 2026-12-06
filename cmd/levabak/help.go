@@ -128,7 +128,14 @@ what was checked:
        ...)" when there are regions, and "; ... not checked: ..." as above
 Only "SRC: ok" means the whole backup was checked. Exit 1 if any backup
 has a problem, else 0. With --format jsonl or csv there are no verdict
-lines; warnings on stderr say what was not checked.`,
+lines; warnings on stderr say what was not checked.
+
+"ok" does not mean that the settings checksum in the EEPROM is right.
+check does not test it: the layout knows which byte holds it and which
+bytes it is known to cover, but not the whole formula. The tools update
+that byte when they edit an image, and cannot prove it right. (The "bad
+checksum" of kind mcm is the checksum of one Intel HEX line, not this
+one.)`,
 		examples: []string{
 			"  levabak check private/backups/morning/                   # every backup in that directory",
 			"  levabak check DIR   # a damaged one ends: x.mcu.txt: damaged, 2 problems, 1 damaged region (lines 5-6)",

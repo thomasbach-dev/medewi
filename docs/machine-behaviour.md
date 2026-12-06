@@ -368,7 +368,11 @@ Tray 250 ml, Purge 2000 ml.
 
 - The banner is the idle heartbeat: while any client has a stream on, a new
   connection sees no banner at all (`levacap session-reset` stops a
-  leftover stream).
+  leftover stream). A bootloader still up after a cut transfer shows no
+  banner either, and a byte on port 23 presses its menu keys. So medewid
+  sends its blind `MC ` after a missed banner only when the connection
+  showed report records or display frames; otherwise it sends nothing
+  and dials again.
 - The first command can be swallowed even after the banner wait; `MC?` is
   retried.
 - The machine's mains switch powers the whole unit, the leva! controller

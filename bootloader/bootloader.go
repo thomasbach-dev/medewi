@@ -21,7 +21,7 @@ import (
 const dialLimit = 10 * time.Second
 
 // Dial opens a TCP connection to a bootloader port, with a limit of 10 s.
-// Its only allowed caller is cmd/levarestore (decision 0009).
+// Its only allowed caller is restore.Send (decision 0009).
 func Dial(ctx context.Context, addr string) (net.Conn, error) {
 	d := net.Dialer{Timeout: dialLimit}
 	return d.DialContext(ctx, "tcp", addr)

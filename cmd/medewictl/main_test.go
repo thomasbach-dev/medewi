@@ -57,8 +57,21 @@ func tlsArgs(t *testing.T, srv *httptest.Server) []string {
 	return []string{"--url", srv.URL, "--cert", cert, "--key", keyf, "--ca", ca}
 }
 
+// exec runs medewictl against srv, isolated from the caller's environment:
+// an old MEDEWID_CTL_* name or MEDEWICTL_BACKUP_DIR in the shell does not
+// count.
 func exec(t *testing.T, srv *httptest.Server, args ...string) (int, string, string) {
 	t.Helper()
+	return execEnv(t, srv, nil, args...)
+}
+
+// execEnv is exec with vars set after the clearing.
+func execEnv(t *testing.T, srv *httptest.Server, vars map[string]string, args ...string) (int, string, string) {
+	t.Helper()
+	clearEnv(t)
+	for k, v := range vars {
+		t.Setenv(k, v)
+	}
 	var out, errb bytes.Buffer
 	code := run(append(tlsArgs(t, srv), args...), &out, &errb)
 	return code, out.String(), errb.String()
@@ -447,9 +460,9 @@ func TestInsecurePlainHTTP(t *testing.T) {
 			`"power":"active","firmware":"3.2","temp":91,"setpoint":91,"last_brew":null}`))
 	}))
 	defer srv.Close()
-	t.Setenv("MEDEWID_CTL_CERT", "")
-	t.Setenv("MEDEWID_CTL_KEY", "")
-	t.Setenv("MEDEWID_CTL_CA", "")
+	t.Setenv("MEDEWICTL_CERT", "")
+	t.Setenv("MEDEWICTL_KEY", "")
+	t.Setenv("MEDEWICTL_CA", "")
 	for _, args := range [][]string{
 		{"--insecure", "--url", srv.URL, "status"},
 		{"status", "--insecure", "--url", srv.URL},
@@ -484,9 +497,9 @@ func TestInsecureNeedsHTTPURL(t *testing.T) {
 
 func TestEnvAndMissingConfig(t *testing.T) {
 	t.Setenv("MEDEWID_URL", "")
-	t.Setenv("MEDEWID_CTL_CERT", "")
-	t.Setenv("MEDEWID_CTL_KEY", "")
-	t.Setenv("MEDEWID_CTL_CA", "")
+	t.Setenv("MEDEWICTL_CERT", "")
+	t.Setenv("MEDEWICTL_KEY", "")
+	t.Setenv("MEDEWICTL_CA", "")
 	var out, errb bytes.Buffer
 	if code := run([]string{"status"}, &out, &errb); code != 2 {
 		t.Fatalf("exit %d, want 2", code)
@@ -496,8 +509,140 @@ func TestEnvAndMissingConfig(t *testing.T) {
 // clearEnv unsets the connection variables so only flags and defaults count.
 func clearEnv(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"MEDEWID_URL", "MEDEWID_CTL_CERT", "MEDEWID_CTL_KEY", "MEDEWID_CTL_CA"} {
+	for _, k := range []string{
+		"MEDEWID_URL", "MEDEWICTL_CERT", "MEDEWICTL_KEY", "MEDEWICTL_CA",
+		"MEDEWID_CTL_CERT", "MEDEWID_CTL_KEY", "MEDEWID_CTL_CA", "MEDEWICTL_BACKUP_DIR",
+	} {
 		t.Setenv(k, "")
+	}
+}
+
+func TestBackupOutFromEnv(t *testing.T) {
+	srv := backupServer(http.StatusOK)
+	defer srv.Close()
+	dir := t.TempDir()
+	code, _, stderr := execEnv(t, srv, map[string]string{envBackupDir: dir}, "backup")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	if got := splitBackupNames(t, dirNames(t, dir)); got != "3.2" {
+		t.Errorf("name rest = %q", got)
+	}
+}
+
+func TestBackupOutFlagWins(t *testing.T) {
+	srv := backupServer(http.StatusOK)
+	defer srv.Close()
+	a, b := t.TempDir(), t.TempDir()
+	if code, _, stderr := execEnv(t, srv, map[string]string{envBackupDir: a}, "backup", "--out", b); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	if n := dirNames(t, a); len(n) != 0 {
+		t.Errorf("env dir got %v", n)
+	}
+	if n := dirNames(t, b); len(n) != 2 {
+		t.Errorf("flag dir got %v", n)
+	}
+}
+
+func TestBackupOutDashWithEnv(t *testing.T) {
+	srv := backupServer(http.StatusOK)
+	defer srv.Close()
+	dir := t.TempDir()
+	code, stdout, stderr := execEnv(t, srv, map[string]string{envBackupDir: dir}, "backup", "--out", "-")
+	if code != 0 || !strings.Contains(stdout, mcuBody) {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if n := dirNames(t, dir); len(n) != 0 {
+		t.Errorf("env dir got %v", n)
+	}
+}
+
+func TestBackupNoOut(t *testing.T) {
+	srv := backupServer(http.StatusOK)
+	defer srv.Close()
+	t.Setenv(envBackupDir, t.TempDir()) // the caller's shell: exec clears it
+	code, _, stderr := exec(t, srv, "backup")
+	want := "backup needs --out DIR (or --out -), or MEDEWICTL_BACKUP_DIR"
+	if code != 2 || !strings.Contains(stderr, want) {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+// A shell with an old variable name set does not break the tests.
+func TestExecIgnoresOldNames(t *testing.T) {
+	t.Setenv("MEDEWID_CTL_CERT", "/nonexistent/old")
+	srv := backupServer(http.StatusOK)
+	defer srv.Close()
+	if code, _, stderr := exec(t, srv, "backup", "--out", t.TempDir()); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, stderr)
+	}
+}
+
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestRenamedVariables(t *testing.T) {
+	clearEnv(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"connected":true}`))
+	}))
+	defer srv.Close()
+	args := tlsArgs(t, srv)
+	t.Setenv("MEDEWICTL_CERT", argVal(t, args, "--cert"))
+	t.Setenv("MEDEWICTL_KEY", argVal(t, args, "--key"))
+	t.Setenv("MEDEWICTL_CA", argVal(t, args, "--ca"))
+	var out, errb bytes.Buffer
+	if code := run([]string{"--url", srv.URL, "status"}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+}
+
+func TestOldVariableNamed(t *testing.T) {
+	for _, p := range [][2]string{
+		{"MEDEWID_CTL_CERT", "MEDEWICTL_CERT"},
+		{"MEDEWID_CTL_KEY", "MEDEWICTL_KEY"},
+		{"MEDEWID_CTL_CA", "MEDEWICTL_CA"},
+	} {
+		t.Run(p[0], func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv(p[0], "/nonexistent/value")
+			var out, errb bytes.Buffer
+			code := run([]string{"--url", "https://127.0.0.1:1", "status"}, &out, &errb)
+			want := "medewictl: " + p[0] + " is now " + p[1] + "; rename it\n"
+			if code != 2 || errb.String() != want {
+				t.Fatalf("exit %d, stderr %q, want %q", code, errb.String(), want)
+			}
+		})
+	}
+}
+
+func TestOldAndNewVariableBothSet(t *testing.T) {
+	clearEnv(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"connected":true}`))
+	}))
+	defer srv.Close()
+	args := tlsArgs(t, srv)
+	t.Setenv("MEDEWICTL_CERT", argVal(t, args, "--cert"))
+	t.Setenv("MEDEWICTL_KEY", argVal(t, args, "--key"))
+	t.Setenv("MEDEWICTL_CA", argVal(t, args, "--ca"))
+	t.Setenv("MEDEWID_CTL_CERT", "/nonexistent/old")
+	t.Setenv("MEDEWID_CTL_KEY", "/nonexistent/old")
+	t.Setenv("MEDEWID_CTL_CA", "/nonexistent/old")
+	var out, errb bytes.Buffer
+	if code := run([]string{"--url", srv.URL, "status"}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
 	}
 }
 

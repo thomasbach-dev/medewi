@@ -32,7 +32,8 @@ The connection messages, in the order of a normal session:
 | `dial failed` | TCP connect to `MEDEWID_MACHINE_ADDR` failed (machine off, network, DNS, `ipAddressAllow`); only the first of a run is logged (the repeats are debug, below medewid's info level); `context deadline exceeded` means the connect hung for a minute without an answer |
 | `machine still unreachable` | at most hourly while the dials keep failing; carries `failed_dials` and `unreachable_for` |
 | `machine reachable again` | the first successful dial after failures; carries `failed_dials` and `unreachable_for` |
-| `machine not ready; stopping a possibly running stream and reconnecting` | connected, but no banner within 10 s: a stream left on by another client, or the controller is hung |
+| `machine not ready: no banner, but a stream: stopping it and reconnecting` | connected, no banner within 10 s, but reports or display frames: a stream left on by another client; medewid sends `MC ` |
+| `machine not ready: no banner and no stream: sending nothing; reconnecting` | connected, no banner within 10 s and no stream: the controller is hung, or the bootloader is still up after a cut transfer; medewid sends no byte, since each would press a bootloader menu key |
 | `connection lost before ready` | the socket closed while waiting for the banner |
 | `connected` | banner seen; carries the firmware version |
 | `no XML= reply to MC?; reconnecting` | the machine never answered `MC?` |
@@ -75,9 +76,10 @@ What to look for at the end of the last good session and in the next ones:
   the machine is idle and alive but ignored the stream request; a command
   sent too early after connect is swallowed (see
   [docs/machine-behaviour.md](../machine-behaviour.md)).
-- **No banners and no reports in a new session:** another client left the
-  stream on, or the controller hangs. Matches
-  `machine not ready; …`.
+- **No banners in a new session:** with reports, another client left the
+  stream on (`machine not ready: no banner, but a stream: …`). Without
+  reports, the controller hangs or the bootloader is still up
+  (`machine not ready: no banner and no stream: …`).
 - **`notice [READY]`, `ECO` in the mode field or `?`-masked reports:** the
   machine changed state (heat-up done, eco, standby); not a connection fault
   by itself.

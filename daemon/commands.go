@@ -33,8 +33,10 @@ var (
 	ErrPowerUnknown = errors.New("daemon: machine reports an unrecognised power mode")
 )
 
-// powerCmd maps a target state to its power toggle. These and the dump
-// commands are the only writes medewid ever sends.
+// powerCmd maps a target state to its power toggle. These are the only
+// commands to port 23 that change the machine; the other writes are an
+// apply's EEPROM image, which goes through restore.Send (see the package
+// comment).
 var powerCmd = map[PowerState]string{
 	PowerActive:  "MCa",
 	PowerEco:     "MCe",
@@ -55,9 +57,16 @@ type request struct {
 	ctx  context.Context
 	run  func(ctx context.Context, conn *leva.Conn)
 	done chan struct{}
+	// apply marks the apply's own requests (after its transfer): they run
+	// while the record is running. Every other request is refused then.
+	apply bool
+	err   error // set by the worker when it refused the request
 }
 
-// worker serves requests one at a time until ctx is done.
+// worker serves requests one at a time until ctx is done. While the
+// apply's hold is set it runs none (the machine is away, the line may be
+// in the bootloader); while an apply record is running it runs only the
+// apply's own requests. A refused request gets ErrApplyRunning.
 func (d *Daemon) worker(ctx context.Context) {
 	defer close(d.workerDone)
 	for {
@@ -65,14 +74,19 @@ func (d *Daemon) worker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case req := <-d.reqs:
-			rctx, cancel := context.WithCancel(req.ctx)
-			stop := context.AfterFunc(ctx, cancel) // Run's end aborts the request
 			d.mu.RLock()
-			conn := d.conn
+			conn, held := d.conn, d.applyHold
 			d.mu.RUnlock()
-			req.run(rctx, conn)
-			stop()
-			cancel()
+			switch {
+			case held, !req.apply && d.applyRunning():
+				req.err = ErrApplyRunning
+			default:
+				rctx, cancel := context.WithCancel(req.ctx)
+				stop := context.AfterFunc(ctx, cancel) // Run's end aborts the request
+				req.run(rctx, conn)
+				stop()
+				cancel()
+			}
 			close(req.done)
 		}
 	}
@@ -80,30 +94,43 @@ func (d *Daemon) worker(ctx context.Context) {
 
 // do hands run to the worker and waits for it. Without a running worker it
 // waits for ctx; after Run has returned it fails with ErrDisconnected.
+// While an apply runs it fails with ErrApplyRunning, and run does not run.
 func (d *Daemon) do(ctx context.Context, run func(context.Context, *leva.Conn)) error {
-	req := request{ctx: ctx, run: run, done: make(chan struct{})}
+	return d.send(&request{ctx: ctx, run: run, done: make(chan struct{})})
+}
+
+// doApply is do for the apply's own requests after its transfer.
+func (d *Daemon) doApply(ctx context.Context, run func(context.Context, *leva.Conn)) error {
+	return d.send(&request{ctx: ctx, run: run, done: make(chan struct{}), apply: true})
+}
+
+func (d *Daemon) send(req *request) error {
 	select {
 	case d.reqs <- req:
 	case <-d.workerDone:
 		return ErrDisconnected
-	case <-ctx.Done():
-		return ctx.Err()
+	case <-req.ctx.Done():
+		return req.ctx.Err()
 	}
 	<-req.done // run honours ctx, so this ends promptly once ctx is done
-	return nil
+	return req.err
 }
 
 // refuse runs the checks a request makes before sending anything, in this
-// order: released (ErrReleased), disconnected, (power only) spec mismatch,
-// no report observed yet on this connection (ErrDisconnected), (power only)
-// cold or unrecognised mode, brew open. A dump needs no known power mode.
+// order: (power only) an open apply (ErrApplyOpen), released
+// (ErrReleased), disconnected, (power only) spec mismatch (MC? named
+// another XML), no report observed yet on this connection, which covers
+// a spec check that has not finished (ErrDisconnected), (power only) cold
+// or unrecognised mode, brew open. A dump needs no known power mode.
 func (d *Daemon) refuse(conn *leva.Conn, st Status, power bool) error {
 	switch {
+	case power && d.applyOpen():
+		return ErrApplyOpen
 	case st.ReleasedUntil != nil:
 		return releasedErr(*st.ReleasedUntil)
 	case conn == nil || !st.Connected:
 		return ErrDisconnected
-	case power && !st.SpecOK:
+	case power && st.SpecMismatch:
 		return ErrSpecMismatch
 	case !st.Reporting:
 		return ErrDisconnected
@@ -120,7 +147,8 @@ func (d *Daemon) refuse(conn *leva.Conn, st Status, power bool) error {
 // SetPower switches the machine to want (active, eco or standby) and
 // verifies the switch from the report stream. It returns the observed state,
 // also on failure. It refuses without sending anything on an invalid want
-// (ErrInvalidPower), while released (ErrReleased), when disconnected or before the first report line on
+// (ErrInvalidPower), while an apply is open (ErrApplyOpen) or running
+// (ErrApplyRunning), while released (ErrReleased), when disconnected or before the first report line on
 // this connection (ErrDisconnected), on a spec mismatch (ErrSpecMismatch) or
 // while a brew is open, pumping or coasting (ErrBrewOpen); it succeeds
 // without sending anything when the machine is already in want.
@@ -136,25 +164,29 @@ func (d *Daemon) SetPower(ctx context.Context, want PowerState) (PowerState, err
 		rerr error
 	)
 	err := d.do(ctx, func(ctx context.Context, conn *leva.Conn) {
-		st := d.Status()
-		got = st.Power
-		if rerr = d.refuse(conn, st, true); rerr != nil {
-			return
-		}
-		if st.Power == want {
-			return
-		}
-		slog.Info("setting power", "from", st.Power, "to", want, "cmd", cmd)
-		if _, rerr = conn.Command(ctx, cmd); rerr != nil {
-			got = d.Status().Power
-			return
-		}
-		got, rerr = d.verifyPower(ctx, want)
+		got, rerr = d.setPower(ctx, conn, want, cmd)
 	})
 	if err != nil {
 		return d.Status().Power, err
 	}
 	return got, rerr
+}
+
+// setPower is SetPower's work on the worker: the refusals, the command
+// cmd for want, the verify. The apply calls it after its transfer.
+func (d *Daemon) setPower(ctx context.Context, conn *leva.Conn, want PowerState, cmd string) (PowerState, error) {
+	st := d.Status()
+	if err := d.refuse(conn, st, true); err != nil {
+		return st.Power, err
+	}
+	if st.Power == want {
+		return want, nil
+	}
+	slog.Info("setting power", "from", st.Power, "to", want, "cmd", cmd)
+	if _, err := conn.Command(ctx, cmd); err != nil {
+		return d.Status().Power, err
+	}
+	return d.verifyPower(ctx, want)
 }
 
 // verifyPower polls Status().Power until it is want or tuning.verifyTimeout passes.

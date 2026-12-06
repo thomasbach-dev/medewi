@@ -163,7 +163,7 @@ the machine. How they get there:
   click = stop brew). The software never touches a running shot.
 - The default path never forces data entry (anti-goal: mandatory science).
 - Bytes go to the leva! bootloader port (2323) only through
-  `bootloader.Restore`, called by `levarestore`
+  `bootloader.Restore`, called by `levarestore` and medewid's apply
   ([decision 0009](decisions/0009-bootloader-access.md)): the first byte
   sent there resets the controller, so each restore needs the barista's
   yes. Nothing else in medewi connects there. The restore by hand in

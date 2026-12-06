@@ -48,7 +48,7 @@ func (d *Daemon) frame(raw []byte) {
 	if err != nil {
 		return
 	}
-	snap := &DisplaySnapshot{Rows: f.Rows, At: time.Now()}
+	snap := &DisplaySnapshot{Rows: f.Rows, At: d.tn.now()} // the clock of the program check
 	d.update(func(s *Status) { s.Display = snap })
 }
 

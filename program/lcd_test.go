@@ -54,6 +54,35 @@ func TestFrameKind(t *testing.T) {
 	}
 }
 
+func TestRunning(t *testing.T) {
+	run := func(r2, r3, r4 string) [4]string { return [4]string{">Run            ", r2, r3, r4} }
+	for _, c := range []struct {
+		rows [4]string
+		kind Kind
+	}{
+		{[4]string{"WARM-UP         ", "03m:01s", "  0%", ""}, WarmUp},
+		{run(" Flush          ", " DESCALER  126ml", " Purge          "), Descale},
+		{run(" Descale        ", " PURGE    1989ml", " Backflush      "), Purge},
+		{run(" Purge          ", " PUMP ███▋      ", " Autotune...    "), Backflush},
+		{run(" Test flow     -", " WAIT ██    2.9b", " BACK           "), PressureTest},
+		{run(" Test valve     ", " WAIT ██        ", " Test pressure ✓"), FlowTest},
+		{[4]string{">>Autotune      ", " PID 1      WAIT", " PID 2", " BACK"}, Autotune},
+	} {
+		if k, ok := Running(c.rows); !ok || k != c.kind {
+			t.Errorf("%q: %s %v, want %s", c.rows, k, ok, c.kind)
+		}
+	}
+	for name, rows := range map[string][4]string{
+		"flush": {"FLUSH           ", "00m:07s", " 86%", ""},
+		"idle":  {"MY PROFILE      ", "1: 90.0° – 90.0°", "  4%", " 9.0b✓ 20s  40ml"},
+		"menu":  {"MENU            ", " [1]           -", "–[2]       FLUSH", " [3]        COLD"},
+	} {
+		if k, ok := Running(rows); ok {
+			t.Errorf("%s: %s, want none", name, k)
+		}
+	}
+}
+
 // show feeds the frame rows at the present time.
 func (s *seq) show(rows [4]string) { s.d.Frame(s.at, rows) }
 

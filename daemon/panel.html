@@ -22,6 +22,7 @@
   <span id="machine-ready" class="badge" title="the machine's own READY">READY</span></div>
 <div class="big"><span id="temp">?</span> / <span id="setpoint">?</span> &deg;C</div>
 <div id="conn"></div>
+<div id="apply" hidden></div>
 <p><button id="reclaim" hidden>Reclaim</button></p>
 <pre id="lcd" hidden></pre>
 <p>
@@ -49,6 +50,9 @@ async function refresh() {
       $("conn").textContent = (s.connected ? "connected" : "disconnected") +
         (s.brew_open ? ", brewing" : "");
     }
+    const ap = s.apply && (s.apply.state === "open" || s.apply.state === "running") ? s.apply : null;
+    $("apply").hidden = !ap;
+    if (ap) $("apply").textContent = ap.message;
     $("reclaim").hidden = !s.released_until;
     $("lcd").hidden = !s.display;
     if (s.display) $("lcd").textContent = s.display.rows.join("\n");

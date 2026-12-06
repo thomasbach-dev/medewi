@@ -23,6 +23,9 @@ import (
 
 const requestTimeout = 60 * time.Second
 
+// envBackupDir names the directory backup writes to when --out is not given.
+const envBackupDir = "MEDEWICTL_BACKUP_DIR"
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -35,9 +38,9 @@ type config struct {
 
 func (c *config) register(fs *pflag.FlagSet) {
 	fs.StringVar(&c.url, "url", c.url, "medewid base URL (env MEDEWID_URL)")
-	fs.StringVar(&c.cert, "cert", c.cert, "client certificate (env MEDEWID_CTL_CERT)")
-	fs.StringVar(&c.key, "key", c.key, "client key (env MEDEWID_CTL_KEY)")
-	fs.StringVar(&c.ca, "ca", c.ca, "CA file trusted for the server (env MEDEWID_CTL_CA)")
+	fs.StringVar(&c.cert, "cert", c.cert, "client certificate (env MEDEWICTL_CERT)")
+	fs.StringVar(&c.key, "key", c.key, "client key (env MEDEWICTL_KEY)")
+	fs.StringVar(&c.ca, "ca", c.ca, "CA file trusted for the server (env MEDEWICTL_CA)")
 	fs.BoolVar(&c.insecure, "insecure", c.insecure, "plain HTTP without certificates, for a medewid run with --insecure-http (needs an http:// URL)")
 }
 
@@ -50,27 +53,106 @@ func usage(w io.Writer) {
   note ID TEXT...           set the note of brew ID (one line, at most 200
                              bytes; ID as in status' last_brew)
   note --clear ID           remove the note of brew ID
-  backup --out DIR|- [--note TEXT]
-                             save MCu and MCm; --note TEXT is appended to both
+  backup [--out DIR|-] [--note TEXT]
+                             save MCu and MCm; --out defaults to
+                             $MEDEWICTL_BACKUP_DIR; --note TEXT is appended to both
                              file names (letters, digits, . - _ kept, others
                              become _)
   release [--until TIME]     free the machine (default +1h; e.g. +1h30min, 15:00)
   reclaim                    take it back now
+  apply --set 'PATH=VALUE' [--set ...] [--dry-run] [--out DIR]
+  apply --json FILE [--dry-run] [--out DIR]
+                             change settings: shows the plan and its cost,
+                             saves a backup (--out, default
+                             $MEDEWICTL_BACKUP_DIR), asks on the terminal;
+                             FILE (- for stdin) is one JSON object of strings,
+                             {"PATH": "VALUE"}; a key given twice: the last wins
+  apply --confirm ID [--yes] confirm a plan (--yes: the barista said yes to it)
+  apply --retry ID [--yes]   open apply: send the new settings again
+  apply --rollback ID [--yes]
+                             open apply: send the old settings
+  apply --close              close an open apply without a restore
+  apply --status [--out DIR] show the current or last apply; with --out,
+                             save its pre-apply backup: the settings from
+                             before the apply, not a new read of the machine
+
+  e.g. medewictl apply --out ~/backups --set 'Eco/Setpoint=79'
+       medewictl apply --dry-run --set 'Eco/Setpoint=79'
+
+  PATH is a setting's path as levabak show prints it. Take a backup
+  and list it:
+       medewictl backup --out DIR
+       levabak show --path 'Eco/' DIR      # the settings of one menu, with their paths
+  Some names appear in more than one menu; the unit tells them apart
+  (minutes, degrees).
+  VALUE is a number as levabak show prints it; the unit may be left out
+  (50 or 50min); - means "not set" where the setting has that.
 
 Defaults come from $MEDEWID_URL (e.g. https://brewhost:8443),
-$MEDEWID_CTL_CERT, $MEDEWID_CTL_KEY and $MEDEWID_CTL_CA; unset cert,
+$MEDEWICTL_CERT, $MEDEWICTL_KEY and $MEDEWICTL_CA; unset cert,
 key and ca fall back to client.crt, client.key and ca.crt in
 $XDG_CONFIG_HOME/medewi (~/.config/medewi).
 --insecure talks plain HTTP to a medewid started with --insecure-http
 (e.g. --url http://127.0.0.1:8080); it never skips certificate checks.`)
 }
 
+// oldNames maps the retired certificate variables to their new names.
+var oldNames = [][2]string{
+	{"MEDEWID_CTL_CERT", "MEDEWICTL_CERT"},
+	{"MEDEWID_CTL_KEY", "MEDEWICTL_KEY"},
+	{"MEDEWID_CTL_CA", "MEDEWICTL_CA"},
+}
+
+// refuseOldNames fails when an old variable is set and its new name is not,
+// so a stale environment is not silently ignored.
+func refuseOldNames(getenv func(string) string) error {
+	for _, p := range oldNames {
+		if getenv(p[0]) != "" && getenv(p[1]) == "" {
+			return fmt.Errorf("%s is now %s; rename it", p[0], p[1])
+		}
+	}
+	return nil
+}
+
+// env is what the command takes from outside, so tests can replace it.
+type env struct {
+	stdout, stderr io.Writer
+	stdin          io.Reader                          // for apply --json -
+	stdoutTerminal bool                               // standard output is a terminal
+	tty            func() (io.ReadWriteCloser, error) // opens /dev/tty
+	pollEvery      time.Duration                      // apply: time between two polls
+	now            func() time.Time
+}
+
+// run is the command with the real terminal and clock.
 func run(args []string, stdout, stderr io.Writer) int {
+	f, ok := stdout.(*os.File)
+	return runEnv(args, env{
+		stdout:         stdout,
+		stderr:         stderr,
+		stdin:          os.Stdin,
+		stdoutTerminal: ok && isTerminal(f),
+		tty: func() (io.ReadWriteCloser, error) {
+			return os.OpenFile("/dev/tty", os.O_RDWR, 0)
+		},
+		pollEvery: time.Second,
+		now:       time.Now,
+	})
+}
+
+// isTerminal reports whether f is a character device, as a terminal is.
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+func runEnv(args []string, e env) int {
+	stdout, stderr := e.stdout, e.stderr
 	cfg := &config{
 		url:  os.Getenv("MEDEWID_URL"),
-		cert: os.Getenv("MEDEWID_CTL_CERT"),
-		key:  os.Getenv("MEDEWID_CTL_KEY"),
-		ca:   os.Getenv("MEDEWID_CTL_CA"),
+		cert: os.Getenv("MEDEWICTL_CERT"),
+		key:  os.Getenv("MEDEWICTL_KEY"),
+		ca:   os.Getenv("MEDEWICTL_CA"),
 	}
 	fs := pflag.NewFlagSet("medewictl", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -84,19 +166,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "medewictl: %v\n", err)
 		return 2
 	}
+	if err := refuseOldNames(os.Getenv); err != nil {
+		_, _ = fmt.Fprintf(stderr, "medewictl: %v\n", err)
+		return 2
+	}
 	rest := fs.Args()
 	if len(rest) == 0 {
 		usage(stderr)
 		return 2
 	}
 	sub, rest := rest[0], rest[1:]
+	if sub == "apply" {
+		return applyMain(cfg, rest, e)
+	}
 	sfs := pflag.NewFlagSet(sub, pflag.ContinueOnError)
 	sfs.SetOutput(stderr)
 	sfs.SetInterspersed(false) // mark TEXT... keeps dashes in its text
 	cfg.register(sfs)
 	var outDir, note string
 	if sub == "backup" {
-		sfs.StringVar(&outDir, "out", "", "output directory, or - for stdout")
+		sfs.StringVar(&outDir, "out", "", "output directory, or - for stdout (env "+envBackupDir+")")
 		sfs.StringVar(&note, "note", "", "text appended to the file names (unsafe characters become _)")
 	}
 	var clearNote bool
@@ -160,8 +249,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	case "backup":
+		if outDir == "" {
+			outDir = os.Getenv(envBackupDir)
+		}
 		if len(rest) != 0 || outDir == "" {
-			_, _ = fmt.Fprintln(stderr, "medewictl: backup needs --out DIR (or --out -)")
+			_, _ = fmt.Fprintln(stderr, "medewictl: backup needs --out DIR (or --out -), or "+envBackupDir)
 			return 2
 		}
 		if note != "" && strings.Trim(safeName(note, '_'), "._") == "" {
@@ -328,6 +420,11 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 			VolumeML  *float64 `json:"volume_ml"`
 			Notes     string   `json:"notes"`
 		} `json:"last_brew"`
+		Apply *struct {
+			ID      string `json:"id"`
+			State   string `json:"state"`
+			Message string `json:"message"`
+		} `json:"apply"`
 	}
 	if err := json.Unmarshal(body, &s); err != nil {
 		_, _ = fmt.Fprintf(stderr, "medewictl: decode status: %v\n", err)
@@ -365,6 +462,9 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 		for _, r := range s.Display.Rows {
 			_, _ = fmt.Fprintf(stdout, "display: |%s|\n", r)
 		}
+	}
+	if a := s.Apply; a != nil {
+		_, _ = fmt.Fprintf(stdout, "apply: %s %s: %s\n", a.ID, a.State, a.Message)
 	}
 	return 0
 }

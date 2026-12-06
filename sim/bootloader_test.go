@@ -836,3 +836,24 @@ func TestBootStopInTransfer(t *testing.T) {
 		stopWithin(t, h)
 	})
 }
+
+// BootloaderConns counts the connections the bootloader port accepted,
+// also those that sent nothing; the main port does not count.
+func TestBootloaderConns(t *testing.T) {
+	h := startBoot(t, Config{})
+	if n := h.BootloaderConns(); n != 0 {
+		t.Fatalf("BootloaderConns = %d before any dial", n)
+	}
+	dialMain(t, h)
+	a := dialBoot(t, h)
+	expectBytes(t, a, bannerLine)
+	_ = a.Close()
+	b := dialBoot(t, h)
+	expectBytes(t, b, bannerLine)
+	if n := h.BootloaderConns(); n != 2 {
+		t.Fatalf("BootloaderConns = %d, want 2", n)
+	}
+	if n := h.BootloaderForbidden(); n != 0 {
+		t.Fatalf("forbidden = %d", n)
+	}
+}

@@ -17,7 +17,7 @@ import (
 // ErrNotFound is returned for an unknown brew id.
 var ErrNotFound = errors.New("store: not found")
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 const schemaV1 = `
 CREATE TABLE IF NOT EXISTS brews (
@@ -49,6 +49,19 @@ const schemaV2 = `
 CREATE TABLE IF NOT EXISTS machine_release (
 	id INTEGER PRIMARY KEY CHECK (id = 1),
 	until TEXT NOT NULL
+);
+`
+
+// schemaV3 adds the single-row table holding the apply record.
+const schemaV3 = `
+CREATE TABLE IF NOT EXISTS apply (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	apply_id TEXT NOT NULL,
+	state TEXT NOT NULL,
+	old_image BLOB NOT NULL,
+	new_image BLOB NOT NULL,
+	doc BLOB NOT NULL,
+	updated TEXT NOT NULL
 );
 `
 
@@ -105,8 +118,10 @@ func (s *Store) migrate() error {
 	}
 	switch {
 	case !version.Valid:
-		if _, err := tx.Exec(schemaV2); err != nil {
-			return err
+		for _, q := range []string{schemaV2, schemaV3} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(`INSERT INTO schema_version (version) VALUES (?)`, schemaVersion); err != nil {
 			return err
@@ -118,7 +133,17 @@ func (s *Store) migrate() error {
 			`DELETE FROM brew_points WHERE brew_id IN (SELECT id FROM brews WHERE kind = 'interrupted')`,
 			`DELETE FROM brews WHERE kind = 'interrupted'`,
 			schemaV2,
-			`UPDATE schema_version SET version = 2`,
+			schemaV3,
+			`UPDATE schema_version SET version = 3`,
+		} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+	case version.Int64 == 2:
+		for _, q := range []string{
+			schemaV3,
+			`UPDATE schema_version SET version = 3`,
 		} {
 			if _, err := tx.Exec(q); err != nil {
 				return err

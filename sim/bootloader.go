@@ -80,6 +80,15 @@ func (s *Server) BootloaderForbidden() int {
 	return s.forbidden
 }
 
+// BootloaderConns returns how many connections the bootloader port has
+// accepted, also those it closed at once (too many clients) and those
+// that sent nothing.
+func (s *Server) BootloaderConns() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bootConns
+}
+
 // bootDelay is d divided by Speed, at least minBootDelay.
 func (s *Server) bootDelay(d time.Duration) time.Duration {
 	return max(time.Duration(float64(d)/s.cfg.Speed), minBootDelay)

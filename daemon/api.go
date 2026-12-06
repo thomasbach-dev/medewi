@@ -23,6 +23,7 @@ const (
 	defaultBrewLimit = 20
 	maxBrewLimit     = 500
 	maxBodyBytes     = 1 << 10
+	maxPlanBytes     = 256 << 10 // the plan's body: many paths
 )
 
 // Store returns the brew database the daemon records into.
@@ -44,6 +45,7 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/brews/{id}/note", a.note)
 	mux.HandleFunc("GET /api/backup/mcu", func(w http.ResponseWriter, r *http.Request) { a.backup(w, r, d.DumpMCu) })
 	mux.HandleFunc("GET /api/backup/mcm", func(w http.ResponseWriter, r *http.Request) { a.backup(w, r, d.DumpMCm) })
+	a.applyRoutes(mux)
 	if metrics != nil {
 		mux.Handle("GET /metrics", metrics)
 	}
@@ -107,20 +109,25 @@ func (a *api) status(w http.ResponseWriter, _ *http.Request) {
 	if s.Display != nil {
 		display = &displayJSON{s.Display.Rows, s.Display.At}
 	}
+	var ap *applyStatusJSON
+	if s.Apply != nil {
+		ap = &applyStatusJSON{s.Apply.ID, s.Apply.State, s.Apply.Message}
+	}
 	writeJSON(w, http.StatusOK, struct {
-		Connected     bool         `json:"connected"`
-		SpecOK        bool         `json:"spec_ok"`
-		Ready         bool         `json:"ready"`
-		MachineReady  bool         `json:"machine_ready"`
-		BrewOpen      bool         `json:"brew_open"`
-		Power         PowerState   `json:"power"`
-		Firmware      string       `json:"firmware"`
-		Temp          *float64     `json:"temp"`
-		Setpoint      *float64     `json:"setpoint"`
-		LastBrew      *brewJSON    `json:"last_brew"`
-		Display       *displayJSON `json:"display"`
-		ReleasedUntil *time.Time   `json:"released_until"`
-	}{s.Connected, s.SpecOK, s.Ready, s.MachineReady, s.BrewOpen, s.Power, s.Firmware, s.Temp, s.Setpoint, last, display, s.ReleasedUntil})
+		Connected     bool             `json:"connected"`
+		SpecOK        bool             `json:"spec_ok"`
+		Ready         bool             `json:"ready"`
+		MachineReady  bool             `json:"machine_ready"`
+		BrewOpen      bool             `json:"brew_open"`
+		Power         PowerState       `json:"power"`
+		Firmware      string           `json:"firmware"`
+		Temp          *float64         `json:"temp"`
+		Setpoint      *float64         `json:"setpoint"`
+		LastBrew      *brewJSON        `json:"last_brew"`
+		Display       *displayJSON     `json:"display"`
+		ReleasedUntil *time.Time       `json:"released_until"`
+		Apply         *applyStatusJSON `json:"apply"`
+	}{s.Connected, s.SpecOK, s.Ready, s.MachineReady, s.BrewOpen, s.Power, s.Firmware, s.Temp, s.Setpoint, last, display, s.ReleasedUntil, ap})
 }
 
 type displayJSON struct {
@@ -132,11 +139,16 @@ type displayJSON struct {
 // content type with 415: a JSON body cannot come from a "simple"
 // cross-origin form or fetch. On failure it has written the error.
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSONMax(w, r, v, maxBodyBytes)
+}
+
+// decodeJSONMax is decodeJSON with a body cap of limit bytes.
+func decodeJSONMax(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		writeErr(w, http.StatusUnsupportedMediaType, errors.New("content type must be application/json"))
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		writeErr(w, http.StatusBadRequest, errors.New("invalid JSON body"))
 		return false
@@ -224,10 +236,20 @@ func (a *api) reclaim(w http.ResponseWriter, r *http.Request) {
 // statusFor maps a daemon refusal or failure to its HTTP status.
 func statusFor(err error) int {
 	switch {
-	case errors.Is(err, ErrInvalidPower), errors.Is(err, ErrInvalidMark), errors.Is(err, ErrInvalidRelease):
+	case errors.Is(err, ErrApplyNotStarted):
+		// First: a confirm's own check failed on a request that was fine
+		// (the machine changed), so it is a conflict even when it wraps
+		// ErrApplyInvalid ("fix your input" would mislead).
+		return http.StatusConflict
+	case errors.Is(err, ErrInvalidPower), errors.Is(err, ErrInvalidMark), errors.Is(err, ErrInvalidRelease),
+		errors.Is(err, ErrApplyInvalid):
 		return http.StatusBadRequest
+	case errors.Is(err, ErrNoPlan), errors.Is(err, ErrNoOpenApply):
+		return http.StatusNotFound
 	case errors.Is(err, ErrBrewOpen), errors.Is(err, ErrSpecMismatch), errors.Is(err, ErrNoRawLog), errors.Is(err, ErrReleased),
-		errors.Is(err, ErrColdMode), errors.Is(err, ErrPowerUnknown):
+		errors.Is(err, ErrColdMode), errors.Is(err, ErrPowerUnknown),
+		errors.Is(err, ErrApplyRunning), errors.Is(err, ErrApplyOpen), errors.Is(err, ErrProgramRunning),
+		errors.Is(err, ErrPlanStale), errors.Is(err, ErrNoLayout), errors.Is(err, ErrNoBootloader):
 		return http.StatusConflict
 	case errors.Is(err, ErrDisconnected):
 		return http.StatusServiceUnavailable
@@ -235,6 +257,8 @@ func statusFor(err error) int {
 		return http.StatusGatewayTimeout
 	case errors.Is(err, ErrIncompleteDump):
 		return http.StatusBadGateway
+	case errors.Is(err, ErrApplyStore):
+		return http.StatusInternalServerError
 	}
 	return http.StatusInternalServerError
 }
@@ -349,6 +373,11 @@ func (a *api) backup(w http.ResponseWriter, r *http.Request, dump func(context.C
 		writeErr(w, statusFor(err), err)
 		return
 	}
+	writeDump(w, dp)
+}
+
+// writeDump answers with a dump as text, one line per dump line.
+func writeDump(w http.ResponseWriter, dp Dump) {
 	w.Header().Set("Content-Type", "text/plain; charset=iso-8859-1")
 	w.Header().Set("X-Medewi-Firmware", dp.Firmware)
 	w.Header().Set("X-Medewi-Lines", strconv.Itoa(len(dp.Lines)))

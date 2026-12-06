@@ -23,6 +23,8 @@ type metrics struct {
 	fragments                         prometheus.CounterFunc
 	frags                             fragmentCount
 	releasedUntil                     prometheus.Gauge
+	applyOpen                         prometheus.Gauge
+	applies                           *prometheus.CounterVec
 }
 
 // fragmenter is the part of *leva.Conn the fragment count reads.
@@ -93,6 +95,11 @@ func newMetrics(reg prometheus.Registerer) *metrics {
 		reconnects:   c("medewi_reconnects_total", "Connection attempts after the first, failed ones included."),
 		releasedUntil: g("medewi_machine_released_until_seconds",
 			"Unix time the machine release ends; 0 when not released."),
+		applyOpen: g("medewi_apply_open",
+			"1 while an apply is open: it did not end verified; retry, roll back or close it."),
+		applies: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "medewi_applies_total", Help: "Applies closed, by result.",
+		}, []string{"result"}),
 	}
 	m.fragments = prometheus.NewCounterFunc(prometheus.CounterOpts{
 		Name: "medewi_fragments_total", Help: "Report or frame pieces cut off at a stream switch.",
@@ -105,6 +112,7 @@ func newMetrics(reg prometheus.Registerer) *metrics {
 			m.connected, m.specMismatch, m.ready, m.machineReady, m.boilerC, m.setpointC, m.heaterPercent, m.power,
 			m.shots, m.flushes, m.pumpSeconds, m.volumeLiters, m.waterDraws, m.waterL,
 			m.lines, m.decodeErrors, m.reconnects, m.fragments, m.releasedUntil,
+			m.applyOpen, m.applies,
 		} {
 			if err := reg.Register(col); err != nil {
 				slog.Error("registering metric", "err", err)

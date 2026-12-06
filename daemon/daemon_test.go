@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -169,12 +170,10 @@ func TestSpecMismatchDegrades(t *testing.T) {
 	cfg.Responses = map[string][]string{"MC?": {"XML=other"}}
 	s := startSim(t, cfg)
 	d, _ := runDaemon(t, daemonConfig(s.Addr().String(), openStore(t)))
-	waitFor(t, "connected and MC? sent", func() bool {
-		return d.Status().Connected && count(s.Received(), "MC?") > 0
-	})
+	waitSpecMismatch(t, d)
 	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		st := d.Status()
-		if !st.Connected || st.SpecOK || st.Power != PowerUnknown {
+		if !st.Connected || st.SpecOK || !st.SpecMismatch || st.Power != PowerUnknown {
 			t.Fatalf("status = %+v, want connected, spec mismatch, power unknown", st)
 		}
 	}
@@ -424,5 +423,115 @@ func TestDefaultMaxBackoff(t *testing.T) {
 	t.Parallel()
 	if got := New(Config{}).cfg.BackoffMax; got != 10*time.Second {
 		t.Errorf("default BackoffMax = %v, want 10s", got)
+	}
+}
+
+func TestDefaultReadyTimeout(t *testing.T) {
+	t.Parallel()
+	if got := defaultTuning().readyTimeout; got != 10*time.Second {
+		t.Errorf("default readyTimeout = %v, want 10s", got)
+	}
+}
+
+// With no banner, the daemon stops a possibly running stream only when
+// the connection showed stream lines. A silent port 23, or one that shows
+// other text (a bootloader left up by a cut transfer shares the serial
+// line), gets no byte: each would press a bootloader menu key.
+func TestReconnectBlindStop(t *testing.T) {
+	t.Parallel()
+	report := string(line('-', "PID", 93, 93, 0, -1, 0, 0)) + "\r\n"
+	// syncLine follows a peer's text: a notice, routed after the lines
+	// before it. The dial seam hands the connection over only once it was
+	// read, so the session starts with that text seen, whatever the timeout.
+	const syncLine = "[sync]\r\n"
+	for _, tc := range []struct {
+		name string
+		// serve plays the machine on the first connection; later ones
+		// stay silent.
+		serve  func(c net.Conn)
+		sync   bool   // serve sends syncLine; wait for it on the first dial
+		stream uint64 // StreamLines at that point
+		want   string // the bytes the daemon wrote on the first connection
+	}{
+		{"silent", func(net.Conn) {}, false, 0, ""},
+		{"other text", func(c net.Conn) {
+			_, _ = io.WriteString(c, "\r\nboot menu v1\r\ne - write eeprom\r\nr - reset\r\n"+syncLine)
+		}, true, 0, ""},
+		{"stream without banner", func(c net.Conn) {
+			if _, err := io.WriteString(c, report+syncLine); err != nil {
+				return
+			}
+			for {
+				time.Sleep(20 * time.Millisecond) // the stream's pace; the result does not hang on it
+				if _, err := io.WriteString(c, report); err != nil {
+					return
+				}
+			}
+		}, true, 1, "MC \r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = l.Close() })
+			var accepted atomic.Int64
+			go func() {
+				for {
+					c, err := l.Accept()
+					if err != nil {
+						return
+					}
+					t.Cleanup(func() { _ = c.Close() })
+					if accepted.Add(1) == 1 {
+						go tc.serve(c)
+					}
+				}
+			}()
+			var (
+				out      wireLog
+				dials    atomic.Int64
+				atRedial atomic.Value // the bytes written when the second dial began
+				synced   atomic.Value // what the first dial saw once the sync line was read
+			)
+			_, stop := runDaemon(t, daemonConfig(l.Addr().String(), openStore(t)), func(k *tuning) {
+				k.readyTimeout = 200 * time.Millisecond
+				k.dial = func(ctx context.Context, addr string) (*leva.Conn, error) {
+					n := dials.Add(1)
+					if n == 2 {
+						out.mu.Lock()
+						atRedial.Store(string(out.buf))
+						out.mu.Unlock()
+					}
+					var nd net.Dialer
+					nc, err := nd.DialContext(ctx, "tcp", addr)
+					if err != nil {
+						return nil, err
+					}
+					conn := leva.NewConn(&countingConn{Conn: nc, log: &out})
+					if n == 1 && tc.sync {
+						select {
+						case <-conn.Notices():
+						case <-time.After(waitLong):
+							synced.Store("no sync line")
+							return conn, nil
+						}
+						synced.Store(fmt.Sprintf("stream lines %d", conn.StreamLines()))
+					}
+					return conn, nil
+				}
+			})
+			waitFor(t, "a second dial", func() bool { return atRedial.Load() != nil })
+			stop()
+			if tc.sync {
+				if got, want := synced.Load(), fmt.Sprintf("stream lines %d", tc.stream); got != want {
+					t.Errorf("at the first dial: %v, want %s", got, want)
+				}
+			}
+			if got := atRedial.Load().(string); got != tc.want {
+				t.Errorf("first connection got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
