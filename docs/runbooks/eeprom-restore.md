@@ -318,7 +318,7 @@ Some names appear in more than one menu; the unit tells them apart
   while a brew is open or the display names a program. It may miss a
   program that started in the last few seconds.
 - medewid connected and not released: `medewictl status` shows
-  `connected: true` and no `released_until`.
+  `connected: true` and `released_until: none`.
 - No apply open: `medewictl apply --status` shows `no apply`, or an
   apply that is `closed`.
 - A directory for the backup: `MEDEWICTL_BACKUP_DIR` set, or `--out DIR`
@@ -465,9 +465,9 @@ is recorded in `docs/machine-behaviour.md`, an agent does not use
 ### An apply is open
 
 An apply is open when a restore started and its result is not
-"verified": the transfer was cut, the bootloader refused the image, the
-`MCm` read back differs, or the machine did not come back within 3
-minutes. The machine may hold the old image, the new one, or a mix. A
+"verified": the transfer was cut, the bootloader refused the image,
+the end of the transfer was not acknowledged, the `MCm` read back
+differs, or the machine did not come back within 3 minutes. The machine may hold the old image, the new one, or a mix. A
 mix can mean factory defaults. medewid never restores by itself.
 Meanwhile it keeps dialling port 23. It sends nothing there until it
 sees a banner or a report stream, so a bootloader still up gets no keys
@@ -517,6 +517,10 @@ backup`.
 - After a cut transfer (`partly written: the transfer was cut ...`), a
   read-back that differs, or a machine that did not come back: either
   works. A retry sends the new settings again, a rollback the old ones.
+- After `the end of the transfer was not acknowledged: all M blocks were
+  sent, and the image may be stored whole`: every block arrived, but the
+  bootloader did not answer the end. Either works here too; the new
+  image may already be stored whole.
 - After the bootloader refused the image (`partly written: the
   bootloader refused the image after block N of M`, or `the bootloader
   refused the image at its end: all M blocks were sent, and the image

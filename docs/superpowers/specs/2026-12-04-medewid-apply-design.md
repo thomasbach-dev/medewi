@@ -397,8 +397,10 @@ Close:
 
 - medewid reads `MCm` once, if it is connected, and says what the
   machine holds: "the old settings", "the new settings", or "neither:
-  N rows differ from the old image". It closes in every case, also
-  when it cannot read. The line goes into the record.
+  N rows differ from the old image". It closes also when it cannot
+  read. The line goes into the record. The apply stays open only when
+  that record cannot be stored, or when the caller gave up before the
+  line was ready.
 - No question at the terminal: it resets nothing. An agent runs it
   only when the barista says so.
 
@@ -445,8 +447,9 @@ All on the existing mTLS listener.
 the status page and `medewictl status` show an open apply. The status
 page shows that line prominently; it gets no buttons.
 
-A metric says whether an apply is open (a gauge, for an alert), and a
-counter counts applies by result.
+A metric says whether an apply is open (the gauge `medewi_apply_open`,
+for an alert), and a counter counts applies by result
+(`medewi_applies_total{result}`).
 
 A wrong id is refused and the answer does not name the right one.
 Refusals use the status codes the API uses today for the same kinds
@@ -468,9 +471,9 @@ A good run at the terminal:
 
 ```
 $ medewictl apply --out private/backups --set 'Eco/Setpoint=79'
-plan k3f9x2 (firmware 3.2), good until 14:42:10
+plan k3f9x2 (firmware 3.2), good until 14:42:10 (15 min)
   Eco/Setpoint   77 °C -> 79 °C
-backup: private/backups/2026-12-04T132710Z_3.2_pre-apply-k3f9x2.{mcu.txt,mcm.hex}
+pre-apply backup (the settings as they are now): private/backups/2026-12-04T132710Z_3.2_pre-apply-k3f9x2.{mcu.txt,mcm.hex}
 This resets the controller. The machine is away for about a minute
 and comes back as after a power-on: it heats, and cold mode is lost.
 Power is eco now; medewid switches back to eco afterwards.
@@ -492,13 +495,27 @@ applied and verified
 A failure ends like this:
 
 ```
-partly written: the transfer was cut after block 40.
+session ended, entering the bootloader
+partly written: the transfer was cut after block 40 of 91
 The apply k3f9x2 is open. The machine may show wrong settings.
+Either way works here: --retry sends the new settings, --rollback the old ones.
   medewictl apply --retry k3f9x2      send the new settings again
   medewictl apply --rollback k3f9x2   send the old settings
   medewictl apply --close             close it, after a repair by other means
+To see what the machine holds now: medewictl backup --out DIR, then levabak diff with the pre-apply backup.
 The old image: private/backups/2026-12-04T132710Z_3.2_pre-apply-k3f9x2.mcm.hex
 ```
+
+After a refused image the rollback comes first, marked `(advised: the
+bootloader refused the image)`, and the "Either way" line is left out.
+The open reasons of a transfer are: `partly written: the transfer was
+cut after block N of M` (or `… before the first block was
+acknowledged`), `partly written: the bootloader refused the image
+after block N of M`, `the bootloader refused the image at its end: all
+M blocks were sent, and the image may be stored whole`, and `the end
+of the transfer was not acknowledged: all M blocks were sent, and the
+image may be stored whole`. A machine that does not come back reads
+`the machine did not come back within 3 minutes`.
 
 - The client polls `GET /api/apply` and prints each new step as a
   line. If the client goes away, the apply runs on; `--status` shows
@@ -523,8 +540,8 @@ own small commit. medewictl's other variables get the same prefix:
 `MEDEWICTL_CERT`, `MEDEWICTL_KEY` and `MEDEWICTL_CA`. An old name
 that is still set is refused with a line that names the new one.
 `MEDEWID_URL` keeps its name. For `apply` with neither, no copy is written and the line
-reads "backup: kept in medewid; save it with medewictl apply --status
---out DIR". `--status --out DIR` saves the dumps of the current or
+reads "pre-apply backup: kept in medewid; save it with medewictl apply
+--status --out DIR". `--status --out DIR` saves the dumps of the current or
 last apply at any time. This is the barista's own copy of the old
 settings, in the form `levarestore` takes. With `--confirm`, `--retry`
 and `--rollback` nothing is saved.
