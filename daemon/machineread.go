@@ -23,14 +23,20 @@ func (e *ReadRefusedError) Error() string { return e.Err.Error() }
 func (e *ReadRefusedError) Unwrap() error { return e.Err }
 
 // recordRead decodes img, an MCm image of firmware, and stores what it
-// holds as a machine read of origin. On an error the text and time are
-// kept as the last refusal; a stored read clears it. changed is false
-// when the read equals the newest one.
+// holds as a machine read of origin. A *ReadRefusedError's text and time
+// are kept as the last refusal; any other error is logged and leaves the
+// refusal as it was; a stored read clears it. changed is false when the
+// read equals the newest one.
 func (d *Daemon) recordRead(img []byte, firmware, origin string) (store.MachineRead, bool, error) {
 	now := d.tn.now()
 	r, changed, err := d.storeRead(img, firmware, origin, now)
 	if err != nil {
-		d.update(func(s *Status) { s.ReadRefusal = &ReadRefusal{At: now, Message: err.Error()} })
+		var rr *ReadRefusedError
+		if errors.As(err, &rr) {
+			d.update(func(s *Status) { s.ReadRefusal = &ReadRefusal{At: now, Message: err.Error()} })
+		} else {
+			slog.Warn("machine read not stored", "origin", origin, "err", err)
+		}
 		return store.MachineRead{}, false, err
 	}
 	d.update(func(s *Status) {
@@ -45,14 +51,15 @@ func (d *Daemon) recordRead(img []byte, firmware, origin string) (store.MachineR
 // profile the machine has selected.
 const fieldSelectedProfile = "Selected profile"
 
-// selectedLabel returns the trimmed selected profile label of a report;
-// "" if the spec lacks the field, it is masked or it is empty.
+// selectedLabel returns the selected profile label of a report, decoded
+// as a read's label is (backup.Label); "" if the spec lacks the field,
+// it is masked or it is empty.
 func selectedLabel(rec leva.Record) string {
 	f, ok := rec.Field(fieldSelectedProfile)
 	if !ok {
 		return ""
 	}
-	l := strings.TrimSpace(f.Raw)
+	l := backup.Label([]byte(f.Raw))
 	if strings.Trim(l, "?") == "" {
 		return ""
 	}

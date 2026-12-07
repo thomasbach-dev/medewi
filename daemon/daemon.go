@@ -601,7 +601,10 @@ func (d *Daemon) disconnected(ctx context.Context, conn *leva.Conn, cut brew.Kin
 	}
 	d.det = watch.NewDetector(d.cfg.Watch)
 	d.update(func(s *Status) {
-		*s = Status{Power: PowerUnknown, LastBrew: s.LastBrew, ReleasedUntil: s.ReleasedUntil, Apply: s.Apply}
+		*s = Status{
+			Power: PowerUnknown, LastBrew: s.LastBrew, ReleasedUntil: s.ReleasedUntil,
+			Apply: s.Apply, ReadRefusal: s.ReadRefusal,
+		}
 		d.selected = ""
 	})
 }

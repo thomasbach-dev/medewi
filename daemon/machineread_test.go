@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/backup/backuptest"
+	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/leva"
 	"github.com/thomasbach-dev/medewi/sim"
 )
@@ -210,5 +212,63 @@ func TestStaleLoadedAtStart(t *testing.T) {
 	reportSelecting(t, d2, "TEST C")
 	if st, _ := staleMark(d2); !st {
 		t.Error("labels not loaded from the last read")
+	}
+}
+
+// TestStaleLatin1Label: the read converts a label from ISO 8859-1, the
+// stream keeps its bytes; a label with a byte above 0x7F still matches.
+func TestStaleLatin1Label(t *testing.T) {
+	t.Parallel()
+	d := staleDaemon(t)
+	img := profileImage()
+	backuptest.SetSlot32(img, 3, "TEST \xb0C", nil)
+	if _, _, err := d.recordRead(img, "3.2", "request"); err != nil {
+		t.Fatal(err)
+	}
+	reportSelecting(t, d, "TEST \xb0C")
+	if st, l := staleMark(d); st || l != "" {
+		t.Errorf("stale %v, label %q", st, l)
+	}
+	reportSelecting(t, d, "TEST \xb0F")
+	if st, l := staleMark(d); !st || l != "TEST °F" {
+		t.Errorf("unknown label: stale %v, label %q", st, l)
+	}
+}
+
+func TestReadRefusalKeptOnDisconnect(t *testing.T) {
+	t.Parallel()
+	d := New(daemonConfig("127.0.0.1:1", openStore(t)))
+	if _, _, err := d.recordRead(profileImage(), "9.9", "request"); err == nil {
+		t.Fatal("unknown firmware: no error")
+	}
+	want := d.Status().ReadRefusal
+	nc, peer := net.Pipe()
+	defer func() { _ = peer.Close() }()
+	d.disconnected(context.Background(), leva.NewConn(nc), brew.TruncatedLost)
+	if got := d.Status().ReadRefusal; got == nil || *got != *want {
+		t.Errorf("after a disconnect: ReadRefusal = %+v, want %+v", got, want)
+	}
+}
+
+// TestStoreFailureNotARefusal: a read the store fails to keep is no
+// refusal; the refusal state stays as it was.
+func TestStoreFailureNotARefusal(t *testing.T) {
+	t.Parallel()
+	st := openStore(t)
+	d := New(daemonConfig("127.0.0.1:1", st))
+	if _, _, err := d.recordRead(profileImage(), "9.9", "request"); err == nil {
+		t.Fatal("unknown firmware: no error")
+	}
+	want := d.Status().ReadRefusal
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := d.recordRead(profileImage(), "3.2", "request")
+	var rr *ReadRefusedError
+	if err == nil || errors.As(err, &rr) {
+		t.Fatalf("closed store: %v", err)
+	}
+	if got := d.Status().ReadRefusal; got == nil || *got != *want {
+		t.Errorf("ReadRefusal = %+v, want %+v", got, want)
 	}
 }

@@ -93,6 +93,16 @@ func (p Profile) Fields() string {
 	return string(b)
 }
 
+// Label converts a label's ISO 8859-1 bytes to UTF-8 and trims zero
+// bytes and spaces. The report stream's label is converted the same way.
+func Label(b []byte) string {
+	r := make([]rune, len(b))
+	for i, c := range b {
+		r[i] = rune(c)
+	}
+	return strings.Trim(string(r), "\x00 ")
+}
+
 func u16(img []byte, off int) int { return int(img[off]) | int(img[off+1])<<8 }
 
 // tenth returns raw/10 as a float, so that decimals stay exact.
@@ -170,11 +180,7 @@ func decodeSlot32(img []byte, slot int) (Slot, error) {
 		}
 	}
 	var s Slot
-	var label []rune
-	for _, b := range img[base+slotLabel32 : base+slotLabel32+slotLabelLen32] {
-		label = append(label, rune(b)) // ISO 8859-1
-	}
-	s.Label = strings.Trim(string(label), "\x00 ")
+	s.Label = Label(img[base+slotLabel32 : base+slotLabel32+slotLabelLen32])
 
 	var p Profile
 	var err error
