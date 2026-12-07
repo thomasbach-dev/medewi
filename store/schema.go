@@ -112,19 +112,32 @@ func refuseOld(path string) error {
 		}
 		return err
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	n, err := countOldTable(path, "?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
-		return err
+		// A WAL-mode file in a directory that cannot be written to cannot
+		// get its -shm file, and a read-only open then fails. Read the main
+		// file alone, as it is; the checkpointed schema_version table is in
+		// it unless a crash left it only in the -wal.
+		n, err = countOldTable(path, "?mode=ro&immutable=1")
 	}
-	defer func() { _ = db.Close() }()
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'`).Scan(&n); err != nil {
+	if err != nil {
 		return fmt.Errorf("store: read %s: %w", path, err)
 	}
 	if n > 0 {
 		return fmt.Errorf("%s: %w", path, ErrOldSchema)
 	}
 	return nil
+}
+
+func countOldTable(path, query string) (int, error) {
+	db, err := sql.Open("sqlite", "file:"+path+query)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = db.Close() }()
+	var n int
+	err = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'`).Scan(&n)
+	return n, err
 }
 
 func (s *Store) initSchema() error {

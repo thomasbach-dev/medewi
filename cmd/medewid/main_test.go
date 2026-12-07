@@ -847,7 +847,7 @@ func TestOldDatabaseStops(t *testing.T) {
 	machine, xml := startSim(t)
 	args := append(baseArgs(t, machine, xml), "--insecure-http")
 	path := argVal(t, args, "--db")
-	db, err := sql.Open("sqlite", "file:"+path)
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -855,6 +855,8 @@ func TestOldDatabaseStops(t *testing.T) {
 		`CREATE TABLE schema_version (version INTEGER NOT NULL)`,
 		`INSERT INTO schema_version VALUES (3)`,
 		`CREATE TABLE brews (id INTEGER PRIMARY KEY, started_at TEXT NOT NULL)`,
+		`CREATE TABLE apply (id INTEGER PRIMARY KEY, apply_id TEXT NOT NULL)`,
+		`INSERT INTO apply VALUES (1, 'abc')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
@@ -202,5 +203,114 @@ func TestConstraintErr(t *testing.T) {
 	}
 	if got := constraintErr(io.EOF); got != io.EOF {
 		t.Errorf("constraintErr(io.EOF) = %v", got)
+	}
+}
+
+// buildOldWAL writes a database the way the previous Open did: WAL mode, a
+// schema_version table, an apply table with an open row. With uncheckpointed
+// set, the main file is copied together with its -wal while the writer is
+// still open, so the schema lives in the -wal only (as after a crash); the
+// copy has no -shm.
+func buildOldWAL(t *testing.T, uncheckpointed bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "old.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=wal_autocheckpoint(0)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	for _, q := range []string{
+		`CREATE TABLE schema_version (version INTEGER NOT NULL)`,
+		`INSERT INTO schema_version VALUES (3)`,
+		`CREATE TABLE brews (id INTEGER PRIMARY KEY, started_at TEXT NOT NULL)`,
+		`INSERT INTO brews (id, started_at) VALUES (1, '2026-01-01T00:00:00.000000000Z')`,
+		`CREATE TABLE apply (id INTEGER PRIMARY KEY CHECK (id = 1), apply_id TEXT NOT NULL, state TEXT NOT NULL,
+			old_image BLOB NOT NULL, new_image BLOB NOT NULL, doc BLOB NOT NULL, updated TEXT NOT NULL)`,
+		`INSERT INTO apply VALUES (1, 'abc', 'failed', x'01', x'02', x'03', '2026-01-01T00:00:00.000000000Z')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !uncheckpointed {
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	defer func() { _ = db.Close() }()
+	copyPath := filepath.Join(t.TempDir(), "old.db")
+	for _, suffix := range []string{"", "-wal"} {
+		b, err := os.ReadFile(path + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(copyPath+suffix, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return copyPath
+}
+
+// A real old database is in WAL mode. The main file must stay byte for byte
+// the same and the -wal must keep its data; side files may exist afterwards.
+func TestOpenRefusesOldSchemaWAL(t *testing.T) {
+	for name, uncheckpointed := range map[string]bool{"checkpointed": false, "uncheckpointed": true} {
+		t.Run(name, func(t *testing.T) {
+			path := buildOldWAL(t, uncheckpointed)
+			sum := fileSum(t, path)
+			var walBefore []byte
+			if uncheckpointed {
+				var err error
+				if walBefore, err = os.ReadFile(path + "-wal"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, err := Open(path)
+			if err == nil {
+				_ = s.Close()
+				t.Fatal("Open accepted the old schema")
+			}
+			if !errors.Is(err, ErrOldSchema) {
+				t.Fatalf("err = %v, want ErrOldSchema", err)
+			}
+			if fileSum(t, path) != sum {
+				t.Error("the main file changed")
+			}
+			if uncheckpointed {
+				walAfter, err := os.ReadFile(path + "-wal")
+				if err != nil || !bytes.HasPrefix(walAfter, walBefore) {
+					t.Errorf("the -wal lost data (err %v)", err)
+				}
+			}
+		})
+	}
+}
+
+// A directory the daemon cannot write to must still give the old-schema
+// message, not a generic read error.
+func TestOpenRefusesOldSchemaWALReadOnlyDir(t *testing.T) {
+	path := buildOldWAL(t, false)
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if f, err := os.Create(filepath.Join(dir, "probe")); err == nil { // running as root
+		_ = f.Close()
+		t.Skip("directory is writable despite mode 0500")
+	}
+	sum := fileSum(t, path)
+	s, err := Open(path)
+	if err == nil {
+		_ = s.Close()
+		t.Fatal("Open accepted the old schema")
+	}
+	if !errors.Is(err, ErrOldSchema) {
+		t.Fatalf("err = %v, want ErrOldSchema", err)
+	}
+	if fileSum(t, path) != sum {
+		t.Error("the main file changed")
 	}
 }
