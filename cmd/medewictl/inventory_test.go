@@ -31,7 +31,7 @@ func newInvServer(t *testing.T, lists map[string]string) *invServer {
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		s.mu.Lock()
-		s.reqs = append(s.reqs, invReq{r.Method, r.URL.Path, string(b)})
+		s.reqs = append(s.reqs, invReq{r.Method, r.URL.RequestURI(), string(b)})
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {

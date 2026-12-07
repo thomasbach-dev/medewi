@@ -88,6 +88,15 @@ func usage(w io.Writer) {
   drink add NAME
   drink rename ID NAME       the inventory records; set changes only the
                              fields given; DATE is 2026-11-24, today, ...
+  batch list [--all]
+  batch open COFFEE_ID [--opened DATE]
+  batch portion ID --grams-in G --basket TEXT --doses N [--frozen DATE]
+  batch set ID [--opened DATE] [--grams-in G] [--basket TEXT] [--doses N]
+               [--frozen DATE]
+  batch correct ID --by N    add N (may be negative) to the correction
+  batch finish ID
+  batch reopen ID            a batch is one bag of beans; --opened and
+                             --frozen take a DATE too
 
   e.g. medewictl apply --out ~/backups --set 'PID 1/Eco=79'
        medewictl apply --dry-run --set 'PID 1/Eco=79'

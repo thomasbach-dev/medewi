@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -148,7 +149,12 @@ func (c *recordCmd) connect() (code int, ok bool) {
 // maps an action to its function; a missing or unknown one is a usage error.
 func recordMain(kind string, cfg *config, args []string, e env, actions map[string]func(*config, []string, env) int) int {
 	if len(args) == 0 {
-		return usageErr(e, "%s needs an action: list, add, set or rename (see medewictl --help)", kind)
+		names := make([]string, 0, len(actions))
+		for n := range actions {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		return usageErr(e, "%s needs an action: %s (see medewictl --help)", kind, strings.Join(names, ", "))
 	}
 	if args[0] == "-h" || args[0] == "--help" {
 		usage(e.stderr)
@@ -175,6 +181,22 @@ func printList(e env, empty string, lines []string) int {
 		_, _ = fmt.Fprintln(e.stdout, l)
 	}
 	return 0
+}
+
+// findByID returns the record with the id, or nil.
+func findByID[T any](recs []T, id int64, idOf func(T) int64) *T {
+	for i := range recs {
+		if idOf(recs[i]) == id {
+			return &recs[i]
+		}
+	}
+	return nil
+}
+
+// noRecord reports an unknown id.
+func noRecord(e env, kind string, id int64) int {
+	_, _ = fmt.Fprintf(e.stderr, "medewictl: no %s %d\n", kind, id)
+	return 1
 }
 
 // join puts the non-empty parts after one another, separated by sep.
@@ -282,15 +304,9 @@ func roasterSet(cfg *config, args []string, e env) int {
 	if code := c.listAll("/api/roasters", &rs); code != 0 {
 		return code
 	}
-	var cur *roasterRec
-	for i := range rs {
-		if rs[i].ID == id {
-			cur = &rs[i]
-		}
-	}
+	cur := findByID(rs, id, func(r roasterRec) int64 { return r.ID })
 	if cur == nil {
-		_, _ = fmt.Fprintf(e.stderr, "medewictl: no roaster %d\n", id)
-		return 1
+		return noRecord(e, "roaster", id)
 	}
 	nb := roasterBody{cur.Name, cur.Location, cur.Website, cur.Notes}
 	if c.fs.Changed("name") {
@@ -489,15 +505,9 @@ func coffeeSet(cfg *config, args []string, e env) int {
 	if code := c.listAll("/api/coffees", &cs); code != 0 {
 		return code
 	}
-	var cur *coffeeRec
-	for i := range cs {
-		if cs[i].ID == id {
-			cur = &cs[i]
-		}
-	}
+	cur := findByID(cs, id, func(r coffeeRec) int64 { return r.ID })
 	if cur == nil {
-		_, _ = fmt.Fprintf(e.stderr, "medewictl: no coffee %d\n", id)
-		return 1
+		return noRecord(e, "coffee", id)
 	}
 	nb := coffeeBody{cur.Name, cur.RoasterID, cur.RoastedOn, cur.FirstFrozenOn, cur.Notes}
 	if c.fs.Changed("name") {
