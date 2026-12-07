@@ -77,6 +77,18 @@ func usage(w io.Writer) {
                              save its pre-apply backup: the settings from
                              before the apply, not a new read of the machine
 
+  roaster list
+  roaster add NAME [--location CITY] [--website URL] [--notes TEXT]
+  roaster set ID [--name NAME] [--location CITY] [--website URL] [--notes TEXT]
+  coffee list
+  coffee add NAME [--roaster ID] [--roasted DATE] [--frozen DATE] [--notes TEXT]
+  coffee set ID [--name NAME] [--roaster ID|none] [--roasted DATE|none]
+                [--frozen DATE|none] [--notes TEXT]
+  drink list
+  drink add NAME
+  drink rename ID NAME       the inventory records; set changes only the
+                             fields given; DATE is 2026-11-24, today, ...
+
   e.g. medewictl apply --out ~/backups --set 'PID 1/Eco=79'
        medewictl apply --dry-run --set 'PID 1/Eco=79'
 
@@ -179,6 +191,9 @@ func runEnv(args []string, e env) int {
 	sub, rest := rest[0], rest[1:]
 	if sub == "apply" {
 		return applyMain(cfg, rest, e)
+	}
+	if f, ok := recordCommands[sub]; ok {
+		return f(cfg, rest, e)
 	}
 	sfs := pflag.NewFlagSet(sub, pflag.ContinueOnError)
 	sfs.SetOutput(stderr)
@@ -374,13 +389,22 @@ func get(client *http.Client, url string) (*http.Response, []byte, error) {
 // postJSON posts v as JSON. "<", ">" and "&" stay as they are, so a text
 // full of them does not grow sixfold against medewid's 1 KiB body limit.
 func postJSON(client *http.Client, url string, v any) (*http.Response, []byte, error) {
+	return sendJSON(client, http.MethodPost, url, v)
+}
+
+// putJSON is postJSON with PUT.
+func putJSON(client *http.Client, url string, v any) (*http.Response, []byte, error) {
+	return sendJSON(client, http.MethodPut, url, v)
+}
+
+func sendJSON(client *http.Client, method, url string, v any) (*http.Response, []byte, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
 		return nil, nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(bytes.TrimSuffix(b.Bytes(), []byte("\n"))))
+	req, err := http.NewRequest(method, url, bytes.NewReader(bytes.TrimSuffix(b.Bytes(), []byte("\n"))))
 	if err != nil {
 		return nil, nil, err
 	}

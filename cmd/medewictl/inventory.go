@@ -1,0 +1,590 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/pflag"
+
+	"github.com/thomasbach-dev/medewi/systime"
+)
+
+// recordCommands maps a record command to its entry; runEnv calls it the way
+// it calls applyMain, with the arguments after the command's name.
+var recordCommands = map[string]func(cfg *config, args []string, e env) int{}
+
+func init() {
+	recordCommands["roaster"] = roasterMain
+	recordCommands["coffee"] = coffeeMain
+	recordCommands["drink"] = drinkMain
+}
+
+// apiCall runs one request and decodes a 200 body into out (nil: ignore). For
+// any other status it prints "medewictl: <the body's error text>" and returns
+// 1; a transport error is 1 too. body nil sends none (GET).
+func apiCall(e env, client *http.Client, method, url string, body, out any) int {
+	var (
+		resp *http.Response
+		raw  []byte
+		err  error
+	)
+	switch method {
+	case http.MethodGet:
+		resp, raw, err = get(client, url)
+	case http.MethodPut:
+		resp, raw, err = putJSON(client, url, body)
+	default:
+		resp, raw, err = postJSON(client, url, body)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(e.stderr, "medewictl: %v\n", err)
+		return 1
+	}
+	if resp.StatusCode != http.StatusOK {
+		var r struct {
+			Error string `json:"error"`
+		}
+		msg := fmt.Sprintf("%s: %s", resp.Status, bytes.TrimSpace(raw))
+		if json.Unmarshal(raw, &r) == nil && r.Error != "" {
+			msg = r.Error
+		}
+		_, _ = fmt.Fprintf(e.stderr, "medewictl: %s\n", msg)
+		return 1
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			_, _ = fmt.Fprintf(e.stderr, "medewictl: decode reply: %v\n", err)
+			return 1
+		}
+	}
+	return 0
+}
+
+// dateArg reads a date option: "none" clears (nil), otherwise a systime
+// timestamp ("2026-11-24", "today", "yesterday") reduced to its local day.
+func dateArg(s string, now time.Time) (*string, error) {
+	if s == "none" {
+		return nil, nil
+	}
+	t, err := systime.ParseTimestamp(s, now, time.Local)
+	if err != nil {
+		return nil, fmt.Errorf("bad date %q: want 2026-11-24, today, yesterday or none (%v)", s, err)
+	}
+	d := t.In(time.Local).Format(time.DateOnly)
+	return &d, nil
+}
+
+// idArg reads a positive record id.
+func idArg(s string) (int64, error) {
+	id, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || id < 1 {
+		return 0, fmt.Errorf("bad id %q: want a positive integer", s)
+	}
+	return id, nil
+}
+
+// recordCmd is the shared frame of an action: its flag set, the positional
+// arguments, and the client.
+type recordCmd struct {
+	cfg    *config
+	e      env
+	fs     *pflag.FlagSet
+	args   []string
+	client *http.Client
+	base   string
+}
+
+func usageErr(e env, format string, a ...any) int {
+	_, _ = fmt.Fprintf(e.stderr, "medewictl: "+format+"\n", a...)
+	return 2
+}
+
+// newAction starts a flag set for one action; line is its usage line.
+func newAction(cfg *config, e env, kind, action, line string) *recordCmd {
+	fs := pflag.NewFlagSet(kind+" "+action, pflag.ContinueOnError)
+	fs.SetOutput(e.stderr)
+	fs.Usage = func() {
+		_, _ = fmt.Fprintf(e.stderr, "usage: medewictl %s\n", line)
+		fs.PrintDefaults()
+	}
+	cfg.register(fs)
+	return &recordCmd{cfg: cfg, e: e, fs: fs}
+}
+
+// parse reads the flags (anywhere among the positionals). done is true when
+// the caller returns code; wantArgs is the number of positional arguments.
+func (c *recordCmd) parse(args []string, wantArgs int) (code int, done bool) {
+	if err := c.fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return 0, true
+		}
+		return usageErr(c.e, "%v", err), true
+	}
+	c.args = c.fs.Args()
+	if len(c.args) != wantArgs {
+		c.fs.Usage()
+		return 2, true
+	}
+	return 0, false
+}
+
+// connect makes the client; call it after all arguments are checked.
+func (c *recordCmd) connect() (code int, ok bool) {
+	client, err := c.cfg.client()
+	if err != nil {
+		return usageErr(c.e, "%v", err), false
+	}
+	c.client, c.base = client, strings.TrimRight(c.cfg.url, "/")
+	return 0, true
+}
+
+// recordMain dispatches the action after a record command's name. actions
+// maps an action to its function; a missing or unknown one is a usage error.
+func recordMain(kind string, cfg *config, args []string, e env, actions map[string]func(*config, []string, env) int) int {
+	if len(args) == 0 {
+		return usageErr(e, "%s needs an action: list, add, set or rename (see medewictl --help)", kind)
+	}
+	if args[0] == "-h" || args[0] == "--help" {
+		usage(e.stderr)
+		return 0
+	}
+	f, ok := actions[args[0]]
+	if !ok {
+		return usageErr(e, "%s: unknown action %q (see medewictl --help)", kind, args[0])
+	}
+	return f(cfg, args[1:], e)
+}
+
+// listAll reads the list at path into out.
+func (c *recordCmd) listAll(path string, out any) int {
+	return apiCall(c.e, c.client, http.MethodGet, c.base+path, nil, out)
+}
+
+// printList prints one line per record, or empty when there is none.
+func printList(e env, empty string, lines []string) int {
+	if len(lines) == 0 {
+		_, _ = fmt.Fprintln(e.stdout, empty)
+	}
+	for _, l := range lines {
+		_, _ = fmt.Fprintln(e.stdout, l)
+	}
+	return 0
+}
+
+// join puts the non-empty parts after one another, separated by sep.
+func join(sep string, parts ...string) string {
+	var kept []string
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, sep)
+}
+
+// --- roasters ---
+
+type roasterRec struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Location string `json:"location"`
+	Website  string `json:"website"`
+	Notes    string `json:"notes"`
+}
+
+// roasterBody is what POST and PUT take: the record without its id.
+type roasterBody struct {
+	Name     string `json:"name"`
+	Location string `json:"location"`
+	Website  string `json:"website"`
+	Notes    string `json:"notes"`
+}
+
+func (r roasterRec) line() string {
+	return fmt.Sprintf("#%d  %s", r.ID, join("  ", join(", ", r.Name, r.Location), r.Website))
+}
+
+func roasterMain(cfg *config, args []string, e env) int {
+	return recordMain("roaster", cfg, args, e, map[string]func(*config, []string, env) int{
+		"list": roasterList, "add": roasterAdd, "set": roasterSet,
+	})
+}
+
+func roasterList(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "roaster", "list", "roaster list")
+	if code, done := c.parse(args, 0); done {
+		return code
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var rs []roasterRec
+	if code := c.listAll("/api/roasters", &rs); code != 0 {
+		return code
+	}
+	var lines []string
+	for _, r := range rs {
+		lines = append(lines, r.line())
+	}
+	return printList(e, "no roasters", lines)
+}
+
+func roasterFlags(c *recordCmd, b *roasterBody) {
+	c.fs.StringVar(&b.Location, "location", "", "city")
+	c.fs.StringVar(&b.Website, "website", "", "web address")
+	c.fs.StringVar(&b.Notes, "notes", "", "free text")
+}
+
+func roasterAdd(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "roaster", "add", "roaster add NAME [--location CITY] [--website URL] [--notes TEXT]")
+	var b roasterBody
+	roasterFlags(c, &b)
+	if code, done := c.parse(args, 1); done {
+		return code
+	}
+	b.Name = c.args[0]
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var r roasterRec
+	if code := apiCall(e, c.client, http.MethodPost, c.base+"/api/roasters", b, &r); code != 0 {
+		return code
+	}
+	_, _ = fmt.Fprintln(e.stdout, r.line())
+	return 0
+}
+
+func roasterSet(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "roaster", "set", "roaster set ID [--name NAME] [--location CITY] [--website URL] [--notes TEXT]")
+	var b roasterBody
+	c.fs.StringVar(&b.Name, "name", "", "new name")
+	roasterFlags(c, &b)
+	if code, done := c.parse(args, 1); done {
+		return code
+	}
+	id, err := idArg(c.args[0])
+	if err != nil {
+		return usageErr(e, "%v", err)
+	}
+	if !anyChanged(c.fs, "name", "location", "website", "notes") {
+		return usageErr(e, "roaster set needs at least one of --name, --location, --website, --notes")
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var rs []roasterRec
+	if code := c.listAll("/api/roasters", &rs); code != 0 {
+		return code
+	}
+	var cur *roasterRec
+	for i := range rs {
+		if rs[i].ID == id {
+			cur = &rs[i]
+		}
+	}
+	if cur == nil {
+		_, _ = fmt.Fprintf(e.stderr, "medewictl: no roaster %d\n", id)
+		return 1
+	}
+	nb := roasterBody{cur.Name, cur.Location, cur.Website, cur.Notes}
+	if c.fs.Changed("name") {
+		nb.Name = b.Name
+	}
+	if c.fs.Changed("location") {
+		nb.Location = b.Location
+	}
+	if c.fs.Changed("website") {
+		nb.Website = b.Website
+	}
+	if c.fs.Changed("notes") {
+		nb.Notes = b.Notes
+	}
+	var r roasterRec
+	if code := apiCall(e, c.client, http.MethodPut, fmt.Sprintf("%s/api/roasters/%d", c.base, id), nb, &r); code != 0 {
+		return code
+	}
+	_, _ = fmt.Fprintln(e.stdout, r.line())
+	return 0
+}
+
+func anyChanged(fs *pflag.FlagSet, names ...string) bool {
+	for _, n := range names {
+		if fs.Changed(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// --- coffees ---
+
+type coffeeRec struct {
+	ID            int64   `json:"id"`
+	Name          string  `json:"name"`
+	RoasterID     *int64  `json:"roaster_id"`
+	RoasterName   string  `json:"roaster_name"`
+	RoastedOn     *string `json:"roasted_on"`
+	FirstFrozenOn *string `json:"first_frozen_on"`
+	AgeAtFreezing *int    `json:"age_at_freezing_days"`
+	Notes         string  `json:"notes"`
+}
+
+// coffeeBody is what POST and PUT take.
+type coffeeBody struct {
+	Name          string  `json:"name"`
+	RoasterID     *int64  `json:"roaster_id"`
+	RoastedOn     *string `json:"roasted_on"`
+	FirstFrozenOn *string `json:"first_frozen_on"`
+	Notes         string  `json:"notes"`
+}
+
+func (c coffeeRec) line() string {
+	name := c.Name
+	if c.RoasterName != "" {
+		name += " (" + c.RoasterName + ")"
+	}
+	var roasted, frozen string
+	if c.RoastedOn != nil {
+		roasted = "roasted " + *c.RoastedOn
+	}
+	if c.FirstFrozenOn != nil {
+		frozen = "frozen " + *c.FirstFrozenOn
+		if c.AgeAtFreezing != nil {
+			unit := "days"
+			if *c.AgeAtFreezing == 1 {
+				unit = "day"
+			}
+			frozen += fmt.Sprintf(" (%d %s old)", *c.AgeAtFreezing, unit)
+		}
+	}
+	return fmt.Sprintf("#%d  %s", c.ID, join("  ", name, join(", ", roasted, frozen)))
+}
+
+func coffeeMain(cfg *config, args []string, e env) int {
+	return recordMain("coffee", cfg, args, e, map[string]func(*config, []string, env) int{
+		"list": coffeeList, "add": coffeeAdd, "set": coffeeSet,
+	})
+}
+
+func coffeeList(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "coffee", "list", "coffee list")
+	if code, done := c.parse(args, 0); done {
+		return code
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var cs []coffeeRec
+	if code := c.listAll("/api/coffees", &cs); code != 0 {
+		return code
+	}
+	var lines []string
+	for _, r := range cs {
+		lines = append(lines, r.line())
+	}
+	return printList(e, "no coffees", lines)
+}
+
+// coffeeFlags registers the options add and set share; the strings are read
+// by coffeeFields once the flags are parsed.
+type coffeeFlags struct {
+	roaster, roasted, frozen string
+}
+
+func (f *coffeeFlags) register(fs *pflag.FlagSet, set bool) {
+	none := ""
+	if set {
+		none = "|none"
+	}
+	fs.StringVar(&f.roaster, "roaster", "", "roaster ID"+none)
+	fs.StringVar(&f.roasted, "roasted", "", "roast date, e.g. 2026-11-03 or today"+none)
+	fs.StringVar(&f.frozen, "frozen", "", "date first frozen"+none)
+}
+
+// apply puts the flags given into b. A bad value is a usage error naming
+// the flag.
+func (f *coffeeFlags) apply(fs *pflag.FlagSet, b *coffeeBody, now time.Time) error {
+	if fs.Changed("roaster") {
+		b.RoasterID = nil
+		if f.roaster != "none" {
+			id, err := idArg(f.roaster)
+			if err != nil {
+				return fmt.Errorf("--roaster: %w", err)
+			}
+			b.RoasterID = &id
+		}
+	}
+	for _, d := range []struct {
+		flag string
+		val  string
+		to   **string
+	}{{"roasted", f.roasted, &b.RoastedOn}, {"frozen", f.frozen, &b.FirstFrozenOn}} {
+		if !fs.Changed(d.flag) {
+			continue
+		}
+		v, err := dateArg(d.val, now)
+		if err != nil {
+			return fmt.Errorf("--%s: %w", d.flag, err)
+		}
+		*d.to = v
+	}
+	return nil
+}
+
+func coffeeAdd(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "coffee", "add", "coffee add NAME [--roaster ID] [--roasted DATE] [--frozen DATE] [--notes TEXT]")
+	var b coffeeBody
+	var f coffeeFlags
+	f.register(c.fs, false)
+	c.fs.StringVar(&b.Notes, "notes", "", "free text")
+	if code, done := c.parse(args, 1); done {
+		return code
+	}
+	b.Name = c.args[0]
+	if err := f.apply(c.fs, &b, e.now()); err != nil {
+		return usageErr(e, "%v", err)
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var r coffeeRec
+	if code := apiCall(e, c.client, http.MethodPost, c.base+"/api/coffees", b, &r); code != 0 {
+		return code
+	}
+	_, _ = fmt.Fprintln(e.stdout, r.line())
+	return 0
+}
+
+func coffeeSet(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "coffee", "set", "coffee set ID [--name NAME] [--roaster ID|none] [--roasted DATE|none] [--frozen DATE|none] [--notes TEXT]")
+	var name, notes string
+	var f coffeeFlags
+	c.fs.StringVar(&name, "name", "", "new name")
+	f.register(c.fs, true)
+	c.fs.StringVar(&notes, "notes", "", "free text")
+	if code, done := c.parse(args, 1); done {
+		return code
+	}
+	id, err := idArg(c.args[0])
+	if err != nil {
+		return usageErr(e, "%v", err)
+	}
+	if !anyChanged(c.fs, "name", "roaster", "roasted", "frozen", "notes") {
+		return usageErr(e, "coffee set needs at least one of --name, --roaster, --roasted, --frozen, --notes")
+	}
+	var b coffeeBody
+	if err := f.apply(c.fs, &b, e.now()); err != nil {
+		return usageErr(e, "%v", err)
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var cs []coffeeRec
+	if code := c.listAll("/api/coffees", &cs); code != 0 {
+		return code
+	}
+	var cur *coffeeRec
+	for i := range cs {
+		if cs[i].ID == id {
+			cur = &cs[i]
+		}
+	}
+	if cur == nil {
+		_, _ = fmt.Fprintf(e.stderr, "medewictl: no coffee %d\n", id)
+		return 1
+	}
+	nb := coffeeBody{cur.Name, cur.RoasterID, cur.RoastedOn, cur.FirstFrozenOn, cur.Notes}
+	if c.fs.Changed("name") {
+		nb.Name = name
+	}
+	if c.fs.Changed("roaster") {
+		nb.RoasterID = b.RoasterID
+	}
+	if c.fs.Changed("roasted") {
+		nb.RoastedOn = b.RoastedOn
+	}
+	if c.fs.Changed("frozen") {
+		nb.FirstFrozenOn = b.FirstFrozenOn
+	}
+	if c.fs.Changed("notes") {
+		nb.Notes = notes
+	}
+	var r coffeeRec
+	if code := apiCall(e, c.client, http.MethodPut, fmt.Sprintf("%s/api/coffees/%d", c.base, id), nb, &r); code != 0 {
+		return code
+	}
+	_, _ = fmt.Fprintln(e.stdout, r.line())
+	return 0
+}
+
+// --- drinks ---
+
+type drinkRec struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+func (d drinkRec) line() string { return fmt.Sprintf("#%d  %s", d.ID, d.Name) }
+
+func drinkMain(cfg *config, args []string, e env) int {
+	return recordMain("drink", cfg, args, e, map[string]func(*config, []string, env) int{
+		"list": drinkList, "add": drinkAdd, "rename": drinkRename,
+	})
+}
+
+func drinkList(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "drink", "list", "drink list")
+	if code, done := c.parse(args, 0); done {
+		return code
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var ds []drinkRec
+	if code := c.listAll("/api/drinks", &ds); code != 0 {
+		return code
+	}
+	var lines []string
+	for _, d := range ds {
+		lines = append(lines, d.line())
+	}
+	return printList(e, "no drinks", lines)
+}
+
+func drinkAdd(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "drink", "add", "drink add NAME")
+	if code, done := c.parse(args, 1); done {
+		return code
+	}
+	return c.saveDrink(http.MethodPost, "/api/drinks", c.args[0])
+}
+
+func drinkRename(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "drink", "rename", "drink rename ID NAME")
+	if code, done := c.parse(args, 2); done {
+		return code
+	}
+	id, err := idArg(c.args[0])
+	if err != nil {
+		return usageErr(e, "%v", err)
+	}
+	return c.saveDrink(http.MethodPut, fmt.Sprintf("/api/drinks/%d", id), c.args[1])
+}
+
+func (c *recordCmd) saveDrink(method, path, name string) int {
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var d drinkRec
+	if code := apiCall(c.e, c.client, method, c.base+path, map[string]string{"name": name}, &d); code != 0 {
+		return code
+	}
+	_, _ = fmt.Fprintln(c.e.stdout, d.line())
+	return 0
+}
