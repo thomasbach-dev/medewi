@@ -33,19 +33,20 @@ type tChange struct {
 }
 
 type tApply struct {
-	ID       string     `json:"id"`
-	State    string     `json:"state"`
-	Action   string     `json:"action"`
-	Firmware string     `json:"firmware"`
-	Changes  []tChange  `json:"changes"`
-	Power    string     `json:"power"`
-	Blind    bool       `json:"blind"`
-	Expires  *time.Time `json:"expires"`
-	Steps    []tStep    `json:"steps"`
-	Result   string     `json:"result"`
-	Message  string     `json:"message"`
-	Findings []string   `json:"findings"`
-	Advice   string     `json:"advice"`
+	ID        string     `json:"id"`
+	State     string     `json:"state"`
+	Action    string     `json:"action"`
+	Firmware  string     `json:"firmware"`
+	Changes   []tChange  `json:"changes"`
+	Power     string     `json:"power"`
+	Blind     bool       `json:"blind"`
+	Expires   *time.Time `json:"expires"`
+	Steps     []tStep    `json:"steps"`
+	Result    string     `json:"result"`
+	Message   string     `json:"message"`
+	Findings  []string   `json:"findings"`
+	Advice    string     `json:"advice"`
+	FirstOpen string     `json:"first_open"`
 }
 
 func testPlan() tApply {
@@ -892,6 +893,30 @@ func TestApplyOutFromEnv(t *testing.T) {
 	}
 	if n := dirNames(t, dir); len(n) != 2 {
 		t.Errorf("status wrote: %v", n)
+	}
+}
+
+// --status names the first reason an apply was open, once a retry that
+// sent nothing has replaced the result.
+func TestApplyStatusFirstOpen(t *testing.T) {
+	cut := "partly written: the transfer was cut after block 40 of 91"
+	notSent := "retry not sent: the machine did not go idle; the apply is still open"
+	f, srv := newFake(t)
+	open := record("open", notSent, notSent, "session ended, entering the bootloader", cut, "retry: sending the new image again; it was open: "+cut)
+	open.Action, open.FirstOpen = "retry", cut
+	f.polls = []any{open}
+	code, stdout, _ := execApply(t, srv, nil, "apply", "--status")
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	inOrder(t, stdout, notSent+"\n", "first open because: "+cut+"\n", "is open.")
+
+	// The first time open, the reason is the message: no second line.
+	first := record("open", cut, cut, "session ended, entering the bootloader")
+	first.FirstOpen = cut
+	f.polls = []any{first}
+	if _, stdout, _ := execApply(t, srv, nil, "apply", "--status"); strings.Contains(stdout, "first open because") {
+		t.Errorf("first open, but the extra line:\n%s", stdout)
 	}
 }
 

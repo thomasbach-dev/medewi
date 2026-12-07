@@ -34,10 +34,11 @@ type planWire struct {
 		At   time.Time `json:"at"`
 		Text string    `json:"text"`
 	} `json:"steps"`
-	Result   string   `json:"result"`
-	Message  string   `json:"message"`
-	Findings []string `json:"findings"`
-	Advice   string   `json:"advice"`
+	Result    string   `json:"result"`
+	Message   string   `json:"message"`
+	Findings  []string `json:"findings"`
+	Advice    string   `json:"advice"`
+	FirstOpen string   `json:"first_open"`
 }
 
 // applyAPI is a daemon on the apply sim with its handler.
@@ -257,6 +258,9 @@ func TestAPIApplyOpen(t *testing.T) {
 	got := decode[planWire](t, rec)
 	if rec.Code != 200 || got.State != "open" || got.ID != o.id || got.Advice != "" && got.Advice != "rollback" {
 		t.Errorf("open: code %d, %+v", rec.Code, got)
+	}
+	if got.FirstOpen == "" || got.FirstOpen != got.Result {
+		t.Errorf("first_open %q, want the result %q", got.FirstOpen, got.Result)
 	}
 	if rec := apiDo(t, h, "POST", "/api/apply/plan", `{}`); rec.Code != 409 {
 		t.Errorf("plan while open: code %d, want 409", rec.Code)

@@ -440,7 +440,7 @@ All on the existing mTLS listener.
 | `POST /api/apply/{id}/retry` | open apply: sends the new image again |
 | `POST /api/apply/{id}/rollback` | open apply: sends the old image |
 | `POST /api/apply/close` | open apply: closes it |
-| `GET /api/apply` | the current or last apply: id, state, changes, the steps so far with times, the result, the findings |
+| `GET /api/apply` | the current or last apply: id, state, changes, the steps so far with times, the result, the findings, the first reason it was open (`first_open`, kept through retries and rollbacks; issue #110) |
 | `GET /api/apply/{id}/backup/mcu`, `…/mcm` | the plan's two dumps, in the form of `/api/backup/…` |
 
 `GET /api/status` gains the apply's state and one line of result, so
@@ -520,7 +520,8 @@ image may be stored whole`. A machine that does not come back reads
   line. If the client goes away, the apply runs on; `--status` shows
   the record later.
 - `--status` prints the record and, for an open apply, the three
-  commands.
+  commands. Once a retry or rollback has replaced the result, it also
+  prints `first open because: ...`, the first reason the apply was open.
 - Exit codes: 0 applied and verified (also "applied; the settings
   were not checked", with a warning on stderr; also a verified
   rollback; also `--close`, `--status`, `--dry-run`), 1 everything

@@ -235,6 +235,9 @@ func (d *Daemon) loadApply(ctx context.Context) (*applyRun, error) {
 	}
 	e := &applyEntry{Apply: doc.Apply, sets: doc.Sets, mcu: doc.MCu, mcm: doc.MCm, old: rec.OldImage, img: rec.NewImage}
 	e.State = ApplyState(rec.State)
+	if e.State == ApplyOpen && e.FirstOpen == "" {
+		e.FirstOpen = e.Result // a record from before FirstOpen
+	}
 	d.ap.mu.Lock()
 	d.ap.rec = e
 	d.ap.mu.Unlock()

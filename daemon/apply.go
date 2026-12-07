@@ -63,6 +63,11 @@ type Apply struct {
 	Message  string   // one line for people
 	Findings []string // MCu findings
 	Advice   string   // open: "rollback" after a refused transfer, else ""
+	// FirstOpen is the result of the first time the apply went open, its
+	// first reason; a retry or rollback keeps it. "" while it never was
+	// open. A record stored before this field takes its result here when
+	// it is read open.
+	FirstOpen string
 }
 
 // The results of a closed apply.

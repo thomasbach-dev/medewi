@@ -38,6 +38,8 @@ type applyRec struct {
 	Message  string        `json:"message"`
 	Findings []string      `json:"findings"`
 	Advice   string        `json:"advice"`
+	// FirstOpen is the first reason the apply was open; "" if never.
+	FirstOpen string `json:"first_open"`
 }
 
 type applyChange struct {
@@ -638,6 +640,9 @@ func (c *applyClient) status(dir string) int {
 			fmt.Fprintf(&b, "%s %s\n", s.At.Local().Format(time.TimeOnly), s.Text)
 		}
 		b.WriteString(messageLine(*a))
+		if a.FirstOpen != "" && a.FirstOpen != a.Message {
+			b.WriteString("first open because: " + a.FirstOpen + "\n")
+		}
 		for _, f := range a.Findings {
 			b.WriteString("finding: " + f + "\n")
 		}

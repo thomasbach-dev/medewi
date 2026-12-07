@@ -570,7 +570,11 @@ verified` after a retry, `rolled back and verified` after a rollback (a
 rollback does not read `MCu`). Anything else leaves the apply open
 again, with the same id. If a retry or rollback sends nothing (for
 example, the machine did not go idle), the apply stays open as it was:
-`retry not sent: ...; the apply is still open`.
+`retry not sent: ...; the apply is still open`. From then on
+`medewictl apply --status` adds the line `first open because: ...`:
+the reason the apply was open in the first place (a cut transfer, a
+refused image, ...). Choose between retry and rollback by that reason,
+as above.
 
 A retry or rollback is refused while a brew is open, a program shows,
 or medewid is released or not connected. Right after medewid connects

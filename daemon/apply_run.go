@@ -702,6 +702,9 @@ func (d *Daemon) endEntry(e *applyEntry, state ApplyState, result, message strin
 		if state == ApplyClosed {
 			x.Advice = "" // advice is for an open apply
 		}
+		if state == ApplyOpen && x.FirstOpen == "" {
+			x.FirstOpen = result
+		}
 		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: message})
 	})
 }
