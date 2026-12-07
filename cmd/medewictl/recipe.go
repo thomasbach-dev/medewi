@@ -25,6 +25,8 @@ type versionRec struct {
 
 type recipeRec struct {
 	ID         int64      `json:"id"`
+	BatchID    int64      `json:"batch_id"`
+	Finished   bool       `json:"batch_finished"`
 	CoffeeName string     `json:"coffee_name"`
 	DrinkName  string     `json:"drink_name"`
 	GramsIn    *float64   `json:"grams_in"`
@@ -89,8 +91,12 @@ func (r recipeRec) lines() string {
 	if r.DosesLeft != nil {
 		left = strconv.Itoa(*r.DosesLeft)
 	}
-	return fmt.Sprintf("#%d  %s / %s   %s\n    %s\n    doses left: %s\n",
-		r.ID, r.CoffeeName, r.DrinkName, join("  ", in, "grind "+r.Current.Grind),
+	batch := fmt.Sprintf("batch #%d", r.BatchID)
+	if r.Finished {
+		batch += ", finished"
+	}
+	return fmt.Sprintf("#%d  %s / %s  (%s)   %s\n    %s\n    doses left: %s\n",
+		r.ID, r.CoffeeName, r.DrinkName, batch, join("  ", in, "grind "+r.Current.Grind),
 		r.Current.settings(false, ratio), left)
 }
 
@@ -176,7 +182,7 @@ func mlArg(s string, allowNone bool) (*float64, error) {
 func recipeAdd(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "recipe", "add",
 		"recipe add --batch ID --drink ID --temp C --grind TEXT --out G [--dose NAME] [--dose-ml ML] [--note TEXT]")
-	batch := c.fs.Int64("batch", 0, "the batch (bag of beans)")
+	batch := c.fs.Int64("batch", 0, "the batch (one portioning of a coffee)")
 	drink := c.fs.Int64("drink", 0, "the drink")
 	temp := c.fs.Float64("temp", 0, "brew temperature in °C")
 	grind := c.fs.String("grind", "", "grinder setting")

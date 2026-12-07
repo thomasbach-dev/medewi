@@ -117,7 +117,7 @@ func TestBatchFinishReopen(t *testing.T) {
 	srv.reply = batchFinished
 	for _, a := range []string{"finish", "reopen"} {
 		code, out, errs := execAt(t, srv, "batch", a, "2")
-		if code != 0 || out != "#2  dark roast B  opened 2026-10-02  18.0 g in  finished 2026-11-30\n" {
+		if code != 0 || out != "#2  dark roast B  opened 2026-10-02  18.0 g in  finished "+localDay(t, "2026-11-30T12:00:00Z")+"\n" {
 			t.Errorf("%s: exit %d, %q, %s", a, code, out, errs)
 		}
 		if r := srv.seen(); r[len(r)-1].method != "POST" || r[len(r)-1].path != "/api/batches/2/"+a {
@@ -131,7 +131,7 @@ func TestBatchList(t *testing.T) {
 	code, out, errs := execAt(t, srv, "batch", "list", "--all")
 	want := "#3  medium roast A  opened 2026-11-20  18.0 g in, 18 g VST  frozen 2026-11-24  doses left: 14 (16 frozen, -2 corrected)\n" +
 		"#4  dark roast B  opened 2026-12-05  not portioned\n" +
-		"#2  dark roast B  opened 2026-10-02  18.0 g in  finished 2026-11-30\n"
+		"#2  dark roast B  opened 2026-10-02  18.0 g in  finished " + localDay(t, "2026-11-30T12:00:00Z") + "\n"
 	if code != 0 || out != want {
 		t.Errorf("exit %d, %s, stdout:\n%s", code, errs, out)
 	}
@@ -150,4 +150,14 @@ func TestBatchList(t *testing.T) {
 	if code, _, errs := execAt(t, srv, "batch"); code != 2 || !strings.Contains(errs, "correct, finish, list, open, portion, reopen, set") {
 		t.Errorf("no action: exit %d, %q", code, errs)
 	}
+}
+
+// localDay is the day of a UTC time as the test machine's zone shows it.
+func localDay(t *testing.T, utc string) string {
+	t.Helper()
+	ts, err := time.Parse(time.RFC3339, utc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ts.In(time.Local).Format(time.DateOnly)
 }

@@ -236,8 +236,16 @@ type roasterBody struct {
 	Notes    string `json:"notes"`
 }
 
+// notesLine is a record's notes as an indented second line, "" when empty.
+func notesLine(notes string) string {
+	if notes == "" {
+		return ""
+	}
+	return "\n    " + notes
+}
+
 func (r roasterRec) line() string {
-	return fmt.Sprintf("#%d  %s", r.ID, join("  ", join(", ", r.Name, r.Location), r.Website))
+	return fmt.Sprintf("#%d  %s", r.ID, join("  ", join(", ", r.Name, r.Location), r.Website)) + notesLine(r.Notes)
 }
 
 func roasterMain(cfg *config, args []string, e env) int {
@@ -387,7 +395,7 @@ func (c coffeeRec) line() string {
 			frozen += fmt.Sprintf(" (%d %s old)", *c.AgeAtFreezing, unit)
 		}
 	}
-	return fmt.Sprintf("#%d  %s", c.ID, join("  ", name, join(", ", roasted, frozen)))
+	return fmt.Sprintf("#%d  %s", c.ID, join("  ", name, join(", ", roasted, frozen))) + notesLine(c.Notes)
 }
 
 func coffeeMain(cfg *config, args []string, e env) int {

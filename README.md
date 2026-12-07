@@ -251,7 +251,8 @@ medewictl recipe set 1 --grind 2.2 --note "a bit sour"      # adds a version
 ```
 
 The inventory and the recipes are records: medewi stores them and shows the
-doses left per batch, but does not load a recipe onto the machine
+doses left per batch (shots do not count them down yet; that comes with
+linking shots to recipes), but does not load a recipe onto the machine
 ([decision 0010](docs/decisions/0010-recipe-data-model.md)).
 
 `release` makes medewid give up the machine until the given time (it

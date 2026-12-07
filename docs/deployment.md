@@ -543,16 +543,22 @@ Then move the file away and start medewid again: it creates a new, empty databas
 
 What to do:
 
-1. Stop medewid.
-2. With the old medewid version still installed, run
-   `medewictl apply --status`. If an apply is open, retry, roll back
+1. With the old medewid still running, run `medewictl apply --status`
+   (it asks the running daemon). If an apply is open, retry, roll back
    or close it before you go on.
+2. Stop medewid.
 3. Move the database file away, for example to
    `/var/lib/medewid/medewi.db.old`. Keep it if you want the old brews.
-4. Start medewid with the new version. It creates a new, empty
-   database.
+4. Upgrade, then start medewid. It creates a new, empty database.
 
-Going back to the old version needs the moved file.
+If the upgrade happened first and medewid stops with the message above,
+go back to the previous version (NixOS: the previous generation), run
+`medewictl apply --status` against it, close any open apply, and then
+move the file away and upgrade again as in steps 2 to 4.
+
+Going back to the old version needs the moved file. Before you go back
+to an older medewid, move the new database file away: it holds the
+recipes, and the old version would change it.
 
 ## Brew notes
 

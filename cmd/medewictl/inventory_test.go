@@ -115,7 +115,7 @@ func TestCoffeeSetKeepsOtherFields(t *testing.T) {
 			t.Errorf("%s = %v, want %v", k, m[k], v)
 		}
 	}
-	if want := "#2  medium roast A (Roaster One)  roasted 2026-11-03, frozen 2026-11-25 (22 days old)\n"; out != want {
+	if want := "#2  medium roast A (Roaster One)  roasted 2026-11-03, frozen 2026-11-25 (22 days old)\n    fruity\n"; out != want {
 		t.Errorf("stdout %q, want %q", out, want)
 	}
 
@@ -176,7 +176,7 @@ func TestListsAndErrors(t *testing.T) {
 	if _, out, _ := exec(t, srv.Server, "roaster", "list"); out != "#1  Roaster One, Sampletown  https://roaster.example\n" {
 		t.Errorf("roaster list %q", out)
 	}
-	if _, out, _ := exec(t, srv.Server, "coffee", "list"); out != "#2  medium roast A (Roaster One)  roasted 2026-11-03, frozen 2026-11-24 (21 days old)\n" {
+	if _, out, _ := exec(t, srv.Server, "coffee", "list"); out != "#2  medium roast A (Roaster One)  roasted 2026-11-03, frozen 2026-11-24 (21 days old)\n    fruity\n" {
 		t.Errorf("coffee list %q", out)
 	}
 
@@ -204,5 +204,16 @@ func TestDrinkRename(t *testing.T) {
 	r, _ := srv.lastWrite(t)
 	if code != 0 || out != "#1  ristretto\n" || r.method != "PUT" || r.path != "/api/drinks/1" || r.body != `{"name":"ristretto"}` {
 		t.Errorf("exit %d, out %q, request %+v", code, out, r)
+	}
+}
+
+func TestRoasterNotesShown(t *testing.T) {
+	srv := newInvServer(t, map[string]string{
+		"/api/roasters": `[{"id":1,"name":"Roaster One","location":"Sampletown","website":"","notes":"closed on Mondays"},` +
+			`{"id":2,"name":"Roaster Two","location":"","website":"","notes":""}]`,
+	})
+	_, out, _ := exec(t, srv.Server, "roaster", "list")
+	if want := "#1  Roaster One, Sampletown\n    closed on Mondays\n#2  Roaster Two\n"; out != want {
+		t.Errorf("roaster list %q, want %q", out, want)
 	}
 }

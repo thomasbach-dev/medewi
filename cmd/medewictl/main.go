@@ -93,9 +93,9 @@ func usage(w io.Writer) {
   batch portion ID --grams-in G --basket TEXT --doses N [--frozen DATE]
   batch set ID [--opened DATE] [--grams-in G] [--basket TEXT] [--doses N]
                [--frozen DATE]
-  batch correct ID --by N    add N (may be negative) to the correction
+  batch correct ID --by=N    add N (may be negative) to the correction
   batch finish ID
-  batch reopen ID            a batch is one bag of beans; --opened and
+  batch reopen ID            a batch is one portioning of a coffee; --opened and
                              --frozen take a DATE too
   recipe [list] [--all]
   recipe add --batch ID --drink ID --temp C --grind TEXT --out G

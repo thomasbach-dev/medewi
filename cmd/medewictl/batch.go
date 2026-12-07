@@ -140,7 +140,7 @@ func (c *recordCmd) postBatch(path string, body any) int {
 
 func batchOpen(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "batch", "open", "batch open COFFEE_ID [--opened DATE]")
-	opened := c.fs.String("opened", "today", "day the bag was opened")
+	opened := c.fs.String("opened", "today", "day the batch was opened")
 	if code, done := c.parse(args, 1); done {
 		return code
 	}
@@ -210,7 +210,7 @@ func (c *recordCmd) putBatch(id int64, change func(*batchBody)) int {
 
 func batchSet(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "batch", "set", "batch set ID [--opened DATE] [--grams-in G] [--basket TEXT] [--doses N] [--frozen DATE]")
-	opened := c.fs.String("opened", "", "day the bag was opened")
+	opened := c.fs.String("opened", "", "day the batch was opened")
 	grams := c.fs.Float64("grams-in", 0, "grams of beans in each dose")
 	basket := c.fs.String("basket", "", "the basket")
 	doses := c.fs.Int("doses", 0, "number of doses frozen")

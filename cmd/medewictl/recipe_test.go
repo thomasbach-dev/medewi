@@ -13,7 +13,7 @@ const (
 		`"target_out_g":45,"dose":"Dbl Espresso","dose_volume_ml":62,"note":"first try"}`
 	recipeOne = recipeOneBody + `}`
 	recipeTwo = `{"id":2,"batch_id":4,"drink_id":2,"coffee_name":"dark roast B","drink_name":"espresso",` +
-		`"grams_in":null,"doses_left":null,"batch_finished":false,"created_at":"2026-12-05T07:02:00Z","ratio":null,` +
+		`"grams_in":null,"doses_left":null,"batch_finished":true,"created_at":"2026-12-05T07:02:00Z","ratio":null,` +
 		`"current":{"id":3,"seq":1,"created_at":"2026-12-05T07:02:00Z","temperature_c":89,"grind":"1.9",` +
 		`"target_out_g":32,"dose":"Espresso","dose_volume_ml":41,"note":""}}`
 	recipeOneShow = recipeOneBody + `,"versions":[` +
@@ -23,7 +23,7 @@ const (
 		`"dose":"Dbl Espresso","dose_volume_ml":62,"note":"a bit sour"}]}`
 )
 
-const recipeOneLines = "#1  medium roast A / cappuccino   18.0 g in  grind 2.4\n" +
+const recipeOneLines = "#1  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4\n" +
 	"    92.0 °C, 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
 	"    doses left: 14\n"
 
@@ -108,7 +108,7 @@ func TestRecipeListAndShow(t *testing.T) {
 		"/api/recipes/1": recipeOneShow,
 	})
 	want := recipeOneLines +
-		"#2  dark roast B / espresso   grind 1.9\n" +
+		"#2  dark roast B / espresso  (batch #4, finished)   grind 1.9\n" +
 		"    89.0 °C, 32 g out, Espresso 41 ml\n" +
 		"    doses left: not portioned\n"
 	for _, args := range [][]string{{"recipe"}, {"recipe", "list"}, {"recipe", "--all"}} {

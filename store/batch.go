@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Batch is one row of the batches table: a bag of one coffee, opened on a
-// day and later portioned into frozen doses.
+// Batch is one row of the batches table: one portioning of a coffee (the coffee
+// is the bag), opened on a day and later portioned into frozen doses.
 type Batch struct {
 	ID          int64
 	CoffeeID    int64
