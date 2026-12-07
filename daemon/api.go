@@ -46,6 +46,7 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/backup/mcu", func(w http.ResponseWriter, r *http.Request) { a.backup(w, r, d.DumpMCu) })
 	mux.HandleFunc("GET /api/backup/mcm", func(w http.ResponseWriter, r *http.Request) { a.backup(w, r, d.DumpMCm) })
 	a.applyRoutes(mux)
+	a.inventoryRoutes(mux)
 	if metrics != nil {
 		mux.Handle("GET /metrics", metrics)
 	}

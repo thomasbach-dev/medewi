@@ -15,3 +15,4 @@ new record that supersedes it, not by editing history.
 | [0007](0007-settings-write-mechanisms.md) | Write paths to explore: serial menu and EEPROM restore |
 | [0008](0008-manual-restore-probe.md) | A person may restore a fresh backup by the vendor procedure |
 | [0009](0009-bootloader-access.md) | medewi may restore an EEPROM image through the bootloader |
+| [0010](0010-recipe-data-model.md) | The recipe data model: a recipe per batch and drink, in versions |

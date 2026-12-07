@@ -49,6 +49,11 @@ setting, dose in, temperature, pressure profile, target volume out.
 Adjusting it right after tasting *is* the logging gesture; the edit history
 *is* the dial-in journal.
 
+Status: the store holds recipes per batch and drink, in versions, and
+`medewictl recipe` adds and shows them. Profiles, linking shots to a
+version and loading a recipe onto the machine are still to come
+([decision 0010](decisions/0010-recipe-data-model.md)).
+
 ## UC4: Dialing in a new coffee
 
 A trajectory, not a session: every shot is a real drink; after tasting, one
@@ -103,6 +108,12 @@ beans are portioned into single frozen doses, the inventory unit is the
 dose. A "current coffee" is selected once; every shot links to it and
 consumes a dose, so "how much is left" is an exact count, not an estimate.
 First slice of the recipe schema behind UC2/UC3.
+
+Status: roasters, coffees and batches exist, with `medewictl roaster`,
+`coffee` and `batch`. A batch is one portioning of a coffee, with its
+grams in, basket and frozen doses; the list shows the doses left. A
+shot does not consume a dose yet: that comes with linking shots to
+recipes.
 
 ## UC11: Machine settings visibility
 

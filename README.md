@@ -241,7 +241,19 @@ medewictl reclaim                   # take it back early
 medewictl apply --set 'PID 1/Eco=79'        # change a setting: plan, backup, question, restore, read-back
 medewictl apply --status                    # the current or last apply
 medewictl --insecure --url http://127.0.0.1:8080 status
+medewictl roaster add "Roaster One" --location Sampletown   # inventory: roaster list|add|set
+medewictl coffee add "medium roast A" --roaster 1 --roasted 2026-11-20   # coffee list|add|set
+medewictl drink add cappuccino                              # drink list|add|rename
+medewictl batch open 1                                      # batch list|open|portion|set|correct|finish|reopen
+medewictl batch portion 1 --grams-in 18 --basket "18 g basket" --doses 16
+medewictl recipe add --batch 1 --drink 1 --temp 92 --grind 2.4 --out 45   # recipe list|add|set|show
+medewictl recipe set 1 --grind 2.2 --note "a bit sour"      # adds a version
 ```
+
+The inventory and the recipes are records: medewi stores them and shows the
+doses left per batch (shots do not count them down yet; that comes with
+linking shots to recipes), but does not load a recipe onto the machine
+([decision 0010](docs/decisions/0010-recipe-data-model.md)).
 
 `release` makes medewid give up the machine until the given time (it
 returns once the connection is closed, so `medewictl release && levacap …`
