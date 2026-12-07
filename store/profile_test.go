@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -181,5 +182,53 @@ func TestProfileLineage(t *testing.T) {
 	}
 	if p, _ := s.Profile(a); p.MadeFromID != nil || p.Name != "TEST A" {
 		t.Errorf("refused update changed the profile: %+v", p)
+	}
+}
+
+func TestProfileInUse(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	a, _ := ensure(t, s, profileFields, "TEST A", profileAt)
+	if r, sl, err := s.ProfileInUse(a); err != nil || r != 0 || len(sl) != 0 {
+		t.Fatalf("no read: %d, %v, %v", r, sl, err)
+	}
+	m := testMachine()
+	m.Slots[2] = m.Slots[0]
+	read, _, newP, err := s.AddMachineRead(m, "3.2", "medewictl", readAt)
+	if err != nil || len(newP) != 2 {
+		t.Fatalf("read %+v, %v, %v", read, newP, err)
+	}
+	id := *read.Slots[0].ProfileID
+	if r, sl, err := s.ProfileInUse(id); err != nil || r != 0 || len(sl) != 2 || sl[0] != 1 || sl[1] != 3 {
+		t.Fatalf("slots: %d, %v, %v", r, sl, err)
+	}
+	cid, err := s.AddCoffee(ctx, Coffee{Name: "medium roast A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	did, err := s.AddDrink(ctx, "Espresso")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bid, err := s.AddBatch(ctx, cid, "2026-12-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rid, err := s.AddRecipe(ctx, bid, did, RecipeVersion{TemperatureC: 92, Grind: "2", TargetOutG: 40}, readAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO recipe_versions (recipe_id, seq, created_at, temperature_c, grind, target_out_g, profile_id)
+		VALUES (?, 2, ?, 92, '2', 40, ?)`, rid, ts(readAt), id); err != nil {
+		t.Fatal(err)
+	}
+	if r, _, err := s.ProfileInUse(id); err != nil || r != rid {
+		t.Fatalf("recipe = %d, %v, want %d", r, err, rid)
+	}
+	if err := s.FinishBatch(ctx, bid, readAt); err != nil {
+		t.Fatal(err)
+	}
+	if r, _, err := s.ProfileInUse(id); err != nil || r != 0 {
+		t.Fatalf("finished batch: recipe = %d, %v", r, err)
 	}
 }

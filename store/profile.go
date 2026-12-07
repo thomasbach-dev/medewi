@@ -199,3 +199,30 @@ func lineage(tx *sql.Tx, id int64) ([]Profile, error) {
 	}
 	return out, nil
 }
+
+// ProfileInUse says where a profile is in use. recipeID is the lowest id of
+// a recipe of an unfinished batch whose current version names the profile,
+// or 0. slots are the slots of the last machine read that hold it.
+func (s *Store) ProfileInUse(id int64) (recipeID int64, slots []int, err error) {
+	err = s.db.QueryRow(`SELECT COALESCE(MIN(r.id), 0) FROM recipes r
+		JOIN batches b ON b.id = r.batch_id AND b.finished_at IS NULL
+		JOIN recipe_versions v ON v.recipe_id = r.id
+			AND v.seq = (SELECT MAX(seq) FROM recipe_versions WHERE recipe_id = r.id)
+		WHERE v.profile_id = ?`, id).Scan(&recipeID)
+	if err != nil {
+		return 0, nil, err
+	}
+	last, err := s.LastMachineRead()
+	if errors.Is(err, ErrNotFound) {
+		return recipeID, nil, nil
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	for _, sl := range last.Slots {
+		if sl.ProfileID != nil && *sl.ProfileID == id {
+			slots = append(slots, sl.Slot)
+		}
+	}
+	return recipeID, slots, nil
+}

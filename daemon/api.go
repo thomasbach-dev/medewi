@@ -47,6 +47,7 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/backup/mcm", a.backupMCm)
 	a.applyRoutes(mux)
 	a.machineRoutes(mux)
+	a.profileRoutes(mux)
 	a.inventoryRoutes(mux)
 	if metrics != nil {
 		mux.Handle("GET /metrics", metrics)
