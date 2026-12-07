@@ -306,7 +306,7 @@ backup and list it:
 ```sh
 D=private/backups
 medewictl backup --out "$D"
-levabak show --path 'Eco/' "$D"      # the settings of one menu, with their paths
+levabak show --path 'PID 1/' "$D"    # the settings of one menu, with their paths
 ```
 
 Some names appear in more than one menu; the unit tells them apart
@@ -328,12 +328,12 @@ Some names appear in more than one menu; the unit tells them apart
 
 ### 1. The plan and the question
 
-The barista runs it at a terminal. The example is made up; the real
-paths are those of `levabak show`.
+The barista runs it at a terminal. The paths are those of `levabak
+show`.
 
 ```sh
 D=private/backups
-medewictl apply --out "$D" --set 'Eco/Setpoint=79'
+medewictl apply --out "$D" --set 'PID 1/Eco=79'
 ```
 
 Give `--set` once per setting; all of them go in one restore. Or give a
@@ -342,7 +342,7 @@ file with `--json FILE` in place of `--set` (`-` reads standard input):
 ```sh
 D=private/backups
 F=private/settings.json
-printf '%s\n' '{"Eco/Setpoint": "79"}' > "$F"
+printf '%s\n' '{"PID 1/Eco": "79"}' > "$F"
 medewictl apply --out "$D" --json "$F"
 ```
 
@@ -359,7 +359,7 @@ the terminal:
 
 ```
 plan k3f9x2 (firmware 3.2), good until 14:42:10 (15 min)
-  Eco/Setpoint   77 °C -> 79 °C
+  PID 1/Eco   77.0° -> 79.0°
 pre-apply backup (the settings as they are now): private/backups/2026-12-04T132710Z_3.2_pre-apply-k3f9x2.{mcu.txt,mcm.hex}
 This resets the controller. The machine is away for about a minute
 and comes back as after a power-on: it heats, and cold mode is lost.
@@ -391,7 +391,7 @@ sent 91 blocks
 machine is back
 power: back to eco
 MCm: identical to the image sent
-MCu: Eco/Setpoint shows 79 °C; nothing else changed
+MCu: PID 1/Eco shows 79.0°; nothing else changed
 applied and verified
 ```
 
@@ -458,9 +458,7 @@ by itself:
 
 The same holds for `--retry ID` and `--rollback ID`: each is a new
 reset and needs its own yes. `--close` resets nothing, but an agent runs
-it only when the barista says so. Until the first apply on the machine
-is recorded in `docs/machine-behaviour.md`, an agent does not use
-`--yes` against the machine: the barista types `apply` at the terminal.
+it only when the barista says so.
 
 ### An apply is open
 
@@ -493,7 +491,7 @@ medewictl apply --status
 
 ```
 apply k3f9x2 (firmware 3.2): open, apply
-  Eco/Setpoint   77 °C -> 79 °C
+  PID 1/Eco   77.0° -> 79.0°
 13:27:41 session ended, entering the bootloader
 13:28:02 partly written: the transfer was cut after block 40 of 91
 The apply k3f9x2 is open. The machine may show wrong settings.

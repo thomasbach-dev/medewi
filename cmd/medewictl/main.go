@@ -76,13 +76,13 @@ func usage(w io.Writer) {
                              save its pre-apply backup: the settings from
                              before the apply, not a new read of the machine
 
-  e.g. medewictl apply --out ~/backups --set 'Eco/Setpoint=79'
-       medewictl apply --dry-run --set 'Eco/Setpoint=79'
+  e.g. medewictl apply --out ~/backups --set 'PID 1/Eco=79'
+       medewictl apply --dry-run --set 'PID 1/Eco=79'
 
   PATH is a setting's path as levabak show prints it. Take a backup
   and list it:
        medewictl backup --out DIR
-       levabak show --path 'Eco/' DIR      # the settings of one menu, with their paths
+       levabak show --path 'PID 1/' DIR    # the settings of one menu, with their paths
   Some names appear in more than one menu; the unit tells them apart
   (minutes, degrees).
   VALUE is a number as levabak show prints it; the unit may be left out

@@ -52,7 +52,7 @@ func testPlan() tApply {
 	exp := time.Date(2026, 12, 4, 13, 42, 10, 0, time.UTC)
 	return tApply{
 		ID: testID, State: "planned", Firmware: "3.2",
-		Changes:  []tChange{{Path: "Eco/Setpoint", Old: "77 °C", New: "79 °C"}},
+		Changes:  []tChange{{Path: "PID 1/Eco", Old: "77.0°", New: "79.0°"}},
 		Power:    "eco",
 		Expires:  &exp,
 		Steps:    []tStep{},
@@ -80,7 +80,7 @@ var goodSteps = []string{
 	"machine is back",
 	"power: back to eco",
 	"MCm: identical to the image sent",
-	"MCu: Eco/Setpoint shows 79 °C; nothing else changed",
+	"MCu: PID 1/Eco shows 79.0°; nothing else changed",
 }
 
 // goodPolls is a run seen by three polls: running, running, closed.
@@ -246,13 +246,13 @@ const stem = "2026-12-04T132710Z_3.2_pre-apply-" + testID
 func TestApplyGoodRun(t *testing.T) {
 	f, srv := newFake(t)
 	out := t.TempDir()
-	code, stdout, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--out", out, "--set", "Eco/Setpoint=79")
+	code, stdout, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--out", out, "--set", "PID 1/Eco=79")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
 	want := []string{
 		"plan " + testID + " (firmware 3.2), good until ",
-		"  Eco/Setpoint   77 °C -> 79 °C\n",
+		"  PID 1/Eco   77.0° -> 79.0°\n",
 		"pre-apply backup (the settings as they are now): " + filepath.Join(out, stem) + ".{mcu.txt,mcm.hex}\n",
 		"Power is eco now; medewid switches back to eco afterwards.\n",
 	}
@@ -297,7 +297,7 @@ func TestApplyGoodRun(t *testing.T) {
 		}
 	}
 	var body map[string]string
-	if err := json.Unmarshal(f.planBody, &body); err != nil || len(body) != 1 || body["Eco/Setpoint"] != "79" {
+	if err := json.Unmarshal(f.planBody, &body); err != nil || len(body) != 1 || body["PID 1/Eco"] != "79" {
 		t.Errorf("plan body %s (%v)", f.planBody, err)
 	}
 }
@@ -305,7 +305,7 @@ func TestApplyGoodRun(t *testing.T) {
 func TestApplyOneWriteToTTY(t *testing.T) {
 	_, srv := newFake(t)
 	tty := newTTY("apply\n")
-	code, _, stderr := execApply(t, srv, tty, "apply", "--set", "Eco/Setpoint=79")
+	code, _, stderr := execApply(t, srv, tty, "apply", "--set", "PID 1/Eco=79")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
@@ -313,7 +313,7 @@ func TestApplyOneWriteToTTY(t *testing.T) {
 		t.Fatalf("%d writes to the tty, want 1: %q", len(tty.writes), tty.writes)
 	}
 	w := tty.writes[0]
-	inOrder(t, w, "plan "+testID, "Eco/Setpoint", "This resets the controller.",
+	inOrder(t, w, "plan "+testID, "PID 1/Eco", "This resets the controller.",
 		"If it fails, nothing is restored by itself: you choose retry, rollback\nor close.\n")
 	if !strings.HasSuffix(w, `Type "apply" to go on: `) {
 		t.Errorf("the write does not end in the question: %q", w)
@@ -322,7 +322,7 @@ func TestApplyOneWriteToTTY(t *testing.T) {
 
 func TestApplyNo(t *testing.T) {
 	f, srv := newFake(t)
-	code, _, stderr := execApply(t, srv, newTTY("yes\n"), "apply", "--set", "Eco/Setpoint=79")
+	code, _, stderr := execApply(t, srv, newTTY("yes\n"), "apply", "--set", "PID 1/Eco=79")
 	if code != 1 || !strings.Contains(stderr, "not applied: no yes") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
@@ -335,7 +335,7 @@ func TestApplyNo(t *testing.T) {
 
 func TestApplyNoTTY(t *testing.T) {
 	f, srv := newFake(t)
-	code, stdout, stderr := execApply(t, srv, nil, "apply", "--set", "Eco/Setpoint=79")
+	code, stdout, stderr := execApply(t, srv, nil, "apply", "--set", "PID 1/Eco=79")
 	if code != 1 || !strings.Contains(stderr, "--dry-run") || !strings.Contains(stderr, "--confirm "+testID+" --yes") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
@@ -352,7 +352,7 @@ func TestApplyNoTTY(t *testing.T) {
 func TestApplyAnswerAfterExpiry(t *testing.T) {
 	f, srv := newFake(t)
 	f.confirm, f.confErr = http.StatusNotFound, "daemon: no such plan"
-	code, _, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--set", "Eco/Setpoint=79")
+	code, _, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--set", "PID 1/Eco=79")
 	if code != 1 || !strings.Contains(stderr, "ran out") || !strings.Contains(stderr, "run the command again") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
@@ -370,11 +370,11 @@ func TestApplyConfirmRefused(t *testing.T) {
 func TestApplyDryRun(t *testing.T) {
 	f, srv := newFake(t)
 	out := t.TempDir()
-	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--out", out, "--set", "Eco/Setpoint=79")
+	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--out", out, "--set", "PID 1/Eco=79")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
-	inOrder(t, stdout, "plan "+testID, "Eco/Setpoint   77 °C -> 79 °C",
+	inOrder(t, stdout, "plan "+testID, "PID 1/Eco   77.0° -> 79.0°",
 		"pre-apply backup (the settings as they are now): "+filepath.Join(out, stem)+".{mcu.txt,mcm.hex}\n", "This resets the controller.",
 		"medewictl apply --confirm "+testID+" (asks at the terminal)",
 		"medewictl apply --confirm "+testID+" --yes")
@@ -412,7 +412,7 @@ func TestApplyConfirmAsks(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
-	if len(tty.writes) != 1 || !strings.Contains(tty.writes[0], "Eco/Setpoint   77 °C -> 79 °C") {
+	if len(tty.writes) != 1 || !strings.Contains(tty.writes[0], "PID 1/Eco   77.0° -> 79.0°") {
 		t.Errorf("tty writes %q", tty.writes)
 	}
 	// No plan with that id: it ran out.
@@ -451,7 +451,7 @@ func TestApplyAnswers(t *testing.T) {
 	for name, answer := range map[string]string{"empty": "\n", "eof": "", "spaces": "  \n", "upper": "APPLY\n"} {
 		t.Run(name, func(t *testing.T) {
 			f, srv := newFake(t)
-			code, _, stderr := execApply(t, srv, newTTY(answer), "apply", "--set", "Eco/Setpoint=79")
+			code, _, stderr := execApply(t, srv, newTTY(answer), "apply", "--set", "PID 1/Eco=79")
 			if code != 1 || !strings.Contains(stderr, "not applied: no yes") {
 				t.Errorf("exit %d, stderr %q", code, stderr)
 			}
@@ -470,7 +470,7 @@ func TestApplyAnswers(t *testing.T) {
 			stdout: &out, stderr: &errb, stdin: strings.NewReader(""), now: func() time.Time { return testNow },
 			tty: func() (io.ReadWriteCloser, error) { return &failTTY{fakeTTY{in: strings.NewReader("apply\n")}}, nil },
 		}
-		code := runEnv(append(tlsArgs(t, srv), "apply", "--set", "Eco/Setpoint=79"), e)
+		code := runEnv(append(tlsArgs(t, srv), "apply", "--set", "PID 1/Eco=79"), e)
 		if code != 1 || !strings.Contains(errb.String(), "broken terminal") {
 			t.Errorf("exit %d, stderr %q", code, errb.String())
 		}
@@ -494,7 +494,7 @@ func TestApplyStdoutTerminal(t *testing.T) {
 		now: func() time.Time { return testNow },
 		tty: func() (io.ReadWriteCloser, error) { return tty, nil },
 	}
-	if code := runEnv(append(tlsArgs(t, srv), "apply", "--set", "Eco/Setpoint=79"), e); code != 0 {
+	if code := runEnv(append(tlsArgs(t, srv), "apply", "--set", "PID 1/Eco=79"), e); code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, errb.String())
 	}
 	if strings.Contains(out.String(), "plan "+testID) || strings.Contains(out.String(), "This resets") {
@@ -654,7 +654,7 @@ func TestApplyPlanRefused(t *testing.T) {
 func TestApplyPlanLines(t *testing.T) {
 	f, srv := newFake(t)
 	f.plan.Changes = []tChange{
-		{Path: "Eco/Setpoint", Old: "77 °C", New: "77 °C", AlreadySet: true},
+		{Path: "PID 1/Eco", Old: "77.0°", New: "77.0°", AlreadySet: true},
 		{Path: "Profile/Slot", Old: "Lever", New: "3"},
 		{Path: "Alpha/New", Old: "", New: "12"},
 	}
@@ -664,7 +664,7 @@ func TestApplyPlanLines(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 	inOrder(t, stdout,
-		"  Eco/Setpoint   77 °C (already set)\n",
+		"  PID 1/Eco      77.0° (already set)\n",
 		"  Profile/Slot   Lever -> 3\n",
 		"  Alpha/New      (not shown) -> 12\n",
 		"The machine is in cold mode; cold mode will be lost.\n",
@@ -674,7 +674,7 @@ func TestApplyPlanLines(t *testing.T) {
 		t.Errorf("real changes, but says nothing changes:\n%s", stdout)
 	}
 
-	f.plan.Changes = []tChange{{Path: "Eco/Setpoint", Old: "77 °C", New: "77 °C", AlreadySet: true}}
+	f.plan.Changes = []tChange{{Path: "PID 1/Eco", Old: "77.0°", New: "77.0°", AlreadySet: true}}
 	f.plan.Power, f.plan.Blind = "active", false
 	_, stdout, _ = execApply(t, srv, nil, "apply", "--dry-run", "--set", "x=1")
 	inOrder(t, stdout, "(already set)", "nothing changes; the image is written back as it is\n", "This resets")
@@ -704,7 +704,7 @@ func TestApplyOpenEnd(t *testing.T) {
 	open.Advice = "rollback"
 	f.polls = []any{record("running", "", "", goodSteps[:1]...), open}
 	out := t.TempDir()
-	code, stdout, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--out", out, "--set", "Eco/Setpoint=79")
+	code, stdout, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--out", out, "--set", "PID 1/Eco=79")
 	if code != 1 {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
@@ -742,7 +742,7 @@ func TestApplyExitCodes(t *testing.T) {
 		{"applied", "applied and verified", nil, 0, "applied and verified\n", ""},
 		{"applied-unchecked", "applied; the settings as the machine shows them were not checked", nil, 0, "were not checked\n", "warning"},
 		{"rolled-back", "rolled back and verified", nil, 0, "rolled back and verified\n", ""},
-		{"applied-finding", "applied, with a finding", []string{"Eco/Setpoint: asked 79 °C, shown 78 °C"}, 1, "Eco/Setpoint: asked 79 °C, shown 78 °C\n", ""},
+		{"applied-finding", "applied, with a finding", []string{"PID 1/Eco: asked 79.0°, shown 78.0°"}, 1, "PID 1/Eco: asked 79.0°, shown 78.0°\n", ""},
 		{"not-applied", "not applied: nothing was sent (busy)", nil, 1, "not applied: nothing was sent (busy)\n", ""},
 	} {
 		t.Run(tc.result, func(t *testing.T) {
@@ -834,7 +834,7 @@ func TestApplyStatus(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
-	inOrder(t, stdout, "apply "+testID+" (firmware 3.2): open", "Eco/Setpoint   77 °C -> 79 °C",
+	inOrder(t, stdout, "apply "+testID+" (firmware 3.2): open", "PID 1/Eco   77.0° -> 79.0°",
 		goodSteps[0], goodSteps[1], reason,
 		"--retry "+testID, "--rollback "+testID, "--close",
 		"pre-apply backup (the settings from before the apply): "+filepath.Join(out, stem)+".{mcu.txt,mcm.hex}\n")
@@ -845,7 +845,7 @@ func TestApplyStatus(t *testing.T) {
 	// A plan shows as the plan.
 	f.polls = []any{testPlan()}
 	_, stdout, _ = execApply(t, srv, nil, "apply", "--status")
-	inOrder(t, stdout, "plan "+testID+" (firmware 3.2), good until", "Eco/Setpoint   77 °C -> 79 °C")
+	inOrder(t, stdout, "plan "+testID+" (firmware 3.2), good until", "PID 1/Eco   77.0° -> 79.0°")
 
 	// None.
 	f.polls = nil
@@ -857,7 +857,7 @@ func TestApplyStatus(t *testing.T) {
 
 func TestApplyNoOutDir(t *testing.T) {
 	f, srv := newFake(t)
-	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "Eco/Setpoint=79")
+	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "PID 1/Eco=79")
 	if code != 0 || !strings.Contains(stdout, "backup: kept in medewid; save it with medewictl apply --status --out DIR\n") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
@@ -928,7 +928,7 @@ func TestApplyHelpTellsPaths(t *testing.T) {
 			"before the apply, not a new read of the machine\n",
 			"levabak show",
 			"medewictl backup --out DIR\n",
-			"levabak show --path 'Eco/' DIR",
+			"levabak show --path 'PID 1/' DIR",
 			"the unit tells them apart",
 			"VALUE is a number as levabak show prints it; the unit may be left out\n",
 			"(50 or 50min); - means \"not set\" where the setting has that.\n",
@@ -1020,7 +1020,7 @@ func TestApplyPlanMinutesLeft(t *testing.T) {
 		f, srv := newFake(t)
 		exp := testNow.Add(tc.left)
 		f.plan.Expires = &exp
-		_, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "Eco/Setpoint=79")
+		_, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "PID 1/Eco=79")
 		want := "plan " + testID + " (firmware 3.2), good until " + exp.Local().Format(time.TimeOnly) + " " + tc.want + "\n"
 		if !strings.Contains(stdout, want) {
 			t.Errorf("left %v: want %q in stdout %q (stderr %q)", tc.left, want, stdout, stderr)
@@ -1085,7 +1085,7 @@ func TestApplyOpenGuidance(t *testing.T) {
 	f, srv := newFake(t)
 	f.polls = []any{open}
 	out := t.TempDir()
-	code, _, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--out", out, "--set", "Eco/Setpoint=79")
+	code, _, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--out", out, "--set", "PID 1/Eco=79")
 	if code != 1 {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}

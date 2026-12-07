@@ -163,7 +163,7 @@ as for every call of the API today: one flat object that maps each
 path to its value. It may be empty (`{}`).
 
 ```json
-{"Eco/Setpoint": "79", "PID 1/Setpoint": "93.5"}
+{"PID 1/Eco": "79", "Eco/Eco": "50"}
 ```
 
 - Values are strings, written as the MCu prints them (a unit after
@@ -470,9 +470,9 @@ medewictl apply --status
 A good run at the terminal:
 
 ```
-$ medewictl apply --out private/backups --set 'Eco/Setpoint=79'
+$ medewictl apply --out private/backups --set 'PID 1/Eco=79'
 plan k3f9x2 (firmware 3.2), good until 14:42:10 (15 min)
-  Eco/Setpoint   77 °C -> 79 °C
+  PID 1/Eco   77.0° -> 79.0°
 pre-apply backup (the settings as they are now): private/backups/2026-12-04T132710Z_3.2_pre-apply-k3f9x2.{mcu.txt,mcm.hex}
 This resets the controller. The machine is away for about a minute
 and comes back as after a power-on: it heats, and cold mode is lost.
@@ -485,12 +485,11 @@ sent 91 blocks
 machine is back
 power: back to eco
 MCm: identical to the image sent
-MCu: Eco/Setpoint shows 79 °C; nothing else changed
+MCu: PID 1/Eco shows 79.0°; nothing else changed
 applied and verified
 ```
 
-(The path in the example is made up; real paths are those of
-`levabak show`.)
+(Paths are those of `levabak show`.)
 
 A failure ends like this:
 
@@ -627,6 +626,8 @@ one setting, a small change. It is recorded in
 `docs/machine-behaviour.md` as the first `levarestore` run was. Until
 then agents do not use `--yes` against the machine; `CLAUDE.md` says
 so and loses the line afterwards.
+
+Done on 2026-12-07: the run is recorded, and the line is gone.
 
 ## Documents
 

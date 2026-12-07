@@ -590,6 +590,22 @@ noted, so this run adds two findings and no numbers.
   nothing to the bootloader. After the release the same command ran
   through.
 
+The first apply by medewid (`medewictl apply`) on 2026-12-07, by the
+operator at the terminal with the question (decision 0009): one
+setting, `PID 1/Eco`, with the machine in standby. No wire log was kept.
+
+- **The whole run went through as designed:** medewid ended its own
+  session, the image went in 91 blocks, the machine came back, medewid
+  switched it to standby again, and both read-backs agreed. A new plan
+  was made 2 min 2 s after the plan of the apply, so the run, the
+  question included, took less than that.
+- **No setting changed by itself across the restart.** The `MCm` read
+  back was identical to the image sent (counters aside), and in the
+  `MCu` only the changed setting differed from the dump of the plan.
+  This is one run, from standby.
+- **`PID 1/Eco` is at the offset the layout gives it** (it was marked
+  "likely"): the menu showed the new value after the restart.
+
 - **The restore writes, and an edited image is accepted** (second
   session). The image was a fresh backup with `Eco/Eco` set from 45 to
   46 min, which changes one settings byte and the checksum byte 0x0087.
