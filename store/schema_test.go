@@ -22,14 +22,15 @@ func userVersion(t *testing.T, db *sql.DB) int {
 	return v
 }
 
-func TestOpenFreshIsVersion1(t *testing.T) {
+func TestOpenFreshIsVersion2(t *testing.T) {
 	s, path := openTemp(t)
-	if v := userVersion(t, s.db); v != 1 {
-		t.Fatalf("user_version = %d, want 1", v)
+	if v := userVersion(t, s.db); v != 2 {
+		t.Fatalf("user_version = %d, want 2", v)
 	}
 	for _, name := range []string{
 		"brews", "brew_points", "machine_release", "apply",
 		"roasters", "coffees", "drinks", "batches", "recipes", "recipe_versions",
+		"profiles", "machine_reads",
 	} {
 		var n int
 		if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n); err != nil || n != 1 {
@@ -48,8 +49,8 @@ func TestOpenFreshIsVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s2.Close() }()
-	if v := userVersion(t, s2.db); v != 1 {
-		t.Fatalf("user_version after reopen = %d, want 1", v)
+	if v := userVersion(t, s2.db); v != 2 {
+		t.Fatalf("user_version after reopen = %d, want 2", v)
 	}
 }
 
@@ -129,7 +130,7 @@ func TestOpenRefusesUnknownVersion(t *testing.T) {
 		_ = s2.Close()
 		t.Fatal("Open accepted user_version 7")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 7 (want 1)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 7 (want 2)") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -149,7 +150,7 @@ func TestOpenRefusesForeignTables(t *testing.T) {
 		_ = s.Close()
 		t.Fatal("Open accepted a foreign database")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 0 (want 1)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 0 (want 2)") {
 		t.Errorf("err = %v", err)
 	}
 	db, err = sql.Open("sqlite", "file:"+path)
@@ -317,7 +318,7 @@ func TestOpenRefusesOldSchemaWALReadOnlyDir(t *testing.T) {
 }
 
 // An old medewid started once on a new database adds a schema_version
-// table and leaves user_version at 1; that file is still of the new schema.
+// table and leaves user_version alone; that file is still of the new schema.
 func TestOpenAcceptsNewDatabaseWithStraySchemaVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "new.db")
 	s, err := Open(path)
@@ -353,5 +354,79 @@ func TestOpenAcceptsNewDatabaseWithStraySchemaVersion(t *testing.T) {
 	drinks, err := s.Drinks(context.Background())
 	if err != nil || len(drinks) != 1 || drinks[0].Name != "cappuccino" {
 		t.Errorf("drinks = %v, %v", drinks, err)
+	}
+}
+
+// v1File builds a database as version 1 of the schema wrote it.
+func v1File(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "v1.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		schema,
+		`PRAGMA user_version = 1`,
+		`INSERT INTO coffees (id, name) VALUES (1, 'house blend')`,
+		`INSERT INTO batches (id, coffee_id, opened_on) VALUES (1, 1, '2026-01-01')`,
+		`INSERT INTO drinks (id, name) VALUES (1, 'espresso')`,
+		`INSERT INTO recipes (id, batch_id, drink_id, created_at) VALUES (1, 1, 1, '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO recipe_versions (id, recipe_id, seq, created_at, temperature_c, grind, target_out_g)
+			VALUES (1, 1, 1, '2026-01-01T00:00:00.000000000Z', 93, '12', 36)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestOpenUpgradesV1(t *testing.T) {
+	path := v1File(t)
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if v := userVersion(t, s.db); v != 2 {
+		t.Fatalf("user_version = %d, want 2", v)
+	}
+	var grind string
+	var profile sql.NullInt64
+	if err := s.db.QueryRow(`SELECT grind, profile_id FROM recipe_versions WHERE id = 1`).Scan(&grind, &profile); err != nil {
+		t.Fatal(err)
+	}
+	if grind != "12" || profile.Valid {
+		t.Errorf("row = %q, %v; want \"12\" and a NULL profile", grind, profile)
+	}
+	for _, name := range []string{"profiles", "machine_reads"} {
+		var n int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n); err != nil || n != 1 {
+			t.Errorf("table %q: count %d, %v; want 1", name, n, err)
+		}
+	}
+}
+
+func TestOpenRefusesNewer(t *testing.T) {
+	path := v1File(t)
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 3`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	s, err := Open(path)
+	if err == nil {
+		_ = s.Close()
+		t.Fatal("Open accepted user_version 3")
+	}
+	if !strings.Contains(err.Error(), "unsupported schema version 3 (want 2)") {
+		t.Errorf("err = %v", err)
 	}
 }

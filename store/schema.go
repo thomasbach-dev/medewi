@@ -11,8 +11,8 @@ import (
 
 // ErrOldSchema is returned by Open for a database of the schema before
 // version 1 of PRAGMA user_version (it has a schema_version table and its
-// user_version is not 1; an old medewid started once on a new database adds
-// that table and leaves user_version at 1, which is no old schema). Open
+// user_version is 0; an old medewid started once on a new database adds
+// that table and leaves user_version alone, which is no old schema). Open
 // has not written to the file then.
 var ErrOldSchema = errors.New("store: database of the old schema")
 
@@ -20,10 +20,10 @@ var ErrOldSchema = errors.New("store: database of the old schema")
 var ErrConflict = errors.New("store: conflict")
 
 // schemaUserVersion is the PRAGMA user_version this code reads and writes.
-const schemaUserVersion = 1
+const schemaUserVersion = 2
 
-// schema is applied to a new, empty database. Dates are YYYY-MM-DD text,
-// times use ts().
+// schema is the version 1 schema, applied to a new, empty database before
+// schemaV2. Dates are YYYY-MM-DD text, times use ts().
 const schema = `
 CREATE TABLE brews (
 	id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, kind TEXT,
@@ -84,6 +84,36 @@ CREATE TRIGGER recipe_versions_fixed_delete BEFORE DELETE ON recipe_versions
 	BEGIN SELECT RAISE(ABORT, 'a recipe version is never deleted'); END;
 `
 
+// schemaV2 is the step from version 1 to version 2: the profile library,
+// the machine reads and the profile of a recipe version. A new database
+// gets it after schema; a version 1 database gets it alone.
+const schemaV2 = `
+CREATE TABLE profiles (
+	id INTEGER PRIMARY KEY,
+	fields TEXT NOT NULL UNIQUE,
+	label TEXT NOT NULL,
+	name TEXT NOT NULL,
+	made_from_id INTEGER REFERENCES profiles(id),
+	origin TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	archived_at TEXT
+);
+CREATE TRIGGER profiles_fixed_update BEFORE UPDATE OF fields, label, origin, created_at ON profiles
+	BEGIN SELECT RAISE(ABORT, 'a stored profile is never changed'); END;
+CREATE TRIGGER profiles_fixed_delete BEFORE DELETE ON profiles
+	BEGIN SELECT RAISE(ABORT, 'a stored profile is never deleted'); END;
+CREATE TABLE machine_reads (
+	id INTEGER PRIMARY KEY,
+	read_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+	origin TEXT NOT NULL,
+	firmware TEXT NOT NULL,
+	in_use INTEGER NOT NULL,
+	setpoint_c REAL,
+	content TEXT NOT NULL
+);
+ALTER TABLE recipe_versions ADD COLUMN profile_id INTEGER REFERENCES profiles(id);
+`
+
 // Open opens the database at path and creates the schema if the file is
 // new. A database of the old schema is refused with ErrOldSchema before
 // anything is written to it.
@@ -106,7 +136,7 @@ func Open(path string) (*Store, error) {
 
 // refuseOld opens an existing file read-only, so that not even the WAL
 // switch touches it, and returns ErrOldSchema if it has a schema_version
-// table and a user_version other than 1.
+// table and a user_version of 0.
 func refuseOld(path string) error {
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -139,7 +169,7 @@ func countOldTable(path, query string) (int, error) {
 	defer func() { _ = db.Close() }()
 	var n int
 	err = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'
-		AND (SELECT user_version FROM pragma_user_version) <> ?`, schemaUserVersion).Scan(&n)
+		AND (SELECT user_version FROM pragma_user_version) = 0`).Scan(&n)
 	return n, err
 }
 
@@ -159,8 +189,13 @@ func (s *Store) initSchema() error {
 	switch {
 	case version == schemaUserVersion:
 		return nil
-	case version == 0 && tables == 0:
-		if _, err := tx.Exec(schema); err != nil {
+	case version == 0 && tables == 0, version == 1:
+		if version == 0 {
+			if _, err := tx.Exec(schema); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(schemaV2); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaUserVersion)); err != nil {
