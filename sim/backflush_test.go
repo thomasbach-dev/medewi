@@ -13,20 +13,29 @@ import (
 	"github.com/thomasbach-dev/medewi/fixture"
 )
 
-// drain reads lines until the stream goes quiet for 500 ms.
-func drain(t *testing.T, c net.Conn, r *bufio.Reader) []string {
-	t.Helper()
-	var lines []string
-	for {
-		if err := c.SetReadDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
-			t.Fatal(err)
+// readAlong reads lines in its own goroutine (the client must keep up
+// with its queue) until the "pong" answer to MCh, and then hands them over.
+func readAlong(c net.Conn, r *bufio.Reader) <-chan readResult {
+	done := make(chan readResult, 1)
+	go func() {
+		var res readResult
+		for {
+			_ = c.SetReadDeadline(time.Now().Add(time10s))
+			line, err := r.ReadString('\n')
+			if err != nil || line == "pong\r\n" {
+				res.err = err
+				done <- res
+				return
+			}
+			res.lines = append(res.lines, line)
 		}
-		line, err := r.ReadString('\n')
-		if err != nil {
-			return lines
-		}
-		lines = append(lines, strings.TrimRight(line, "\r\n"))
-	}
+	}()
+	return done
+}
+
+type readResult struct {
+	lines []string
+	err   error
 }
 
 func backflushStream(t *testing.T) []fixture.Event {
@@ -83,12 +92,6 @@ func backflushRecordedFrames(events []fixture.Event) (frames []recordedFrame, fi
 	return frames, first, last
 }
 
-// backflushSpeed replays the 510 s fixture in a quarter second of pacing
-// (about 3 s in practice: timer granularity per event): slow enough for the
-// client to keep up with its 256-item queue (an overflow disconnects it,
-// which the count below catches).
-const backflushSpeed = 2000
-
 // The display mirror repeats the current LCD once per frame period
 // (100 ms at Speed 1) for as long as the replay runs, like the machine
 // mirroring its LCD; the recorded frames only change what it shows. On the
@@ -103,24 +106,7 @@ func TestBackflushFixtureDisplayStream(t *testing.T) {
 	h := startFake(t, Config{Speed: 1, Once: true, IdleTimeout: time10s, Responses: pong, Stream: events})
 	period := h.displayPeriod()
 	c, r := dialFake(t, h)
-	type result struct {
-		lines []string
-		err   error
-	}
-	done := make(chan result, 1)
-	go func() { // read along: the client must keep up with its queue
-		var res result
-		for {
-			_ = c.SetReadDeadline(time.Now().Add(time10s))
-			line, err := r.ReadString('\n')
-			if err != nil || line == "pong\r\n" {
-				res.err = err
-				done <- res
-				return
-			}
-			res.lines = append(res.lines, line)
-		}
-	}()
+	done := readAlong(c, r)
 	send(t, c, "MC@\r\n")
 	h.waitFor(t, "the mirror", mirrorOn)
 	span := time.Duration(last-first) * time.Millisecond
@@ -163,20 +149,33 @@ func TestBackflushFixtureDisplayStream(t *testing.T) {
 	}
 }
 
+// On the fake clock the whole 510 s timeline replays after MCr: every
+// report the fixture recorded arrives, and nothing else.
 func TestBackflushFixtureReportStream(t *testing.T) {
 	events := backflushStream(t)
 	wantReports := backflushReports(events)
-	s := start(t, Config{Speed: backflushSpeed, Once: true, IdleTimeout: time10s, Stream: events})
-	c, r := dial(t, s)
-	readLine(t, r, c)
+	if wantReports != 1824 {
+		t.Fatalf("%d reports in the fixture, want 1824", wantReports)
+	}
+	_, first, last := backflushRecordedFrames(events)
+	h := startFake(t, Config{Speed: 1, Once: true, IdleTimeout: time10s, Responses: pong, Stream: events})
+	c, r := dialFake(t, h)
+	done := readAlong(c, r)
 	send(t, c, "MCr\r\n")
-	lines := drain(t, c, r)
-	for _, l := range lines {
+	h.waitFor(t, "the replay", replayOn)
+	h.advance(t, time.Duration(last-first)*time.Millisecond)
+	h.waitFor(t, "the Once replay to end", replayEnded)
+	send(t, c, "MCh\r\n")
+	res := <-done
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	for _, l := range res.lines {
 		if !strings.HasPrefix(l, "{") {
 			t.Fatalf("line %q is not a report", l)
 		}
 	}
-	if len(lines) != wantReports {
-		t.Errorf("%d reports, want %d", len(lines), wantReports)
+	if len(res.lines) != wantReports {
+		t.Errorf("%d reports, want %d", len(res.lines), wantReports)
 	}
 }
