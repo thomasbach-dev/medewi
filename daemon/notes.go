@@ -3,8 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"unicode"
-	"unicode/utf8"
 )
 
 // ErrInvalidNote refuses a brew note; nothing is written.
@@ -17,17 +15,7 @@ const maxNote = 200
 // (tab, CR and LF included), line and paragraph separators, and U+FFFD,
 // which is what a JSON decoder makes of invalid UTF-8 or a lone surrogate.
 // The empty text is valid: it clears the note.
-func validNote(text string) bool {
-	if len(text) > maxNote || !utf8.ValidString(text) {
-		return false
-	}
-	for _, r := range text {
-		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || r == utf8.RuneError {
-			return false
-		}
-	}
-	return true
-}
+func validNote(text string) bool { return validText(text, maxNote) }
 
 // SetBrewNote replaces the notes of brew id; "" clears them. It fails with
 // ErrInvalidNote for a text validNote refuses and with store.ErrNotFound
