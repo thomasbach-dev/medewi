@@ -204,6 +204,17 @@ them as `levabak check` does (`backup.Backup.Problems`, with the
 layout, so the two files are also checked against each other). A
 backup with a problem is a refusal that names the first problem.
 
+Each dump gets two tries (here, at the confirm and after the transfer).
+A damaged reply may be a dump cut by a pause longer than the idle gap
+that still runs, and a command sent into a running dump restarted the
+controller once. So after a damaged reply medewid waits until no
+command output came for the dump idle gap (2 s) before it sends
+anything, the second try or another command (issue #110). The idle
+banner cannot tell: it is silent while the report stream runs, and
+medewid dumps only while it runs. A caller that gives up in the middle
+of a dump leaves the same wait owed: `leva.Conn` waits out the aborted
+command's own idle gap before its next command or stream control.
+
 It applies each pair with `backup.Layout.Set`. Its refusals (unknown
 path, an entry of confidence "guess", a negative value, one that is
 not a multiple of the scale or does not fit the entry's width, a byte
@@ -217,7 +228,9 @@ The answer holds:
   letters and digits);
 - the changes: path, old value, new value, each as `MCu` prints them.
   A pair whose value is already set is listed as "already set" and is
-  not a change;
+  not a change. For a setting the `MCu` shows as a word, the new value
+  is the number stored, and the change says so (`word`; issue #110):
+  medewid does not know the word for the new number;
 - the firmware version;
 - the cost: the power state now, whether medewid will put it back
   (eco, standby) or cannot (cold mode: "cold mode will be lost"), and
@@ -252,7 +265,9 @@ the barista carries the cost. It is a belt, not a lock.
 - **`--dry-run`:** makes the plan, prints it with its id, saves the
   backup, and stops.
 - **`--confirm ID --yes`:** confirms a plan made earlier, without a
-  question. `--yes` is only taken together with an id (`--confirm`,
+  question. It first fetches the plan (`GET /api/apply`) and prints it
+  with its cost, as the question shows it, so what was confirmed is in
+  the output; a plan it cannot show is not confirmed (issue #110). `--yes` is only taken together with an id (`--confirm`,
   `--retry`, `--rollback`): a caller cannot confirm changes that
   nobody saw. `--confirm ID` without `--yes` asks at the terminal.
 - **An agent** runs `--dry-run`, shows the barista the changes and the
@@ -440,7 +455,7 @@ All on the existing mTLS listener.
 | `POST /api/apply/{id}/retry` | open apply: sends the new image again |
 | `POST /api/apply/{id}/rollback` | open apply: sends the old image |
 | `POST /api/apply/close` | open apply: closes it |
-| `GET /api/apply` | the current or last apply: id, state, changes, the steps so far with times, the result, the findings |
+| `GET /api/apply` | the current or last apply: id, state, changes, the steps so far with times, the result, the findings, the first reason it was open (`first_open`, kept through retries and rollbacks; issue #110) |
 | `GET /api/apply/{id}/backup/mcu`, `…/mcm` | the plan's two dumps, in the form of `/api/backup/…` |
 
 `GET /api/status` gains the apply's state and one line of result, so
@@ -520,7 +535,8 @@ image may be stored whole`. A machine that does not come back reads
   line. If the client goes away, the apply runs on; `--status` shows
   the record later.
 - `--status` prints the record and, for an open apply, the three
-  commands.
+  commands. Once a retry or rollback has replaced the result, it also
+  prints `first open because: ...`, the first reason the apply was open.
 - Exit codes: 0 applied and verified (also "applied; the settings
   were not checked", with a warning on stderr; also a verified
   rollback; also `--close`, `--status`, `--dry-run`), 1 everything

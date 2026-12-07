@@ -262,3 +262,43 @@ func TestBootloaderAddr(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckAddrs(t *testing.T) {
+	cases := []struct {
+		name, machine, boot string
+		want                string // the bootloader address, if no refusal
+		bootErr             bool   // the refusal is about the bootloader address
+		text                string // the refusal's text
+	}{
+		{"derived", "host:23", "", "host:2323", false, ""},
+		{"given, same host", "host:23", "host:2400", "host:2400", false, ""},
+		{"given, host in other case", "Host:23", "HOST:2323", "HOST:2323", false, ""},
+		{"machine without port", "host", "", "", false, `"host": address host: missing port in address`},
+		{"machine port not a number", "host:telnet", "", "", false, `"host:telnet": the port is not a number from 1 to 65535`},
+		{"machine port zero", "host:0", "", "", false, `"host:0": the port is not a number from 1 to 65535`},
+		{"machine on the bootloader port", "host:2323", "", "", false, `"host:2323": that is the bootloader port; give the port-23 address`},
+		{"machine on the bootloader port, leading zero", "host:02323", "host:2400", "", false, `"host:02323": that is the bootloader port; give the port-23 address`},
+		{"bootloader without port", "host:23", "host", "", true, `"host": address host: missing port in address`},
+		{"bootloader port not a number", "host:23", "host:x2323", "", true, `"host:x2323": the port is not a number from 1 to 65535`},
+		{"bootloader is the machine", "host:23", "host:0023", "", true, `"host:0023" is the machine's port-23 address; give the bootloader's address`},
+		{"bootloader on another host", "host:23", "other:2323", "", true, `"other:2323": its host is not the machine's host "host"; both ports are on the machine`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := CheckAddrs(c.machine, c.boot)
+			if c.text == "" {
+				if err != nil || got != c.want {
+					t.Fatalf("CheckAddrs(%q, %q) = %q, %v; want %q", c.machine, c.boot, got, err, c.want)
+				}
+				return
+			}
+			var ae *AddrError
+			if !errors.As(err, &ae) {
+				t.Fatalf("CheckAddrs(%q, %q) = %q, %v; want an *AddrError", c.machine, c.boot, got, err)
+			}
+			if ae.Bootloader != c.bootErr || err.Error() != c.text {
+				t.Errorf("err = %q (bootloader %v), want %q (bootloader %v)", err, ae.Bootloader, c.text, c.bootErr)
+			}
+		})
+	}
+}

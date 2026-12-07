@@ -30,22 +30,24 @@ type tChange struct {
 	Old        string `json:"old"`
 	New        string `json:"new"`
 	AlreadySet bool   `json:"already_set"`
+	Word       bool   `json:"word"`
 }
 
 type tApply struct {
-	ID       string     `json:"id"`
-	State    string     `json:"state"`
-	Action   string     `json:"action"`
-	Firmware string     `json:"firmware"`
-	Changes  []tChange  `json:"changes"`
-	Power    string     `json:"power"`
-	Blind    bool       `json:"blind"`
-	Expires  *time.Time `json:"expires"`
-	Steps    []tStep    `json:"steps"`
-	Result   string     `json:"result"`
-	Message  string     `json:"message"`
-	Findings []string   `json:"findings"`
-	Advice   string     `json:"advice"`
+	ID        string     `json:"id"`
+	State     string     `json:"state"`
+	Action    string     `json:"action"`
+	Firmware  string     `json:"firmware"`
+	Changes   []tChange  `json:"changes"`
+	Power     string     `json:"power"`
+	Blind     bool       `json:"blind"`
+	Expires   *time.Time `json:"expires"`
+	Steps     []tStep    `json:"steps"`
+	Result    string     `json:"result"`
+	Message   string     `json:"message"`
+	Findings  []string   `json:"findings"`
+	Advice    string     `json:"advice"`
+	FirstOpen string     `json:"first_open"`
 }
 
 func testPlan() tApply {
@@ -361,6 +363,7 @@ func TestApplyAnswerAfterExpiry(t *testing.T) {
 func TestApplyConfirmRefused(t *testing.T) {
 	f, srv := newFake(t)
 	f.confirm, f.confErr = http.StatusConflict, "the apply was not started; nothing was sent: a brew is open"
+	f.polls = withPlan()
 	code, _, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
 	if code != 1 || !strings.Contains(stderr, f.confErr) || strings.Contains(stderr, "ran out") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
@@ -388,18 +391,59 @@ func TestApplyDryRun(t *testing.T) {
 	}
 }
 
+// withPlan is polls after a GET that finds the plan, as medewid answers
+// before a confirm.
+func withPlan(polls ...any) []any { return append([]any{testPlan()}, polls...) }
+
+// --confirm ID --yes prints the plan medewid holds, as the question
+// shows it, then confirms it without a question.
 func TestApplyConfirmYes(t *testing.T) {
 	f, srv := newFake(t)
+	f.polls = withPlan(goodPolls()...)
 	tty := newTTY("")
 	code, stdout, stderr := execApply(t, srv, tty, "apply", "--confirm", testID, "--yes")
-	if code != 0 || !strings.Contains(stdout, "applied and verified\n") {
+	if code != 0 {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
+	inOrder(t, stdout, "plan "+testID+" (firmware 3.2)", "  PID 1/Eco   77.0° -> 79.0°\n",
+		"This resets the controller.", "Power is eco now; medewid switches back to eco afterwards.\n",
+		"session ended, entering the bootloader\n", "applied and verified\n")
 	if tty.opened != 0 {
 		t.Errorf("tty opened %d times", tty.opened)
 	}
-	if c := f.seen(); c[0] != "POST /api/apply/"+testID+"/confirm" {
+	if c := f.seen(); len(c) < 2 || c[0] != "GET /api/apply" || c[1] != "POST /api/apply/"+testID+"/confirm" {
 		t.Errorf("calls %v", c)
+	}
+}
+
+// --confirm ID --yes confirms only a plan it could show: no plan with
+// that id, a confirmed one, or no answer is a refusal, and nothing is
+// confirmed.
+func TestApplyConfirmYesNeedsThePlan(t *testing.T) {
+	other := testPlan()
+	other.ID = "zz99zz"
+	for name, c := range map[string]struct {
+		polls []any
+		want  string
+	}{
+		"no plan":           {nil, "ran out"},
+		"another plan":      {[]any{other}, "replaced"},
+		"already confirmed": {[]any{record("running", "", "")}, "apply " + testID + " was already confirmed"},
+		"medewid fails":     {[]any{http.StatusInternalServerError}, "boom"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, srv := newFake(t)
+			f.polls = c.polls
+			code, stdout, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
+			if code != 1 || !strings.Contains(stderr, c.want) || strings.Contains(stdout, "This resets") {
+				t.Errorf("exit %d, stdout %q, stderr %q; want 1 and %q", code, stdout, stderr, c.want)
+			}
+			for _, call := range f.seen() {
+				if strings.HasSuffix(call, "/confirm") {
+					t.Errorf("confirm sent")
+				}
+			}
+		})
 	}
 }
 
@@ -509,7 +553,7 @@ func TestApplyUnexpectedState(t *testing.T) {
 	for _, state := range []string{"planned", "weird"} {
 		t.Run(state, func(t *testing.T) {
 			f, srv := newFake(t)
-			f.polls = []any{record("running", "", "", goodSteps[:1]...), record(state, "", "")}
+			f.polls = withPlan(record("running", "", "", goodSteps[:1]...), record(state, "", ""))
 			code, _, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
 			want := "unexpected state " + state + "; see: medewictl apply --status"
 			if code != 1 || !strings.Contains(stderr, want) {
@@ -657,6 +701,8 @@ func TestApplyPlanLines(t *testing.T) {
 		{Path: "PID 1/Eco", Old: "77.0°", New: "77.0°", AlreadySet: true},
 		{Path: "Profile/Slot", Old: "Lever", New: "3"},
 		{Path: "Alpha/New", Old: "", New: "12"},
+		{Path: "Alpha/Mode", Old: "STOP", New: "1", Word: true},
+		{Path: "Alpha/Kind", Old: "Auto", New: "2", AlreadySet: true, Word: true},
 	}
 	f.plan.Power, f.plan.Blind = "cold", true
 	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "x=1")
@@ -667,6 +713,8 @@ func TestApplyPlanLines(t *testing.T) {
 		"  PID 1/Eco      77.0° (already set)\n",
 		"  Profile/Slot   Lever -> 3\n",
 		"  Alpha/New      (not shown) -> 12\n",
+		"  Alpha/Mode     STOP -> 1 (the number stored; the menu shows a word for it)\n",
+		"  Alpha/Kind     Auto (already set: stored as 2)\n",
 		"The machine is in cold mode; cold mode will be lost.\n",
 		"medewid cannot see whether a program runs.\n",
 	)
@@ -721,7 +769,7 @@ func TestApplyOpenEnd(t *testing.T) {
 
 	// Without advice the retry comes first; without a backup no old image.
 	open.Advice = ""
-	f.polls = []any{open}
+	f.polls = withPlan(open)
 	code, _, stderr = execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
 	if code != 1 {
 		t.Fatalf("exit %d", code)
@@ -751,7 +799,7 @@ func TestApplyExitCodes(t *testing.T) {
 			if tc.findings != nil {
 				r.Findings = tc.findings
 			}
-			f.polls = []any{r}
+			f.polls = withPlan(r)
 			code, stdout, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
 			if code != tc.code || !strings.Contains(stdout, tc.stdout) || !strings.Contains(stderr, tc.stderr) {
 				t.Errorf("exit %d (want %d)\nstdout %q\nstderr %q", code, tc.code, stdout, stderr)
@@ -787,6 +835,9 @@ func TestApplyRetryRollback(t *testing.T) {
 			}
 			// --yes asks nothing.
 			f3, srv3 := newFake(t)
+			if form == "confirm" {
+				f3.polls = withPlan(goodPolls()...)
+			}
 			tty3 := newTTY("")
 			if code, _, _ := execApply(t, srv3, tty3, "apply", "--"+form, testID, "--yes"); code != 0 || tty3.opened != 0 {
 				t.Errorf("--yes: exit %d, tty opened %d, calls %v", code, tty3.opened, f3.seen())
@@ -797,13 +848,13 @@ func TestApplyRetryRollback(t *testing.T) {
 
 func TestApplyLostDaemon(t *testing.T) {
 	f, srv := newFake(t)
-	f.polls = []any{record("running", "", "", goodSteps[:1]...), 500, 500, 500, record("closed", "applied", "applied and verified")}
+	f.polls = withPlan(record("running", "", "", goodSteps[:1]...), 500, 500, 500, record("closed", "applied", "applied and verified"))
 	code, _, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
 	if code != 1 || !strings.Contains(stderr, "lost medewid; the apply runs on: medewictl apply --status") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 	// Two failures in a row are not three.
-	f.polls = []any{500, 500, record("closed", "applied", "applied and verified")}
+	f.polls = withPlan(500, 500, record("closed", "applied", "applied and verified"))
 	if code, _, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes"); code != 0 {
 		t.Errorf("two failures: exit %d, stderr %q", code, stderr)
 	}
@@ -895,6 +946,30 @@ func TestApplyOutFromEnv(t *testing.T) {
 	}
 }
 
+// --status names the first reason an apply was open, once a retry that
+// sent nothing has replaced the result.
+func TestApplyStatusFirstOpen(t *testing.T) {
+	cut := "partly written: the transfer was cut after block 40 of 91"
+	notSent := "retry not sent: the machine did not go idle; the apply is still open"
+	f, srv := newFake(t)
+	open := record("open", notSent, notSent, "session ended, entering the bootloader", cut, "retry: sending the new image again; it was open: "+cut)
+	open.Action, open.FirstOpen = "retry", cut
+	f.polls = []any{open}
+	code, stdout, _ := execApply(t, srv, nil, "apply", "--status")
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	inOrder(t, stdout, notSent+"\n", "first open because: "+cut+"\n", "is open.")
+
+	// The first time open, the reason is the message: no second line.
+	first := record("open", cut, cut, "session ended, entering the bootloader")
+	first.FirstOpen = cut
+	f.polls = []any{first}
+	if _, stdout, _ := execApply(t, srv, nil, "apply", "--status"); strings.Contains(stdout, "first open because") {
+		t.Errorf("first open, but the extra line:\n%s", stdout)
+	}
+}
+
 func TestStatusShowsApply(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"connected":true,"power":"eco","firmware":"3.2","last_brew":null,` +
@@ -969,6 +1044,7 @@ func TestApplyPlanRefusedHint(t *testing.T) {
 	// A refused confirm is no plan request: no hint.
 	f.planCode = 0
 	f.confirm, f.confErr = http.StatusBadRequest, "bad"
+	f.polls = withPlan()
 	_, _, stderr = execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
 	if strings.Contains(stderr, "levabak show") {
 		t.Errorf("confirm 400: hint printed: %q", stderr)
@@ -1066,7 +1142,8 @@ func TestApplyGuidanceOnlyWhenOpen(t *testing.T) {
 			t.Errorf("%s: stdout %q, stderr %q", a.State, stdout, stderr)
 		}
 	}
-	_, srv := newFake(t)
+	f, srv := newFake(t)
+	f.polls = withPlan(goodPolls()...)
 	code, stdout, stderr := execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
 	if code != 0 || strings.Contains(stdout+stderr, "Either way works") || strings.Contains(stdout+stderr, "To see what the machine holds") {
 		t.Errorf("good run: exit %d, stdout %q, stderr %q", code, stdout, stderr)
@@ -1097,7 +1174,7 @@ func TestApplyOpenGuidance(t *testing.T) {
 
 	// Advised rollback: the advised line, not the either-way line.
 	open.Advice = "rollback"
-	f.polls = []any{open}
+	f.polls = withPlan(open)
 	_, _, stderr = execApply(t, srv, nil, "apply", "--confirm", testID, "--yes")
 	inOrder(t, stderr, "(advised: the bootloader refused the image)", "--close", holds)
 	f.polls = []any{open}

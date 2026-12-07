@@ -109,6 +109,9 @@ type tuning struct {
 	restoreOpts restore.Options
 	// applyStoreWrite runs an apply record write; tests make it fail.
 	applyStoreWrite func(ctx context.Context, write func(context.Context) error) error
+	// waitQuiet waits until the line was quiet for gap after a damaged
+	// dump (leva.Conn.WaitQuiet); tests watch it.
+	waitQuiet func(ctx context.Context, conn *leva.Conn, gap time.Duration) error
 }
 
 func defaultTuning() tuning {
@@ -133,6 +136,7 @@ func defaultTuning() tuning {
 		planTTL:              15 * time.Minute,
 		frameMaxAge:          30 * time.Second,
 		newID:                newApplyID,
+		waitQuiet:            func(ctx context.Context, conn *leva.Conn, gap time.Duration) error { return conn.WaitQuiet(ctx, gap) },
 		backWait:             3 * time.Minute,
 		applyStoreWrite:      func(ctx context.Context, write func(context.Context) error) error { return write(ctx) },
 	}

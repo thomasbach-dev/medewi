@@ -138,6 +138,50 @@ func TestCheckDamaged(t *testing.T) {
 	}
 }
 
+// A problem's row names the file it is in: the MCm file for an mcm
+// problem, also when the MCu file was named; the MCu file for a pair
+// problem (as the src of a backup always was).
+func TestCheckRowNamesTheFile(t *testing.T) {
+	d := t.TempDir()
+	u := append([]string{backuptest.Cell(0, "PID 1..."), backuptest.Cell(1, "Kc    9.9 %/°")},
+		backuptest.ValidMCu()...)
+	pu := write(t, d, "2026-11-10T094200Z_3.2.mcu.txt", u)
+	m := eeprom(88)
+	m[2] = m[2][:len(m[2])-2] + "00" // a wrong record checksum
+	pm := write(t, d, "2026-11-10T094200Z_3.2.mcm.hex", m)
+	code, out, _ := run0(t, "check", "--format", "jsonl", pu)
+	if code != 1 {
+		t.Fatalf("code %d out %q", code, out)
+	}
+	kinds := map[string]bool{}
+	for _, r := range jsonRows(t, out) {
+		kind, _ := r["kind"].(string)
+		kinds[kind] = true
+		want := pu
+		if kind == "mcm" {
+			want = pm
+		}
+		if r["src"] != want {
+			t.Errorf("%s row: src %v, want %s", kind, r["src"], want)
+		}
+	}
+	if !kinds["mcm"] {
+		t.Errorf("kinds %v, want mcm rows: %s", kinds, out)
+	}
+	// Named by the MCm file, a pair row names the MCu file.
+	write(t, d, "2026-11-10T094200Z_3.2.mcm.hex", eeprom(88))
+	code, out, _ = run0(t, "check", "--format", "jsonl", pm)
+	rows := jsonRows(t, out)
+	if code != 1 || len(rows) == 0 {
+		t.Fatalf("code %d out %q", code, out)
+	}
+	for _, r := range rows {
+		if r["kind"] != "pair" || r["src"] != pu {
+			t.Errorf("row %v, want a pair row of %s", r, pu)
+		}
+	}
+}
+
 func TestCheckOneKindWarns(t *testing.T) {
 	d := t.TempDir()
 	p := write(t, d, "2026-11-10T094200Z_3.2.mcu.txt", backuptest.ValidMCu())

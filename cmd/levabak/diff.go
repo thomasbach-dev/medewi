@@ -42,9 +42,17 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	if fs.Changed("limit") && *format != "text" {
 		return fail(stderr, 2, "--limit is for --format text; jsonl and csv print every row (use --section or --path to narrow them)")
 	}
-	bks, code := loadBackups(fs.Args(), stderr)
+	bks, tk, code := loadBackupsTaken(fs.Args(), stderr)
 	if code != 0 {
 		return code
+	}
+	// Say which files came along from next to a file named alone, and
+	// how to leave their section out.
+	if len(tk.mcm) > 0 && *section != secSetting {
+		warn(stderr, "took the MCm files next to them along (%s); --section setting compares the settings alone", shortList(tk.mcm))
+	}
+	if len(tk.mcu) > 0 && *section != secEEPROM {
+		warn(stderr, "took the MCu files next to them along (%s); --section eeprom compares the EEPROM alone", shortList(tk.mcu))
 	}
 	if len(bks) != 2 {
 		var found []string
@@ -207,6 +215,15 @@ func keepChange(c backup.Change, prefix string, entries []backup.Entry) bool {
 		return strings.HasPrefix(prefix, c.Key) || strings.HasPrefix(c.Key, prefix)
 	}
 	return strings.HasPrefix(c.Key, prefix)
+}
+
+// shortList is the paths shortened (shortSrc), comma-separated.
+func shortList(paths []string) string {
+	s := make([]string, len(paths))
+	for i, p := range paths {
+		s[i] = shortSrc(p)
+	}
+	return strings.Join(s, ", ")
 }
 
 // kinds says which dumps b holds.

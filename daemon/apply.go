@@ -38,6 +38,9 @@ type ApplySet struct{ Path, Value string }
 type ApplyChange struct {
 	Path, Old, New string // as the MCu prints them
 	AlreadySet     bool   // Old equals New: no change
+	// Word: the MCu shows the setting as a word (Old), and New is the
+	// number stored for it; the word for New is not known.
+	Word bool
 }
 
 // ApplyStep is one step of a running apply, for people.
@@ -63,6 +66,11 @@ type Apply struct {
 	Message  string   // one line for people
 	Findings []string // MCu findings
 	Advice   string   // open: "rollback" after a refused transfer, else ""
+	// FirstOpen is the result of the first time the apply went open, its
+	// first reason; a retry or rollback keeps it. "" while it never was
+	// open. A record stored before this field takes its result here when
+	// it is read open.
+	FirstOpen string
 }
 
 // The results of a closed apply.
@@ -331,20 +339,45 @@ func planDumpErr(err error) error {
 func (d *Daemon) dumpTwice(ctx context.Context, conn *leva.Conn, cmd string) ([]string, error) {
 	var last error
 	for try := 1; try <= dumpTries; try++ {
-		lines, err := conn.CommandOpts(ctx, cmd, d.tn.dumpFirstLine, d.tn.dumpIdleGap)
+		lines, ps, err := d.dumpCmd(ctx, conn, cmd)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			last = &dumpError{text: fmt.Sprintf("the %s dump failed: %v", cmd, err), err: err}
-		} else if ps := backup.CheckDump(cmd, lines); len(ps) > 0 {
+		case len(ps) > 0:
 			last = &dumpError{text: fmt.Sprintf("the %s dump is damaged: %s", cmd, problemText(ps[0])), damaged: true}
-		} else {
+		default:
 			return lines, nil
 		}
 		slog.Warn("dump failed", "cmd", cmd, "try", try, "err", last)
 	}
 	return nil, last
+}
+
+// dumpCmd runs the dump cmd (MCu or MCm) with the dump timings and
+// checks the reply (backup.CheckDump). A reply with a problem may be a
+// dump cut by a pause longer than the idle gap that still runs, and a
+// command sent into a running dump restarted the controller once
+// (docs/machine-behaviour.md). So after one, dumpCmd waits until no
+// command output came for the dump idle gap (tuning.waitQuiet) before
+// it returns: the next command, a second try or any other, goes out on
+// a quiet line. The idle banner cannot tell: it is silent while the
+// report stream runs, as it always does here. A failed command needs no
+// wait: leva.Conn drains after an aborted one by itself. err is the
+// command's, or the wait's.
+func (d *Daemon) dumpCmd(ctx context.Context, conn *leva.Conn, cmd string) (lines []string, ps []backup.Problem, err error) {
+	lines, err = conn.CommandOpts(ctx, cmd, d.tn.dumpFirstLine, d.tn.dumpIdleGap)
+	if err != nil {
+		return lines, nil, err
+	}
+	if ps = backup.CheckDump(cmd, lines); len(ps) > 0 {
+		if werr := d.tn.waitQuiet(ctx, conn, d.tn.dumpIdleGap); werr != nil {
+			return lines, ps, fmt.Errorf("waiting for quiet after a damaged %s dump: %w", cmd, werr)
+		}
+	}
+	return lines, ps, nil
 }
 
 // problemText is a backup problem for people: "MCu line 3: …".
@@ -379,6 +412,7 @@ func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []by
 			Old:        old,
 			New:        printed(e, out, old),
 			AlreadySet: bytes.Equal(img[e.Offset:end], out[e.Offset:end]),
+			Word:       isWord(old),
 		})
 	}
 	line := func(path string) int {
@@ -391,6 +425,16 @@ func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []by
 		return cmp.Or(cmp.Compare(line(a.Path), line(b.Path)), cmp.Compare(a.Path, b.Path))
 	})
 	return out, changes, nil
+}
+
+// isWord reports whether an MCu value is a word: shown, not a number,
+// and not "not set" ("-", "-°").
+func isWord(v string) bool {
+	v = strings.TrimSpace(v)
+	if _, _, ok := backup.SplitNumber(v); ok || v == "" || strings.HasPrefix(v, "-") {
+		return false
+	}
+	return true
 }
 
 // printed is the entry's value in img as the MCu prints it: formatted by

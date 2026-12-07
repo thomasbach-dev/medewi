@@ -38,6 +38,8 @@ type applyRec struct {
 	Message  string        `json:"message"`
 	Findings []string      `json:"findings"`
 	Advice   string        `json:"advice"`
+	// FirstOpen is the first reason the apply was open; "" if never.
+	FirstOpen string `json:"first_open"`
 }
 
 type applyChange struct {
@@ -45,6 +47,7 @@ type applyChange struct {
 	Old        string `json:"old"`
 	New        string `json:"new"`
 	AlreadySet bool   `json:"already_set"`
+	Word       bool   `json:"word"` // the menu shows a word (old); new is the number stored
 }
 
 type applyStep struct {
@@ -363,7 +366,11 @@ func changesText(cs []applyChange) string {
 	changed := false
 	for _, ch := range cs {
 		pad := strings.Repeat(" ", width-len([]rune(ch.Path)))
-		if ch.AlreadySet {
+		switch {
+		case ch.AlreadySet && ch.Word:
+			fmt.Fprintf(&b, "  %s%s   %s (already set: stored as %s)\n", ch.Path, pad, ch.Old, ch.New)
+			continue
+		case ch.AlreadySet:
 			fmt.Fprintf(&b, "  %s%s   %s (already set)\n", ch.Path, pad, ch.New)
 			continue
 		}
@@ -372,7 +379,11 @@ func changesText(cs []applyChange) string {
 		if old == "" {
 			old = "(not shown)"
 		}
-		fmt.Fprintf(&b, "  %s%s   %s -> %s\n", ch.Path, pad, old, ch.New)
+		note := ""
+		if ch.Word {
+			note = " (the number stored; the menu shows a word for it)"
+		}
+		fmt.Fprintf(&b, "  %s%s   %s -> %s%s\n", ch.Path, pad, old, ch.New, note)
 	}
 	if !changed {
 		b.WriteString("nothing changes; the image is written back as it is\n")
@@ -452,23 +463,27 @@ func (c *applyClient) ranOut(id string) int {
 	return c.fail("plan %s is gone: it ran out (a plan is good for 15 minutes) or a newer plan replaced it; run the command again for a new plan", id)
 }
 
-// confirm confirms the plan id; without yes it shows the plan medewid
-// holds and asks first.
+// confirm confirms the plan id. It shows the plan medewid holds first:
+// with yes it prints it (so what was confirmed is in the output), without
+// it asks.
 func (c *applyClient) confirm(id string, yes bool) int {
-	if !yes {
-		p, err := c.getApply()
-		if err != nil {
-			return c.fail("%v", err)
-		}
-		switch {
-		case p != nil && p.ID == id && p.State != "planned":
-			return c.fail("apply %s was already confirmed; see: medewictl apply --status", id)
-		case p == nil || p.ID != id:
-			return c.ranOut(id)
-		}
+	p, err := c.getApply()
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	switch {
+	case p != nil && p.ID == id && p.State != "planned":
+		return c.fail("apply %s was already confirmed; see: medewictl apply --status", id)
+	case p == nil || p.ID != id:
+		return c.ranOut(id)
+	}
+	sum := planText(*p, c.e.now()) + costText(*p)
+	if yes {
+		c.out(sum)
+	} else {
 		hint := fmt.Sprintf("no terminal to ask on: plan %s was not applied. "+
 			"After a yes to the plan shown by --dry-run, run: medewictl apply --confirm %s --yes", id, id)
-		if code := c.ask(planText(*p, c.e.now())+costText(*p), hint); code != 0 {
+		if code := c.ask(sum, hint); code != 0 {
 			return code
 		}
 	}
@@ -638,6 +653,9 @@ func (c *applyClient) status(dir string) int {
 			fmt.Fprintf(&b, "%s %s\n", s.At.Local().Format(time.TimeOnly), s.Text)
 		}
 		b.WriteString(messageLine(*a))
+		if a.FirstOpen != "" && a.FirstOpen != a.Message {
+			b.WriteString("first open because: " + a.FirstOpen + "\n")
+		}
 		for _, f := range a.Findings {
 			b.WriteString("finding: " + f + "\n")
 		}

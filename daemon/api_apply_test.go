@@ -34,10 +34,11 @@ type planWire struct {
 		At   time.Time `json:"at"`
 		Text string    `json:"text"`
 	} `json:"steps"`
-	Result   string   `json:"result"`
-	Message  string   `json:"message"`
-	Findings []string `json:"findings"`
-	Advice   string   `json:"advice"`
+	Result    string   `json:"result"`
+	Message   string   `json:"message"`
+	Findings  []string `json:"findings"`
+	Advice    string   `json:"advice"`
+	FirstOpen string   `json:"first_open"`
 }
 
 // applyAPI is a daemon on the apply sim with its handler.
@@ -258,6 +259,9 @@ func TestAPIApplyOpen(t *testing.T) {
 	if rec.Code != 200 || got.State != "open" || got.ID != o.id || got.Advice != "" && got.Advice != "rollback" {
 		t.Errorf("open: code %d, %+v", rec.Code, got)
 	}
+	if got.FirstOpen == "" || got.FirstOpen != got.Result {
+		t.Errorf("first_open %q, want the result %q", got.FirstOpen, got.Result)
+	}
 	if rec := apiDo(t, h, "POST", "/api/apply/plan", `{}`); rec.Code != 409 {
 		t.Errorf("plan while open: code %d, want 409", rec.Code)
 	}
@@ -437,7 +441,14 @@ func TestAPIStatusApply(t *testing.T) {
 func TestPanelShowsApply(t *testing.T) {
 	t.Parallel()
 	html := string(panelHTML)
-	for _, want := range []string{`id="apply"`, `s.apply`, `"open"`, `"running"`} {
+	// Prominent: a line that says an apply is open, with its id and where
+	// to look, on a coloured box of its own.
+	for _, want := range []string{
+		`id="apply"`, `s.apply`, `"open"`, `"running"`,
+		`"Apply " + ap.id + " is open: " + ap.message + ". See: medewictl apply --status"`,
+		`"Apply " + ap.id + " is running: " + ap.message`,
+		`$("apply").className = ap.state`, `#apply.open {`, `#apply.running {`,
+	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the panel lacks %s", want)
 		}

@@ -511,7 +511,7 @@ func (d *Daemon) readImage(ctx context.Context) ([]byte, error) {
 				last = err
 				return
 			}
-			lines, err := conn.CommandOpts(ctx, "MCm", d.tn.dumpFirstLine, d.tn.dumpIdleGap)
+			lines, _, err := d.dumpCmd(ctx, conn, "MCm")
 			if err != nil {
 				last = err
 				return
@@ -701,6 +701,9 @@ func (d *Daemon) endEntry(e *applyEntry, state ApplyState, result, message strin
 		x.State, x.Result, x.Message = state, result, message
 		if state == ApplyClosed {
 			x.Advice = "" // advice is for an open apply
+		}
+		if state == ApplyOpen && x.FirstOpen == "" {
+			x.FirstOpen = result
 		}
 		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: message})
 	})

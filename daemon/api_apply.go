@@ -28,6 +28,9 @@ type applyJSON struct {
 	Message  string       `json:"message"`
 	Findings []string     `json:"findings"`
 	Advice   string       `json:"advice"`
+	// FirstOpen is the first reason the apply was open; a retry or
+	// rollback keeps it. "" while it never was open.
+	FirstOpen string `json:"first_open"`
 }
 
 type changeJSON struct {
@@ -35,6 +38,9 @@ type changeJSON struct {
 	Old        string `json:"old"`
 	New        string `json:"new"`
 	AlreadySet bool   `json:"already_set"`
+	// Word: the machine shows the setting as a word (old); new is the
+	// number stored.
+	Word bool `json:"word"`
 }
 
 type stepJSON struct {
@@ -56,8 +62,9 @@ func toApplyJSON(a Apply) applyJSON {
 		Power:   a.Power, Blind: a.Blind,
 		Steps:  make([]stepJSON, len(a.Steps)),
 		Result: a.Result, Message: a.Message,
-		Findings: append([]string{}, a.Findings...),
-		Advice:   a.Advice,
+		Findings:  append([]string{}, a.Findings...),
+		Advice:    a.Advice,
+		FirstOpen: a.FirstOpen,
 	}
 	for i, c := range a.Changes {
 		out.Changes[i] = changeJSON(c)

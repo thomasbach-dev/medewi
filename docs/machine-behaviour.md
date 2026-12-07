@@ -421,7 +421,10 @@ Tray 250 ml, Purge 2000 ml.
   and the LCD backlight came on. One observation; earlier captures with
   complete dumps and 1.3 s between them did not disturb anything. Both
   the daemon and `levacap` now fetch dumps with `leva.DumpIdleGap` (2 s)
-  and send nothing more after a dump that fails `backup.CheckDump`.
+  and `levacap` sends nothing more after a dump that fails
+  `backup.CheckDump`. The daemon waits after such a dump until no
+  command output came for one more idle gap, and only then sends its
+  next command (for a plan or an apply: one second try).
 - The daemon serves backups as `text/plain; charset=iso-8859-1`, the
   bodies byte-identical to the machine's reply.
 - **EEPROM layout** (`MCm` image, little-endian; all from the pre/post

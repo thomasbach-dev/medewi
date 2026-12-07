@@ -876,6 +876,18 @@ func TestRetryNotSent(t *testing.T) {
 	if got.State != ApplyOpen || got.ID != first.ID || got.Advice != "rollback" || got.Result != want || got.Message != want {
 		t.Errorf("state %q, id %q, advice %q, result %q, message %q; want open, %q, rollback, %q", got.State, got.ID, got.Advice, got.Result, got.Message, first.ID, want)
 	}
+	// The first reason stays, also through a second retry that sends nothing.
+	if first.FirstOpen == "" || first.FirstOpen != first.Result || got.FirstOpen != first.FirstOpen {
+		t.Errorf("FirstOpen %q, then %q; want the first result %q both times", first.FirstOpen, got.FirstOpen, first.Result)
+	}
+	waitFor(t, "reports after the retry", func() bool { return e.d.Status().Reporting })
+	if err := e.d.RetryApply(reqCtx(t), first.ID); err != nil {
+		t.Fatalf("second RetryApply: %v", err)
+	}
+	got = waitApplyEnd(t, e.d)
+	if got.State != ApplyOpen || got.Result != want || got.FirstOpen != first.FirstOpen {
+		t.Errorf("after the second retry: state %q, result %q, FirstOpen %q; want open, %q, %q", got.State, got.Result, got.FirstOpen, want, first.FirstOpen)
+	}
 	stored, rec := storedApply(t, e.st)
 	sameJSON(t, "the stored record and Apply()", stored, got)
 	if rec.State != "open" {
@@ -888,10 +900,52 @@ func TestRetryNotSent(t *testing.T) {
 	if _, err := e.d.PlanApply(reqCtx(t), nil); !errors.Is(err, ErrApplyOpen) {
 		t.Errorf("PlanApply: %v, want ErrApplyOpen", err)
 	}
-	if n := dials.Load(); n != 2 {
-		t.Errorf("restore dials %d, want 2", n)
+	if n := dials.Load(); n != 3 {
+		t.Errorf("restore dials %d, want 3", n)
 	}
 	bootConns(t, s, 1)
+}
+
+// A record stored before FirstOpen existed reads as before; an open one
+// takes its result as the first reason, and a retry keeps it.
+func TestStartOpenOldRecord(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	st := openStore(t)
+	want := storeRecord(t, st, ApplyOpen, "apply", stepEntering, "partly written: the transfer was cut after block 4 of 91")
+	rec, ok, err := st.Apply(context.Background())
+	if err != nil || !ok {
+		t.Fatalf("Apply: %v, %v", ok, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(rec.Doc, &doc); err != nil {
+		t.Fatal(err)
+	}
+	delete(doc["Apply"].(map[string]any), "FirstOpen")
+	if rec.Doc, err = json.Marshal(doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveApply(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	gate := make(chan struct{})
+	close(gate)
+	e := startWith(t, s, st, nil, gate, func(k *tuning) {
+		k.restoreOpts.Dial = func(context.Context, string) (net.Conn, error) { return nil, errors.New("test: no answer") }
+	})
+	waitFor(t, "reports", func() bool { return e.d.Status().Reporting })
+	a, _ := e.d.Apply()
+	if a.State != ApplyOpen || a.Result != want.Result || a.FirstOpen != want.Result {
+		t.Errorf("Apply() = %q, result %q, FirstOpen %q; want open, %q, %q", a.State, a.Result, a.FirstOpen, want.Result, want.Result)
+	}
+	if err := e.d.RetryApply(reqCtx(t), want.ID); err != nil {
+		t.Fatalf("RetryApply: %v", err)
+	}
+	got := waitApplyEnd(t, e.d)
+	if got.State != ApplyOpen || got.FirstOpen != want.Result || got.Result == want.Result {
+		t.Errorf("after the retry: state %q, result %q, FirstOpen %q; want open, a new result, FirstOpen %q", got.State, got.Result, got.FirstOpen, want.Result)
+	}
+	bootConns(t, s, 0)
 }
 
 // A rollback whose stop sees no idle banner sends nothing and leaves the

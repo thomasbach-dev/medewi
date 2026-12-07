@@ -232,7 +232,7 @@ func (d *Daemon) dump(ctx context.Context, cmd string) (Dump, error) {
 		if rerr = d.refuse(conn, d.Status(), false); rerr != nil {
 			return
 		}
-		lines, err := conn.CommandOpts(ctx, cmd, d.tn.dumpFirstLine, d.tn.dumpIdleGap)
+		lines, _, err := d.dumpCmd(ctx, conn, cmd)
 		if err != nil {
 			rerr = fmt.Errorf("daemon: %s dump: %w", cmd, err)
 			return

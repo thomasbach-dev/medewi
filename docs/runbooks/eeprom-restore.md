@@ -369,6 +369,17 @@ or close.
 Type "apply" to go on:
 ```
 
+For a setting that the menu shows as a word, the line shows the word
+now and the number that will be stored, with a note:
+
+```
+  Menu/Setting   STOP -> 1 (the number stored; the menu shows a word for it)
+```
+
+medewid does not know which word the menu shows for the new number;
+`levabak show --eeprom` lists the number behind the word of today. A
+value that is already set reads `STOP (already set: stored as 0)`.
+
 Read each line of the change list. The plan is good for 15 minutes; a
 new plan replaces it. `good until` is local time (backup names carry
 UTC); the minutes in brackets are what is left, rounded up, or `ran
@@ -454,7 +465,9 @@ by itself:
    prints `pre-apply backup: kept in medewid; ...`.
 2. It shows the barista the changes and the cost, and asks.
 3. Only after her own yes for this plan: `medewictl apply --confirm ID
-   --yes`. Without `--yes`, `--confirm ID` asks at the terminal.
+   --yes`. It prints the plan and its cost first, then confirms. If
+   the plan is gone (ran out, replaced) it says so and confirms nothing.
+   Without `--yes`, `--confirm ID` asks at the terminal.
 
 The same holds for `--retry ID` and `--rollback ID`: each is a new
 reset and needs its own yes. `--close` resets nothing, but an agent runs
@@ -475,7 +488,8 @@ from it (`docs/machine-behaviour.md`, "Connection").
 What you see:
 
 - medewictl ends with `The apply ID is open.` and three commands.
-- `medewictl status` and the ops panel show the apply's line.
+- `medewictl status` shows the apply's line. The ops panel shows it on
+  a red box: `Apply ID is open: ... See: medewictl apply --status`.
 - The metric `medewi_apply_open` is 1, and the alert
   `MedewidApplyOpen` goes off (if you set it up, `docs/deployment.md`).
 - medewid refuses the power switch and new plans: `an apply is open;
@@ -570,7 +584,11 @@ verified` after a retry, `rolled back and verified` after a rollback (a
 rollback does not read `MCu`). Anything else leaves the apply open
 again, with the same id. If a retry or rollback sends nothing (for
 example, the machine did not go idle), the apply stays open as it was:
-`retry not sent: ...; the apply is still open`.
+`retry not sent: ...; the apply is still open`. From then on
+`medewictl apply --status` adds the line `first open because: ...`:
+the reason the apply was open in the first place (a cut transfer, a
+refused image, ...). Choose between retry and rollback by that reason,
+as above.
 
 A retry or rollback is refused while a brew is open, a program shows,
 or medewid is released or not connected. Right after medewid connects

@@ -57,7 +57,7 @@ func checkCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			if p.Line > 0 {
 				line = strconv.Itoa(p.Line)
 			}
-			t.rows = append(t.rows, []string{b.Src, b.Note, line, string(p.Kind), p.Text})
+			t.rows = append(t.rows, []string{problemSrc(b, p.Kind), b.Note, line, string(p.Kind), p.Text})
 		}
 		var regions []backup.Region
 		if b.MCu != nil {
@@ -101,6 +101,19 @@ func checkCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// problemSrc is the file a problem of kind k is in: the MCm file for an
+// mcm problem, the MCu file for an mcu one, and the backup's src (the MCu
+// file of a pair) for a contradiction between the two.
+func problemSrc(b *backup.Backup, k backup.Kind) string {
+	switch {
+	case k == backup.KindMCm && b.MCmPath != "":
+		return b.MCmPath
+	case k == backup.KindMCu && b.MCuPath != "":
+		return b.MCuPath
+	}
+	return b.Src
 }
 
 // count is "1 problem", "2 problems".

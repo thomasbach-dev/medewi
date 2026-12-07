@@ -33,6 +33,7 @@ import (
 	"github.com/thomasbach-dev/medewi/daemon"
 	"github.com/thomasbach-dev/medewi/leva"
 	"github.com/thomasbach-dev/medewi/rawlog"
+	"github.com/thomasbach-dev/medewi/restore"
 	"github.com/thomasbach-dev/medewi/store"
 	"github.com/thomasbach-dev/medewi/systime"
 	"github.com/thomasbach-dev/medewi/watch"
@@ -384,32 +385,20 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 	return code
 }
 
-// bootloaderAddr checks the --bootloader value against the machine's address,
-// by the rules of levarestore: the same host, and not the machine's own
-// port-23 address. It returns "" for no value: the daemon then takes the
-// machine's host with port 2323.
+// bootloaderAddr checks --machine and --bootloader with
+// restore.CheckAddrs, the rules levarestore uses too, and returns the
+// bootloader address: the flag, or for none the machine's host with port
+// 2323. A refusal names the flag.
 func bootloaderAddr(machine, flag string) (string, error) {
-	if flag == "" {
-		return "", nil
-	}
-	host, mport, merr := net.SplitHostPort(machine)
-	bhost, bport, err := net.SplitHostPort(flag)
-	if err == nil {
-		if n, perr := strconv.ParseUint(bport, 10, 16); perr != nil || n == 0 {
-			err = errors.New("the port is not a number from 1 to 65535")
+	addr, err := restore.CheckAddrs(machine, flag)
+	if ae := (*restore.AddrError)(nil); errors.As(err, &ae) {
+		name := "--machine"
+		if ae.Bootloader {
+			name = "--bootloader"
 		}
+		return "", fmt.Errorf("%s %w", name, err)
 	}
-	switch {
-	case err != nil:
-		return "", fmt.Errorf("--bootloader %q: %w; give HOST:PORT", flag, err)
-	case merr != nil:
-		return "", fmt.Errorf("--machine %q: %w; give HOST:PORT", machine, merr)
-	case strings.EqualFold(bhost, host) && bport == mport:
-		return "", fmt.Errorf("--bootloader %q is the machine's port-23 address; give the bootloader's address (the machine's host, port 2323)", flag)
-	case !strings.EqualFold(bhost, host):
-		return "", fmt.Errorf("--bootloader %q: its host is not the machine's host %q; both ports are on the machine", flag, host)
-	}
-	return flag, nil
+	return addr, err
 }
 
 // loadTLS builds the server config: TLS 1.3 and a verified client

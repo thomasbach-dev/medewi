@@ -13,6 +13,9 @@
   #lcd { background: #223; color: #cdf; padding: .4rem; font-size: 1rem; }
   #mark { font-size: 1.1rem; padding: .6rem; width: 60%; }
   #msg { min-height: 1.5rem; color: #a00; }
+  #apply { margin: .5rem 0; padding: .6rem; border-radius: .3rem; font-weight: bold; }
+  #apply.open { background: #a00; color: #fff; }
+  #apply.running { background: #fd4; }
 </style>
 </head>
 <body>
@@ -52,7 +55,12 @@ async function refresh() {
     }
     const ap = s.apply && (s.apply.state === "open" || s.apply.state === "running") ? s.apply : null;
     $("apply").hidden = !ap;
-    if (ap) $("apply").textContent = ap.message;
+    if (ap) {
+      $("apply").className = ap.state;
+      $("apply").textContent = ap.state === "open"
+        ? "Apply " + ap.id + " is open: " + ap.message + ". See: medewictl apply --status"
+        : "Apply " + ap.id + " is running: " + ap.message;
+    }
     $("reclaim").hidden = !s.released_until;
     $("lcd").hidden = !s.display;
     if (s.display) $("lcd").textContent = s.display.rows.join("\n");
