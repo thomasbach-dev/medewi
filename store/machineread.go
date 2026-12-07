@@ -77,8 +77,10 @@ func sameSetpoint(a, b *float64) bool {
 
 // AddMachineRead stores what m holds. New slot contents become library
 // profiles. When the result equals the newest read (firmware, in use,
-// setpoint, slots, doses), only that read's LastSeenAt moves and changed
-// is false. newProfiles lists the ids stored by this call.
+// setpoint, slots, doses), only that read's LastSeenAt moves (never
+// backwards) and changed is false. newProfiles lists the ids stored by
+// this call. The newest read is the one stored last, whatever the clock
+// said.
 //
 // A profile stored by this call gets "made from" set when the same slot of
 // the newest read held another profile under the same, non-empty label.
@@ -89,7 +91,7 @@ func (s *Store) AddMachineRead(m backup.Machine, firmware, origin string, now ti
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	prev, err := scanMachineRead(tx.QueryRow(machineReadSelect + ` ORDER BY read_at DESC, id DESC LIMIT 1`))
+	prev, err := scanMachineRead(tx.QueryRow(machineReadSelect + ` ORDER BY id DESC LIMIT 1`))
 	havePrev := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return MachineRead{}, false, nil, err
@@ -136,13 +138,15 @@ func (s *Store) AddMachineRead(m backup.Machine, firmware, origin string, now ti
 		}
 		if prev.Firmware == firmware && prev.InUse == m.InUse && sameSetpoint(prev.SetpointC, m.SetpointC) &&
 			string(prevContent) == string(content) {
-			if _, err := tx.Exec(`UPDATE machine_reads SET last_seen_at = ? WHERE id = ?`, ts(now), prev.ID); err != nil {
-				return MachineRead{}, false, nil, err
+			if now.After(prev.LastSeenAt) { // a clock step back does not move it backwards
+				if _, err := tx.Exec(`UPDATE machine_reads SET last_seen_at = ? WHERE id = ?`, ts(now), prev.ID); err != nil {
+					return MachineRead{}, false, nil, err
+				}
+				prev.LastSeenAt = now.UTC()
 			}
 			if err := tx.Commit(); err != nil {
 				return MachineRead{}, false, nil, err
 			}
-			prev.LastSeenAt = now.UTC()
 			return prev, false, nil, nil
 		}
 	}
@@ -168,7 +172,7 @@ func (s *Store) AddMachineRead(m backup.Machine, firmware, origin string, now ti
 
 // LastMachineRead returns the newest read, or ErrNotFound.
 func (s *Store) LastMachineRead() (MachineRead, error) {
-	r, err := scanMachineRead(s.db.QueryRow(machineReadSelect + ` ORDER BY read_at DESC, id DESC LIMIT 1`))
+	r, err := scanMachineRead(s.db.QueryRow(machineReadSelect + ` ORDER BY id DESC LIMIT 1`))
 	if errors.Is(err, sql.ErrNoRows) {
 		return MachineRead{}, ErrNotFound
 	}
@@ -177,7 +181,7 @@ func (s *Store) LastMachineRead() (MachineRead, error) {
 
 // MachineReads lists up to limit reads, newest first.
 func (s *Store) MachineReads(limit int) ([]MachineRead, error) {
-	rows, err := s.db.Query(machineReadSelect+` ORDER BY read_at DESC, id DESC LIMIT ?`, limit)
+	rows, err := s.db.Query(machineReadSelect+` ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}

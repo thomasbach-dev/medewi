@@ -184,6 +184,35 @@ func TestAddMachineReadSetpointGone(t *testing.T) {
 	}
 }
 
+// TestMachineReadClockStepBack: after a clock step back the read stored
+// last is still the newest, and last seen does not move backwards.
+func TestMachineReadClockStepBack(t *testing.T) {
+	s, _ := openTemp(t)
+	m1, m2 := testMachine(), testMachine()
+	m2.InUse = 2
+	if _, _, _, err := s.AddMachineRead(m1, "3.2", "medewictl", readAt); err != nil {
+		t.Fatal(err)
+	}
+	earlier := readAt.Add(-time.Hour)
+	r2, _, _, err := s.AddMachineRead(m2, "3.2", "medewictl", earlier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last, err := s.LastMachineRead(); err != nil || last.ID != r2.ID {
+		t.Fatalf("last %+v, %v; want #%d", last, err, r2.ID)
+	}
+	if all, err := s.MachineReads(10); err != nil || len(all) != 2 || all[0].ID != r2.ID {
+		t.Fatalf("reads %+v, %v", all, err)
+	}
+	r3, changed, _, err := s.AddMachineRead(m2, "3.2", "medewictl", earlier.Add(-time.Hour))
+	if err != nil || changed || r3.ID != r2.ID || !r3.LastSeenAt.Equal(earlier) {
+		t.Fatalf("equal read: %+v, changed %v, %v", r3, changed, err)
+	}
+	if last, err := s.LastMachineRead(); err != nil || !last.LastSeenAt.Equal(earlier) {
+		t.Fatalf("last seen %v, %v; want %v", last.LastSeenAt, err, earlier)
+	}
+}
+
 func TestMachineReadsOrder(t *testing.T) {
 	s, _ := openTemp(t)
 	for i := 0; i < 3; i++ {
