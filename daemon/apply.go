@@ -38,6 +38,9 @@ type ApplySet struct{ Path, Value string }
 type ApplyChange struct {
 	Path, Old, New string // as the MCu prints them
 	AlreadySet     bool   // Old equals New: no change
+	// Word: the MCu shows the setting as a word (Old), and New is the
+	// number stored for it; the word for New is not known.
+	Word bool
 }
 
 // ApplyStep is one step of a running apply, for people.
@@ -384,6 +387,7 @@ func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []by
 			Old:        old,
 			New:        printed(e, out, old),
 			AlreadySet: bytes.Equal(img[e.Offset:end], out[e.Offset:end]),
+			Word:       isWord(old),
 		})
 	}
 	line := func(path string) int {
@@ -396,6 +400,16 @@ func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []by
 		return cmp.Or(cmp.Compare(line(a.Path), line(b.Path)), cmp.Compare(a.Path, b.Path))
 	})
 	return out, changes, nil
+}
+
+// isWord reports whether an MCu value is a word: shown, not a number,
+// and not "not set" ("-", "-°").
+func isWord(v string) bool {
+	v = strings.TrimSpace(v)
+	if _, _, ok := backup.SplitNumber(v); ok || v == "" || strings.HasPrefix(v, "-") {
+		return false
+	}
+	return true
 }
 
 // printed is the entry's value in img as the MCu prints it: formatted by

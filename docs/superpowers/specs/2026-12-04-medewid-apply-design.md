@@ -217,7 +217,9 @@ The answer holds:
   letters and digits);
 - the changes: path, old value, new value, each as `MCu` prints them.
   A pair whose value is already set is listed as "already set" and is
-  not a change;
+  not a change. For a setting the `MCu` shows as a word, the new value
+  is the number stored, and the change says so (`word`; issue #110):
+  medewid does not know the word for the new number;
 - the firmware version;
 - the cost: the power state now, whether medewid will put it back
   (eco, standby) or cannot (cold mode: "cold mode will be lost"), and

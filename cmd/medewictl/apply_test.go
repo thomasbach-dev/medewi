@@ -30,6 +30,7 @@ type tChange struct {
 	Old        string `json:"old"`
 	New        string `json:"new"`
 	AlreadySet bool   `json:"already_set"`
+	Word       bool   `json:"word"`
 }
 
 type tApply struct {
@@ -658,6 +659,8 @@ func TestApplyPlanLines(t *testing.T) {
 		{Path: "PID 1/Eco", Old: "77.0°", New: "77.0°", AlreadySet: true},
 		{Path: "Profile/Slot", Old: "Lever", New: "3"},
 		{Path: "Alpha/New", Old: "", New: "12"},
+		{Path: "Alpha/Mode", Old: "STOP", New: "1", Word: true},
+		{Path: "Alpha/Kind", Old: "Auto", New: "2", AlreadySet: true, Word: true},
 	}
 	f.plan.Power, f.plan.Blind = "cold", true
 	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "x=1")
@@ -668,6 +671,8 @@ func TestApplyPlanLines(t *testing.T) {
 		"  PID 1/Eco      77.0° (already set)\n",
 		"  Profile/Slot   Lever -> 3\n",
 		"  Alpha/New      (not shown) -> 12\n",
+		"  Alpha/Mode     STOP -> 1 (the number stored; the menu shows a word for it)\n",
+		"  Alpha/Kind     Auto (already set: stored as 2)\n",
 		"The machine is in cold mode; cold mode will be lost.\n",
 		"medewid cannot see whether a program runs.\n",
 	)

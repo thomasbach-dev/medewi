@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -469,6 +470,39 @@ func TestEdit(t *testing.T) {
 	b := backup.Backup{MCu: backup.ParseMCu(applyMCuLines(out)), MCm: backup.ParseMCm(applyMCmLines(out))}
 	if ps := b.Problems(f.Layout, true); len(ps) != 0 {
 		t.Errorf("problems %+v", ps)
+	}
+}
+
+// A setting the MCu shows as a word gets the number stored as New, and
+// Word says so; also when it is already set. A number or an unset value
+// is no word.
+func TestEditWord(t *testing.T) {
+	t.Parallel()
+	f := applyFixture(t)
+	u := backup.ParseMCu(f.MCu)
+	mode := f.Image[0x16]
+	_, changes, err := edit(f.Layout, u, f.Image, []ApplySet{
+		{Path: "Alpha/Mode", Value: "2"},
+		{Path: "Alpha/Level", Value: "9"},
+		{Path: "Alpha/Temp", Value: "92"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ApplyChange{
+		{Path: "Alpha/Level", Old: "3", New: "9"},
+		{Path: "Alpha/Mode", Old: applyModes[mode], New: "2", Word: true},
+		{Path: "Alpha/Temp", Old: "-°", New: "92°"},
+	}
+	if !slices.Equal(changes, want) {
+		t.Errorf("changes %+v, want %+v", changes, want)
+	}
+	_, changes, err = edit(f.Layout, u, f.Image, []ApplySet{{Path: "Alpha/Mode", Value: strconv.Itoa(int(mode))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []ApplyChange{{Path: "Alpha/Mode", Old: applyModes[mode], New: strconv.Itoa(int(mode)), AlreadySet: true, Word: true}}; !slices.Equal(changes, want) {
+		t.Errorf("already set: changes %+v, want %+v", changes, want)
 	}
 }
 

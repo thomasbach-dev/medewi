@@ -47,6 +47,7 @@ type applyChange struct {
 	Old        string `json:"old"`
 	New        string `json:"new"`
 	AlreadySet bool   `json:"already_set"`
+	Word       bool   `json:"word"` // the menu shows a word (old); new is the number stored
 }
 
 type applyStep struct {
@@ -365,7 +366,11 @@ func changesText(cs []applyChange) string {
 	changed := false
 	for _, ch := range cs {
 		pad := strings.Repeat(" ", width-len([]rune(ch.Path)))
-		if ch.AlreadySet {
+		switch {
+		case ch.AlreadySet && ch.Word:
+			fmt.Fprintf(&b, "  %s%s   %s (already set: stored as %s)\n", ch.Path, pad, ch.Old, ch.New)
+			continue
+		case ch.AlreadySet:
 			fmt.Fprintf(&b, "  %s%s   %s (already set)\n", ch.Path, pad, ch.New)
 			continue
 		}
@@ -374,7 +379,11 @@ func changesText(cs []applyChange) string {
 		if old == "" {
 			old = "(not shown)"
 		}
-		fmt.Fprintf(&b, "  %s%s   %s -> %s\n", ch.Path, pad, old, ch.New)
+		note := ""
+		if ch.Word {
+			note = " (the number stored; the menu shows a word for it)"
+		}
+		fmt.Fprintf(&b, "  %s%s   %s -> %s%s\n", ch.Path, pad, old, ch.New, note)
 	}
 	if !changed {
 		b.WriteString("nothing changes; the image is written back as it is\n")

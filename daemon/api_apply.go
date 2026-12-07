@@ -38,6 +38,9 @@ type changeJSON struct {
 	Old        string `json:"old"`
 	New        string `json:"new"`
 	AlreadySet bool   `json:"already_set"`
+	// Word: the machine shows the setting as a word (old); new is the
+	// number stored.
+	Word bool `json:"word"`
 }
 
 type stepJSON struct {

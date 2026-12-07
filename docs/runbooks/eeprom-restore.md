@@ -369,6 +369,17 @@ or close.
 Type "apply" to go on:
 ```
 
+For a setting that the menu shows as a word, the line shows the word
+now and the number that will be stored, with a note:
+
+```
+  Menu/Setting   STOP -> 1 (the number stored; the menu shows a word for it)
+```
+
+medewid does not know which word the menu shows for the new number;
+`levabak show --eeprom` lists the number behind the word of today. A
+value that is already set reads `STOP (already set: stored as 0)`.
+
 Read each line of the change list. The plan is good for 15 minutes; a
 new plan replaces it. `good until` is local time (backup names carry
 UTC); the minutes in brackets are what is left, rounded up, or `ran
