@@ -985,19 +985,28 @@ func TestApplyMachineNotBack(t *testing.T) {
 	}
 }
 
+// A stop during the transfer does not cut it: Run returns only after the
+// bootloader session ended, and the record stays running. The sim holds
+// block 5 until the test lets it go on, so the stop lands in the transfer
+// whatever the clock.
 func TestApplyShutdownDuringTransfer(t *testing.T) {
 	t.Parallel()
 	reached := make(chan struct{})
-	var once sync.Once
+	gate := make(chan struct{})
+	var reachedOnce, gateOnce sync.Once
+	release := func() { gateOnce.Do(func() { close(gate) }) }
+	defer release() // a failed test must not leave the sim stuck
 	s := applySim(t, sim.Config{XmodemFault: func(block, try int) xmodem.Fault {
 		if block == 5 && try == 1 {
-			once.Do(func() { close(reached) })
-			return xmodem.FaultDrop // the sender waits for the ACK, then sends again
+			reachedOnce.Do(func() { close(reached) })
+			<-gate // the sim stands still until the test lets the transfer go on
 		}
 		return xmodem.FaultNone
 	}})
 	e := startApply(t, s, nil, func(k *tuning) {
-		k.restoreOpts.Sender = xmodem.Sender{AckTimeout: 500 * time.Millisecond}
+		// The gate, not the sender's timeout, holds the transfer: the
+		// sender must not send block 5 again while it waits.
+		k.restoreOpts.Sender = xmodem.Sender{AckTimeout: time.Hour}
 	})
 	p := planApply(t, e.d, setGain)
 	if err := e.d.ConfirmApply(reqCtx(t), p.ID); err != nil {
@@ -1008,7 +1017,24 @@ func TestApplyShutdownDuringTransfer(t *testing.T) {
 	case <-time.After(waitLong):
 		t.Fatal("the transfer did not reach block 5")
 	}
-	e.stop() // Run returns only after the bootloader session ended
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		e.stop()
+	}()
+	// The worker ends on the stop; Run then waits for the transfer.
+	select {
+	case <-e.d.workerDone:
+	case <-time.After(waitLong):
+		t.Fatal("the stop did not end the worker")
+	}
+	select {
+	case <-stopped:
+		t.Fatal("Run returned while the transfer was held")
+	default:
+	}
+	release()
+	<-stopped
 	if !bytes.Equal(s.Image(), gain30()) {
 		t.Error("the transfer was cut: the sim does not hold the whole new image")
 	}

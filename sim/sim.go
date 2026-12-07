@@ -110,7 +110,8 @@ type Config struct {
 	// XmodemFault, if set, is the fault hook of the bootloader's XMODEM
 	// receiver (see xmodem.Receiver.Fault), for tests of a sender's retries.
 	// It runs with the server's lock held, so it must not call methods of
-	// the Server.
+	// the Server. It may block to hold the transfer at a block: the whole
+	// server stands still until it returns.
 	XmodemFault func(block, try int) xmodem.Fault
 	// MCmImage, if set, changes the image that MCm answers with after an
 	// image was written: the reply is made from what it returns for a copy
