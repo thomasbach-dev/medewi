@@ -129,7 +129,9 @@ func (a *api) status(w http.ResponseWriter, _ *http.Request) {
 		Display       *displayJSON     `json:"display"`
 		ReleasedUntil *time.Time       `json:"released_until"`
 		Apply         *applyStatusJSON `json:"apply"`
-	}{s.Connected, s.SpecOK, s.Ready, s.MachineReady, s.BrewOpen, s.Power, s.Firmware, s.Temp, s.Setpoint, last, display, s.ReleasedUntil, ap})
+		ReadStale     bool             `json:"machine_read_stale"`
+		StaleLabel    string           `json:"stale_label"`
+	}{s.Connected, s.SpecOK, s.Ready, s.MachineReady, s.BrewOpen, s.Power, s.Firmware, s.Temp, s.Setpoint, last, display, s.ReleasedUntil, ap, s.MachineReadStale, s.StaleLabel})
 }
 
 type displayJSON struct {

@@ -2,11 +2,15 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/leva"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -29,8 +33,65 @@ func (d *Daemon) recordRead(img []byte, firmware, origin string) (store.MachineR
 		d.update(func(s *Status) { s.ReadRefusal = &ReadRefusal{At: now, Message: err.Error()} })
 		return store.MachineRead{}, false, err
 	}
-	d.update(func(s *Status) { s.ReadRefusal = nil })
+	d.update(func(s *Status) {
+		s.ReadRefusal = nil
+		d.setReadLabels(r)
+		d.markStale(s)
+	})
 	return r, changed, nil
+}
+
+// fieldSelectedProfile is the report field with the label of the
+// profile the machine has selected.
+const fieldSelectedProfile = "Selected profile"
+
+// selectedLabel returns the trimmed selected profile label of a report;
+// "" if the spec lacks the field, it is masked or it is empty.
+func selectedLabel(rec leva.Record) string {
+	f, ok := rec.Field(fieldSelectedProfile)
+	if !ok {
+		return ""
+	}
+	l := strings.TrimSpace(f.Raw)
+	if strings.Trim(l, "?") == "" {
+		return ""
+	}
+	return l
+}
+
+// setReadLabels keeps the slot labels of r. The caller holds d.mu.
+func (d *Daemon) setReadLabels(r store.MachineRead) {
+	d.readLabels = d.readLabels[:0:0]
+	for _, sl := range r.Slots {
+		d.readLabels = append(d.readLabels, strings.TrimSpace(sl.Label))
+	}
+	d.haveRead = true
+}
+
+// markStale sets or clears the stale mark of s: stale when a read
+// exists, the stream names a label and no slot of the read has it. The
+// caller holds d.mu.
+func (d *Daemon) markStale(s *Status) {
+	s.MachineReadStale, s.StaleLabel = false, ""
+	if d.haveRead && d.selected != "" && !slices.Contains(d.readLabels, d.selected) {
+		s.MachineReadStale, s.StaleLabel = true, d.selected
+	}
+}
+
+// loadReadLabels loads the labels of the last stored read at start.
+func (d *Daemon) loadReadLabels() {
+	r, err := d.Store().LastMachineRead()
+	if errors.Is(err, store.ErrNotFound) {
+		return
+	}
+	if err != nil {
+		slog.Error("loading the last machine read; no stale mark until the next read", "err", err)
+		return
+	}
+	d.update(func(s *Status) {
+		d.setReadLabels(r)
+		d.markStale(s)
+	})
 }
 
 func (d *Daemon) storeRead(img []byte, firmware, origin string, now time.Time) (store.MachineRead, bool, error) {

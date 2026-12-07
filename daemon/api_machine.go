@@ -118,12 +118,13 @@ func (a *api) machine(w http.ResponseWriter, _ *http.Request) {
 		storeFail(w, "last machine read", "", err)
 		return
 	}
+	st := a.d.Status()
 	writeJSON(w, http.StatusOK, struct {
 		Read        readJSON     `json:"read"`
 		Stale       bool         `json:"stale"`
 		StaleLabel  string       `json:"stale_label"`
 		LastRefusal *refusalJSON `json:"last_refusal"`
-	}{out, false, "", refusal})
+	}{out, st.MachineReadStale, st.StaleLabel, refusal})
 }
 
 // machineReads lists the newest reads, up to limit (default 20, 1-200).

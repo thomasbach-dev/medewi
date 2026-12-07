@@ -73,6 +73,11 @@ type Status struct {
 	// ReadRefusal is the last machine read that was refused; a stored
 	// read clears it. Not in /api/status.
 	ReadRefusal *ReadRefusal
+	// MachineReadStale: the stream names a selected profile whose label
+	// is in no slot of the last machine read, so the machine was edited
+	// since; StaleLabel is that label. In memory only.
+	MachineReadStale bool
+	StaleLabel       string
 }
 
 // ReadRefusal is why a machine read was refused, and when.
