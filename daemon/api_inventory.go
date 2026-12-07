@@ -21,6 +21,7 @@ func (a *api) inventoryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/drinks", a.listDrinks)
 	mux.HandleFunc("POST /api/drinks", a.saveDrink)
 	mux.HandleFunc("PUT /api/drinks/{id}", a.saveDrink)
+	a.batchRoutes(mux)
 }
 
 // pathID reads the {id} of a PUT route. For a POST route (no id) it
