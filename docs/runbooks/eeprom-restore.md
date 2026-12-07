@@ -465,7 +465,9 @@ by itself:
    prints `pre-apply backup: kept in medewid; ...`.
 2. It shows the barista the changes and the cost, and asks.
 3. Only after her own yes for this plan: `medewictl apply --confirm ID
-   --yes`. Without `--yes`, `--confirm ID` asks at the terminal.
+   --yes`. It prints the plan and its cost first, then confirms. If
+   the plan is gone (ran out, replaced) it says so and confirms nothing.
+   Without `--yes`, `--confirm ID` asks at the terminal.
 
 The same holds for `--retry ID` and `--rollback ID`: each is a new
 reset and needs its own yes. `--close` resets nothing, but an agent runs

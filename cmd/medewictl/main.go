@@ -67,7 +67,8 @@ func usage(w io.Writer) {
                              $MEDEWICTL_BACKUP_DIR), asks on the terminal;
                              FILE (- for stdin) is one JSON object of strings,
                              {"PATH": "VALUE"}; a key given twice: the last wins
-  apply --confirm ID [--yes] confirm a plan (--yes: the barista said yes to it)
+  apply --confirm ID [--yes] confirm a plan (--yes: the barista said yes to it);
+                             prints the plan first, then asks or (--yes) goes on
   apply --retry ID [--yes]   open apply: send the new settings again
   apply --rollback ID [--yes]
                              open apply: send the old settings

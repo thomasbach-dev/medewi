@@ -463,23 +463,27 @@ func (c *applyClient) ranOut(id string) int {
 	return c.fail("plan %s is gone: it ran out (a plan is good for 15 minutes) or a newer plan replaced it; run the command again for a new plan", id)
 }
 
-// confirm confirms the plan id; without yes it shows the plan medewid
-// holds and asks first.
+// confirm confirms the plan id. It shows the plan medewid holds first:
+// with yes it prints it (so what was confirmed is in the output), without
+// it asks.
 func (c *applyClient) confirm(id string, yes bool) int {
-	if !yes {
-		p, err := c.getApply()
-		if err != nil {
-			return c.fail("%v", err)
-		}
-		switch {
-		case p != nil && p.ID == id && p.State != "planned":
-			return c.fail("apply %s was already confirmed; see: medewictl apply --status", id)
-		case p == nil || p.ID != id:
-			return c.ranOut(id)
-		}
+	p, err := c.getApply()
+	if err != nil {
+		return c.fail("%v", err)
+	}
+	switch {
+	case p != nil && p.ID == id && p.State != "planned":
+		return c.fail("apply %s was already confirmed; see: medewictl apply --status", id)
+	case p == nil || p.ID != id:
+		return c.ranOut(id)
+	}
+	sum := planText(*p, c.e.now()) + costText(*p)
+	if yes {
+		c.out(sum)
+	} else {
 		hint := fmt.Sprintf("no terminal to ask on: plan %s was not applied. "+
 			"After a yes to the plan shown by --dry-run, run: medewictl apply --confirm %s --yes", id, id)
-		if code := c.ask(planText(*p, c.e.now())+costText(*p), hint); code != 0 {
+		if code := c.ask(sum, hint); code != 0 {
 			return code
 		}
 	}

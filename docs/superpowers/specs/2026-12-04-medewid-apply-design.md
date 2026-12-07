@@ -254,7 +254,9 @@ the barista carries the cost. It is a belt, not a lock.
 - **`--dry-run`:** makes the plan, prints it with its id, saves the
   backup, and stops.
 - **`--confirm ID --yes`:** confirms a plan made earlier, without a
-  question. `--yes` is only taken together with an id (`--confirm`,
+  question. It first fetches the plan (`GET /api/apply`) and prints it
+  with its cost, as the question shows it, so what was confirmed is in
+  the output; a plan it cannot show is not confirmed (issue #110). `--yes` is only taken together with an id (`--confirm`,
   `--retry`, `--rollback`): a caller cannot confirm changes that
   nobody saw. `--confirm ID` without `--yes` asks at the terminal.
 - **An agent** runs `--dry-run`, shows the barista the changes and the
