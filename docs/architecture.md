@@ -146,8 +146,13 @@ session. See the
 - `brew/` — brew recorder: pump runs as episodes, classification, curves.
 - `store/` — SQLite persistence of brews, their curves and an optional
   free-text note per brew (`notes`, set via `POST /api/brews/{id}/note`),
-  the machine release and the one apply record (schema version 3). Settings
-  backups are files that `medewictl backup` writes, not database rows.
+  the machine release and the one apply record. Settings backups are files
+  that `medewictl backup` writes, not database rows. The schema is at
+  version 1 again ([decision 0010](decisions/0010-recipe-data-model.md)),
+  with the inventory and recipe tables:
+  `roasters`, `coffees`, `drinks`, `batches`, `recipes` and
+  `recipe_versions`. A recipe is one per batch and drink; its versions
+  are numbered, and the store refuses to change or delete one.
 - `rawlog/` — raw traffic log: gzip'd per-session JSON lines, allowlist
   that keeps license-key replies out, retention, marks as notes, the
   session's XML name as an `xml:` note in every file.
@@ -155,8 +160,9 @@ session. See the
   (`panel.html`, embedded), power control, machine READY (`[READY]`),
   display sampling, marks and the apply (see "Changing settings" above).
 - `cmd/medewid` — the daemon binary (mTLS API, plaintext health listener).
-- `cmd/medewictl` — client for status, power, release/reclaim, marks, brew notes, backups
-  and `apply`.
+- `cmd/medewictl` — client for status, power, release/reclaim, marks, brew notes, backups,
+  `apply`, and the inventory and recipes (`roaster`, `coffee`, `drink`,
+  `batch`, `recipe`).
 - `program/` — finds machine program runs (warm-up, autotune, pressure and
   flow test, backflush, descale, purge) in report samples and LCD frames;
   pure, no I/O. `logview` feeds it for `levalog programs`.
@@ -214,12 +220,31 @@ session. See the
   `summary` over `logview`, installed on brewhost by the module.
 - `nix/module.nix` — the `nixosModules.medewid` service.
 
+## Inventory and recipes
+
+The API under `/api` (mTLS, JSON) has these routes:
+
+- `GET /api/roasters`, `POST /api/roasters`, `PUT /api/roasters/{id}`
+- `GET /api/coffees`, `POST /api/coffees`, `PUT /api/coffees/{id}`
+- `GET /api/drinks`, `POST /api/drinks`, `PUT /api/drinks/{id}`
+- `GET /api/batches`, `POST /api/batches`, `PUT /api/batches/{id}`,
+  `POST /api/batches/{id}/portion`, `/finish` and `/reopen`
+- `GET /api/recipes`, `POST /api/recipes`, `GET /api/recipes/{id}`,
+  `POST /api/recipes/{id}/versions`
+
+`medewictl` has a command group for each: `roaster`, `coffee`, `drink`,
+`batch` and `recipe`. A recipe list shows the current version and the
+doses left of its batch. This is the record only: medewi does not load
+a recipe onto the machine, and a shot is not yet linked to a version.
+
 ## Build order
 
 1. Capture session against the real machine → protocol fixtures.
 2. Simulator + protocol library (developed against the fixtures).
 3. Daemon: exporter, shot capture → DB, HTTP API — **implemented** (phase 2);
-   recipe execution is still to come.
+   recipes and the inventory are stored (slice 1 of
+   [decision 0010](decisions/0010-recipe-data-model.md)); profiles,
+   linking shots to recipes, export and recipe execution are still to come.
 4. Web UI: guided mode and barista mode.
 5. Extensions: hot-water dosing, steam guidance, settings push (write
    paths: [decision 0007](decisions/0007-settings-write-mechanisms.md)),

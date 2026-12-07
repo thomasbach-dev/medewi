@@ -18,7 +18,10 @@ restore session and the read-back compare), used by `cmd/levarestore`
 (sends a backup's EEPROM image to the bootloader and reads it back) and
 by medewid's apply (`medewictl apply`: changes settings with an edited
 image, a plan, a yes and read-backs; decision 0009)
-and the NixOS module `nix/module.nix`; recipe execution is still to come.
+and the NixOS module `nix/module.nix`; the store holds the inventory
+(roasters, coffees, batches, drinks) and recipes in versions, with
+`medewictl` commands for them (decision 0010); profiles, linking
+shots to recipes and recipe execution are still to come.
 Start with
 [docs/architecture.md](docs/architecture.md); decisions live in
 [docs/decisions/](docs/decisions/), plans in `docs/superpowers/plans/`,

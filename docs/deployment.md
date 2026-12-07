@@ -525,6 +525,35 @@ to run while an old name is set and the new one is not, and names the
 new one: rename them in your shell profile, `.envrc` and scripts.
 `MEDEWID_URL` keeps its name.
 
+### Upgrading to the recipe store (schema starts again at version 1)
+
+The release with the recipe store starts the database schema again at
+version 1, without a migration
+([decision 0010](decisions/0010-recipe-data-model.md)). The old brews
+are not carried over. medewid does not read a database of the old
+schema, does not change it and does not delete it. At start it stops
+with this message:
+
+```
+medewid: <path> holds a database of the old schema, which this version does not read.
+medewid has not changed the file and will not delete it.
+If an apply is open in it, close it first with the previous medewid version (medewictl apply --status shows it).
+Then move the file away and start medewid again: it creates a new, empty database.
+```
+
+What to do:
+
+1. Stop medewid.
+2. With the old medewid version still installed, run
+   `medewictl apply --status`. If an apply is open, retry, roll back
+   or close it before you go on.
+3. Move the database file away, for example to
+   `/var/lib/medewid/medewi.db.old`. Keep it if you want the old brews.
+4. Start medewid with the new version. It creates a new, empty
+   database.
+
+Going back to the old version needs the moved file.
+
 ## Brew notes
 
 A recorded brew can carry one short note, for example a verdict after
