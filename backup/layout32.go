@@ -9,7 +9,7 @@ var layout32 = Layout{Firmware: "3.2", Entries: sorted(
 	[]Entry{
 		{0x0087, "u8", 1, 0, "settings checksum (XOR)", "", false, "confirmed", "its change equals the XOR of the changed settings bytes in 16 backup pairs"},
 		{0x0132, "u16", 0.1, 0, "PID 1 steam beep setpoint (°)", "PID 1/Steam beep/Setpoint", true, "likely", "equals MCu, unchanged"},
-		{0x0134, "u16", 0.1, 0, "PID 1 eco setpoint (°)", "PID 1/Eco", true, "likely", "equals MCu, unchanged"},
+		{0x0134, "u16", 0.1, 0, "PID 1 eco setpoint (°)", "PID 1/Eco", true, "confirmed", "set by an apply, MCu showed the new value"},
 		{0x0136, "u16", 0.1, 0, "PID 1 reset setpoint (°)", "PID 1/Reset", true, "likely", "equals MCu, unchanged"},
 		{0x0138, "u16", 0.1, 0, "PID 1 user setpoint 1 (°)", "PID 1/SP User 1", true, "confirmed", "- -> 92.2 -> -"},
 		{0x013A, "u16", 0.1, 0, "PID 1 user setpoint 2 (°)", "PID 1/SP User 2", true, "likely", "next to user setpoint 1, unset"},

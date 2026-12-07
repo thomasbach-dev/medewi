@@ -238,7 +238,7 @@ medewictl note --clear 42                   # remove it
 medewictl backup [--out DIR] [--note TEXT]   # DIR defaults to $MEDEWICTL_BACKUP_DIR
 medewictl release --until=+1h30min  # free the machine; default +1h; also 15:00 (systemd.time)
 medewictl reclaim                   # take it back early
-medewictl apply --set 'Eco/Setpoint=79'     # change a setting: plan, backup, question, restore, read-back
+medewictl apply --set 'PID 1/Eco=79'        # change a setting: plan, backup, question, restore, read-back
 medewictl apply --status                    # the current or last apply
 medewictl --insecure --url http://127.0.0.1:8080 status
 ```

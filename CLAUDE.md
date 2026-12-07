@@ -96,9 +96,7 @@ local, gitignored `.envrc` — see the README's Configuration section.
   `--status` are free. The question shows the plan's changes and cost
   (the `--dry-run` output); the yes covers that plan's id only.
   `--close` resets nothing, but an agent runs it only when the person
-  says so. Until the first apply on the machine is recorded in
-  `docs/machine-behaviour.md`, agents do not use `medewictl apply` with
-  `--yes` against the machine: the person types the yes at the terminal.
+  says so.
 - **Real-machine contact only when the user explicitly asks.** Machine
   tests are double-gated (`MEDEWI_MACHINE_ADDR` set AND
   `MEDEWI_MACHINE_CONFIRM=1`). At most one process talks to the machine;
