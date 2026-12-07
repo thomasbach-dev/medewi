@@ -148,8 +148,9 @@ session. See the
   free-text note per brew (`notes`, set via `POST /api/brews/{id}/note`),
   the machine release and the one apply record. Settings backups are files
   that `medewictl backup` writes, not database rows. The schema is at
-  version 1 again ([decision 0010](decisions/0010-recipe-data-model.md)),
-  with the inventory and recipe tables:
+  version 2. Slice 1 started it again at version 1
+  ([decision 0010](decisions/0010-recipe-data-model.md)), with the
+  inventory and recipe tables:
   `roasters`, `coffees`, `drinks`, `batches`, `recipes` and
   `recipe_versions`. A recipe is one per batch and drink; its versions
   are numbered, and the store refuses to change or delete one. Schema
@@ -254,9 +255,10 @@ a recipe onto the machine, and a shot is not yet linked to a version.
 
 More routes under `/api`:
 
-- `POST /api/machine/read` (a read now; 409 with the reason when it is
-  refused), `GET /api/machine` (the last read, whether it is stale and
-  the last refusal; 404 without a read), `GET /api/machine/reads`
+- `POST /api/machine/read` (a read now; 422 with the reason when the
+  image is refused; the dump's own refusals keep their statuses),
+  `GET /api/machine` (the last read, whether it is stale and the last
+  refusal; 404 without a read), `GET /api/machine/reads`
   (`?limit=`, 1-200, default 20)
 - `GET /api/profiles`, `GET /api/profiles/{id}`, `PUT /api/profiles/{id}`
   (name and "made from"), `POST /api/profiles/{id}/archive` and
@@ -266,7 +268,8 @@ More routes under `/api`:
   archived one a 409.
 
 The read is the daemon's only new use of the machine: `MCm` through the
-existing dump path. The stale mark is not stored. `medewictl machine
+existing dump path. The stale mark (the selected profile's label is in no slot's label
+of the last read) is not stored. `medewictl machine
 read|show|history` and `medewictl profile list|show|set|archive|unarchive`
 use these routes, and `recipe add` and `recipe set` take `--profile`.
 The library holds what the machine held; nothing is written to the

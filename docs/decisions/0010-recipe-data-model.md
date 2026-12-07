@@ -67,8 +67,8 @@ detail.
      read, not to a profile. A read that differs only in them is a new
      read and makes no new profile. A dose is part of a read, not a
      library record.
-   - A read is stale when the profile the report stream names is in no
-     slot of the last read. The mark lives in memory: after a restart
+   - A read is stale when the label of the selected profile in the
+     report stream is the label of no slot of the last read. The mark lives in memory: after a restart
      the next report sets it again.
    - A refused read never fails what triggered it. A backup or an apply
      goes on; the refusal and its time are kept in memory and shown by
