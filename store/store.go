@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -16,54 +15,6 @@ import (
 
 // ErrNotFound is returned for an unknown brew id.
 var ErrNotFound = errors.New("store: not found")
-
-const schemaVersion = 3
-
-const schemaV1 = `
-CREATE TABLE IF NOT EXISTS brews (
-	id INTEGER PRIMARY KEY,
-	started_at TEXT NOT NULL,
-	ended_at TEXT,
-	kind TEXT,
-	duration_s REAL,
-	peak_bar REAL,
-	volume_ml REAL,
-	notes TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS brew_points (
-	brew_id INTEGER NOT NULL REFERENCES brews(id),
-	seq INTEGER NOT NULL,
-	t_ms INTEGER NOT NULL,
-	temp REAL,
-	setpoint REAL,
-	pressure REAL,
-	flow REAL,
-	heat REAL,
-	PRIMARY KEY(brew_id, seq)
-);
-CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
-`
-
-// schemaV2 adds the single-row table holding the machine release end time.
-const schemaV2 = `
-CREATE TABLE IF NOT EXISTS machine_release (
-	id INTEGER PRIMARY KEY CHECK (id = 1),
-	until TEXT NOT NULL
-);
-`
-
-// schemaV3 adds the single-row table holding the apply record.
-const schemaV3 = `
-CREATE TABLE IF NOT EXISTS apply (
-	id INTEGER PRIMARY KEY CHECK (id = 1),
-	apply_id TEXT NOT NULL,
-	state TEXT NOT NULL,
-	old_image BLOB NOT NULL,
-	new_image BLOB NOT NULL,
-	doc BLOB NOT NULL,
-	updated TEXT NOT NULL
-);
-`
 
 // Store is the brew database.
 type Store struct {
@@ -86,73 +37,6 @@ type Brew struct {
 type Point struct {
 	TMs                                  int64 // milliseconds since the brew started
 	Temp, Setpoint, Pressure, Flow, Heat *float64
-}
-
-// Open opens (and if empty, initialises) the database at path.
-func Open(path string) (*Store, error) {
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, err
-	}
-	s := &Store{db: db}
-	if err := s.migrate(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return s, nil
-}
-
-func (s *Store) migrate() error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(schemaV1); err != nil {
-		return err
-	}
-	var version sql.NullInt64
-	if err := tx.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil {
-		return err
-	}
-	switch {
-	case !version.Valid:
-		for _, q := range []string{schemaV2, schemaV3} {
-			if _, err := tx.Exec(q); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`INSERT INTO schema_version (version) VALUES (?)`, schemaVersion); err != nil {
-			return err
-		}
-	case version.Int64 == 1:
-		// Irreversible: brews of the removed kind "interrupted" are deleted
-		// with their curves.
-		for _, q := range []string{
-			`DELETE FROM brew_points WHERE brew_id IN (SELECT id FROM brews WHERE kind = 'interrupted')`,
-			`DELETE FROM brews WHERE kind = 'interrupted'`,
-			schemaV2,
-			schemaV3,
-			`UPDATE schema_version SET version = 3`,
-		} {
-			if _, err := tx.Exec(q); err != nil {
-				return err
-			}
-		}
-	case version.Int64 == 2:
-		for _, q := range []string{
-			schemaV3,
-			`UPDATE schema_version SET version = 3`,
-		} {
-			if _, err := tx.Exec(q); err != nil {
-				return err
-			}
-		}
-	case version.Int64 != schemaVersion:
-		return fmt.Errorf("store: unsupported schema version %d (want %d)", version.Int64, schemaVersion)
-	}
-	return tx.Commit()
 }
 
 // Close closes the database.

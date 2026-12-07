@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -161,25 +160,6 @@ func TestCloseDangling(t *testing.T) {
 	}
 }
 
-func TestUnknownSchemaVersion(t *testing.T) {
-	s, path := openTemp(t)
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE schema_version SET version = 99`); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-	if s2, err := Open(path); err == nil {
-		_ = s2.Close()
-		t.Fatal("Open accepted schema version 99")
-	}
-}
-
 func TestBrewsLimitNewestFirst(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTemp(t)
@@ -307,55 +287,6 @@ func TestTimestampsSortAsText(t *testing.T) {
 	}
 	if len(got) != 2 || !got[0].StartedAt.Equal(base.Add(500*time.Millisecond)) || !got[1].StartedAt.Equal(base) {
 		t.Errorf("round trip = %+v", got)
-	}
-}
-
-func TestMigrateV1(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "brews.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{
-		schemaV1,
-		`INSERT INTO schema_version VALUES (1)`,
-		`INSERT INTO brews (id, started_at, ended_at, kind) VALUES (1, '2026-01-01T00:00:00.000000000Z', '2026-01-01T00:00:01.000000000Z', 'interrupted')`,
-		`INSERT INTO brews (id, started_at, ended_at, kind) VALUES (2, '2026-01-02T00:00:00.000000000Z', '2026-01-02T00:00:01.000000000Z', 'shot')`,
-		`INSERT INTO brew_points (brew_id, seq, t_ms) VALUES (1, 0, 0), (1, 1, 250), (2, 0, 0)`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
-
-	for range 2 { // the second Open checks idempotence
-		s, err := Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx := context.Background()
-		brews, err := s.Brews(ctx, 10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(brews) != 1 || brews[0].ID != 2 {
-			t.Fatalf("Brews = %+v, want only brew 2", brews)
-		}
-		if _, err := s.Points(ctx, 1); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("Points(1) err = %v, want ErrNotFound", err)
-		}
-		if pts, err := s.Points(ctx, 2); err != nil || len(pts) != 1 {
-			t.Fatalf("Points(2) = %v, %v; want 1 point", pts, err)
-		}
-		var v int
-		if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&v); err != nil || v != 3 {
-			t.Fatalf("version = %d, %v; want 3", v, err)
-		}
-		if _, ok, err := s.Release(ctx); err != nil || ok {
-			t.Fatalf("Release = ok %v, %v; want none", ok, err)
-		}
-		_ = s.Close()
 	}
 }
 

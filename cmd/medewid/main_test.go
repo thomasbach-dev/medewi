@@ -5,9 +5,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -837,5 +839,48 @@ func TestBootloaderFlagRefused(t *testing.T) {
 	r := start(t, append(args, "--bootloader", net.JoinHostPort(host, "2323"))...)
 	if code := r.shutdown(); code != 0 {
 		t.Fatalf("flag over env: exit %d\n%s", code, r.stderr.String())
+	}
+}
+
+func TestOldDatabaseStops(t *testing.T) {
+	clearEnv(t)
+	machine, xml := startSim(t)
+	args := append(baseArgs(t, machine, xml), "--insecure-http")
+	path := argVal(t, args, "--db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE schema_version (version INTEGER NOT NULL)`,
+		`INSERT INTO schema_version VALUES (3)`,
+		`CREATE TABLE brews (id INTEGER PRIMARY KEY, started_at TEXT NOT NULL)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, se := runExit(t, args...)
+	want := "medewid: " + path + " holds a database of the old schema, which this version does not read.\n" +
+		"medewid has not changed the file and will not delete it.\n" +
+		"If an apply is open in it, close it first with the previous medewid version (medewictl apply --status shows it).\n" +
+		"Then move the file away and start medewid again: it creates a new, empty database.\n"
+	if code != 1 || !strings.Contains(se, want) {
+		t.Errorf("exit %d, stderr %q; want 1 and %q", code, se, want)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha256.Sum256(before) != sha256.Sum256(after) {
+		t.Error("the old database file changed")
 	}
 }

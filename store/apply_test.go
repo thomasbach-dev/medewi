@@ -3,8 +3,6 @@ package store
 import (
 	"bytes"
 	"context"
-	"database/sql"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -86,52 +84,5 @@ func TestApplyReplace(t *testing.T) {
 	var n int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM apply`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("rows = %d, %v; want 1", n, err)
-	}
-}
-
-func TestMigrateV2ToV3(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "brews.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{
-		schemaV1,
-		schemaV2,
-		`INSERT INTO schema_version VALUES (2)`,
-		`INSERT INTO brews (id, started_at, ended_at, kind) VALUES (1, '2026-01-01T00:00:00.000000000Z', '2026-01-01T00:00:01.000000000Z', 'shot')`,
-		`INSERT INTO brew_points (brew_id, seq, t_ms) VALUES (1, 0, 0)`,
-		`INSERT INTO machine_release (id, until) VALUES (1, '2026-01-02T00:00:00.000000000Z')`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
-
-	for range 2 { // the second Open checks idempotence
-		s, err := Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx := context.Background()
-		if brews, err := s.Brews(ctx, 10); err != nil || len(brews) != 1 || brews[0].ID != 1 {
-			t.Fatalf("Brews = %+v, %v; want brew 1", brews, err)
-		}
-		if pts, err := s.Points(ctx, 1); err != nil || len(pts) != 1 {
-			t.Fatalf("Points = %v, %v; want 1 point", pts, err)
-		}
-		want := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
-		if got, ok, err := s.Release(ctx); err != nil || !ok || !got.Equal(want) {
-			t.Fatalf("Release = %v, %v, %v; want %v", got, ok, err, want)
-		}
-		if _, ok, err := s.Apply(ctx); err != nil || ok {
-			t.Fatalf("Apply = ok %v, %v; want none", ok, err)
-		}
-		var v int
-		if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&v); err != nil || v != 3 {
-			t.Fatalf("version = %d, %v; want 3", v, err)
-		}
-		_ = s.Close()
 	}
 }
