@@ -441,7 +441,14 @@ func TestAPIStatusApply(t *testing.T) {
 func TestPanelShowsApply(t *testing.T) {
 	t.Parallel()
 	html := string(panelHTML)
-	for _, want := range []string{`id="apply"`, `s.apply`, `"open"`, `"running"`} {
+	// Prominent: a line that says an apply is open, with its id and where
+	// to look, on a coloured box of its own.
+	for _, want := range []string{
+		`id="apply"`, `s.apply`, `"open"`, `"running"`,
+		`"Apply " + ap.id + " is open: " + ap.message + ". See: medewictl apply --status"`,
+		`"Apply " + ap.id + " is running: " + ap.message`,
+		`$("apply").className = ap.state`, `#apply.open {`, `#apply.running {`,
+	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the panel lacks %s", want)
 		}

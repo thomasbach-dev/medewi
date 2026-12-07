@@ -692,7 +692,8 @@ started: …; nothing was sent", or with the refusal ("an apply is open; see:
 medewictl apply --status", a brew is open, a program runs, the settings changed since the plan, no
 bootloader address). `GET /api/status` carries the apply's id, state
 and one line; the ops panel shows that line while an apply runs or is
-open.
+open, on a coloured box: `Apply ID is open: LINE. See: medewictl apply
+--status` (red), or `Apply ID is running: LINE` (yellow).
 
 If medewid cannot read its apply record at start, it does not start;
 the error names the apply record. See the runbook, "medewid does not
