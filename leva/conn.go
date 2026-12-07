@@ -80,9 +80,18 @@ type Conn struct {
 	nc  net.Conn
 	cfg config
 
-	cmdMu sync.Mutex // serialises Command (one collector at a time)
-	quiet bool       // guarded by cmdMu: previous Command aborted, reply may be pending
-	wmu   sync.Mutex // serialises writes to nc
+	// cmdSem is the command lock (see lock): it serialises commands and
+	// stream controls, one collector at a time.
+	cmdSem chan struct{}
+	// quiet: an aborted command's reply may still run; the next command
+	// or stream control first drains until no output came for quietGap.
+	// Both guarded by cmdSem.
+	quiet    bool
+	quietGap time.Duration
+	// newTimer starts the timers of the waits for a reply's lines and for
+	// quiet; tests replace it before the first command.
+	newTimer func(time.Duration) timer
+	wmu      sync.Mutex // serialises writes to nc
 
 	mu        sync.Mutex // guards everything below
 	id        string
@@ -155,6 +164,8 @@ func NewConn(nc net.Conn, opts ...Option) *Conn {
 		displayFrames: make(chan []byte, cfg.reportBuf),
 		notices:       make(chan []byte, noticeBuf),
 		done:          make(chan struct{}),
+		newTimer:      newRealTimer,
+		cmdSem:        make(chan struct{}, 1),
 	}
 	go c.readLoop()
 	return c
@@ -335,88 +346,209 @@ func (c *Conn) send(ctx context.Context, line string) error {
 //
 // If a Command is aborted by its context after the command was written, the
 // machine's reply may still arrive. The next Command therefore first waits
-// for one idle gap of silence, discarding whatever command output arrives,
-// before sending. Residual risk: a reply that is delayed by more than the
-// idle gap can still leak into a later Command's result; that is inherent
-// to idle-gap collection.
+// until no command output came for the aborted command's idle gap (at
+// least the configured one), discarding whatever arrives, before sending.
+// So a dump given up halfway, read with DumpIdleGap, is waited out with
+// DumpIdleGap: a command sent into a running dump restarted the
+// controller once. The stream controls (StartReports, StartDisplay,
+// StopReports) wait for the same drain. Residual risk: a reply that pauses
+// for longer than that gap can still leak into a later Command's result,
+// or take the next command in; that is inherent to idle-gap collection.
+// WaitQuiet waits for silence on purpose, for example after a dump that
+// came back damaged.
 func (c *Conn) Command(ctx context.Context, cmd string) ([]string, error) {
 	return c.CommandOpts(ctx, cmd, c.cfg.firstLine, c.cfg.idleGap)
 }
 
 // CommandOpts is Command with per-call timings: firstLine bounds the wait for
 // the first output line and idleGap ends collection after that. Use it for
-// replies that pause mid-stream (long settings dumps). The quiet-drain before
-// sending still uses the configured idle gap.
+// replies that pause mid-stream (long settings dumps). If it is aborted
+// after sending, the next command's drain waits for idleGap of silence
+// (or the configured idle gap, if that is longer).
 func (c *Conn) CommandOpts(ctx context.Context, cmd string, firstLine, idleGap time.Duration) ([]string, error) {
-	c.cmdMu.Lock()
-	defer c.cmdMu.Unlock()
-
-	notify := make(chan struct{}, 1)
-	c.mu.Lock()
-	c.collect, c.lines, c.notify = true, nil, notify
-	c.mu.Unlock()
-	take := func() []string {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		l := c.lines
-		c.collect, c.lines, c.notify = false, nil, nil
-		return l
+	if err := c.lock(ctx); err != nil {
+		return nil, err
 	}
+	defer c.unlock()
+
+	notify, take := c.startCollect()
 	// fail maps a waitIdle outcome to Command's result.
 	fail := func(err error) ([]string, error) {
 		lines := take()
 		if err == errConnDone {
-			if e := c.Err(); e != nil {
-				return lines, e
-			}
-			return lines, ErrClosed
+			return lines, c.connErr()
 		}
 		return nil, err
 	}
 
-	if c.quiet {
-		if err := c.waitIdle(ctx, notify, c.cfg.idleGap, c.cfg.idleGap); err != nil {
-			return fail(err)
-		}
-		c.quiet = false
-		c.mu.Lock()
-		c.lines = nil
-		// Drop tokens for the discarded lines so phase 1 below only reacts to
-		// output of this command. Under mu, so no new token is lost.
-		select {
-		case <-notify:
-		default:
-		}
-		c.mu.Unlock()
+	if err := c.drain(ctx, notify); err != nil {
+		return fail(err)
 	}
-
 	if err := c.send(ctx, cmd); err != nil {
 		take()
-		c.quiet = true // the write may have been partially delivered
+		c.owe(idleGap) // the write may have been partially delivered
 		return nil, err
 	}
 	if err := c.waitIdle(ctx, notify, firstLine, idleGap); err != nil {
 		if err != errConnDone {
-			c.quiet = true // command sent, reply still pending
+			c.owe(idleGap) // command sent, reply still pending
 		}
 		return fail(err)
 	}
 	return take(), nil
 }
 
+// WaitQuiet waits until no command output has come for gap, and discards
+// what came meanwhile; a drain still owed by an aborted command (see
+// Command) is waited out with the longer of the two gaps. Reports, frames,
+// banners and notices go on as usual and do not count. Use it before a
+// command that must not go into a reply that may still run, such as the
+// second try after a dump came back damaged. It returns ctx's error, or
+// the connection's if it ends; the drain then stays owed.
+func (c *Conn) WaitQuiet(ctx context.Context, gap time.Duration) error {
+	if err := c.lock(ctx); err != nil {
+		return err
+	}
+	defer c.unlock()
+	notify, take := c.startCollect()
+	defer take()
+	if c.quiet {
+		gap = max(gap, c.quietGap)
+	}
+	if err := c.waitIdle(ctx, notify, gap, gap); err != nil {
+		if err == errConnDone {
+			return c.connErr()
+		}
+		return err
+	}
+	c.quiet, c.quietGap = false, 0
+	return nil
+}
+
+// lock takes the command lock, or gives up with ctx.
+func (c *Conn) lock(ctx context.Context) error {
+	select {
+	case c.cmdSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *Conn) unlock() { <-c.cmdSem }
+
+// startCollect makes the caller the collector of command output. take
+// ends that and returns the lines. Call with the command lock held.
+func (c *Conn) startCollect() (notify chan struct{}, take func() []string) {
+	notify = make(chan struct{}, 1)
+	c.mu.Lock()
+	c.collect, c.lines, c.notify = true, nil, notify
+	c.mu.Unlock()
+	return notify, func() []string {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		l := c.lines
+		c.collect, c.lines, c.notify = false, nil, nil
+		return l
+	}
+}
+
+// owe notes that a reply may still be running: the next command first
+// drains for gap (at least the configured idle gap). Call with the command
+// lock held.
+func (c *Conn) owe(gap time.Duration) {
+	c.quiet = true
+	c.quietGap = max(c.quietGap, c.cfg.idleGap, gap)
+}
+
+// drain waits out an owed drain (see owe): until no command output came
+// for its gap. It discards those lines. Call with the command lock held
+// and the caller collecting (startCollect).
+func (c *Conn) drain(ctx context.Context, notify chan struct{}) error {
+	if !c.quiet {
+		return nil
+	}
+	if err := c.waitIdle(ctx, notify, c.quietGap, c.quietGap); err != nil {
+		return err
+	}
+	c.quiet, c.quietGap = false, 0
+	c.mu.Lock()
+	c.lines = nil
+	// Drop tokens for the discarded lines so the caller's wait only reacts
+	// to output of its own command. Under mu, so no new token is lost.
+	select {
+	case <-notify:
+	default:
+	}
+	c.mu.Unlock()
+	return nil
+}
+
+// control sends a stream control line: under the command lock, after an
+// owed drain, so it never goes into a reply that may still run. It gives
+// up with ctx, sending nothing.
+func (c *Conn) control(ctx context.Context, line string, before, failed func()) error {
+	if err := c.lock(ctx); err != nil {
+		return err
+	}
+	defer c.unlock()
+	if c.quiet {
+		notify, take := c.startCollect()
+		err := c.drain(ctx, notify)
+		take()
+		if err == errConnDone {
+			return c.connErr()
+		}
+		if err != nil {
+			return err
+		}
+	}
+	before()
+	if err := c.send(ctx, line); err != nil {
+		failed()
+		return err
+	}
+	return nil
+}
+
+// connErr is the error of an operation that found the reader finished.
+func (c *Conn) connErr() error {
+	if e := c.Err(); e != nil {
+		return e
+	}
+	return ErrClosed
+}
+
 var errConnDone = errors.New("leva: reader finished")
+
+// timer is what waitIdle needs of a time.Timer.
+type timer interface {
+	C() <-chan time.Time
+	Reset(d time.Duration)
+	Stop()
+}
+
+type realTimer struct{ t *time.Timer }
+
+func newRealTimer(d time.Duration) timer { return realTimer{time.NewTimer(d)} }
+
+func (r realTimer) C() <-chan time.Time { return r.t.C }
+
+func (r realTimer) Reset(d time.Duration) { r.t.Reset(d) }
+
+func (r realTimer) Stop() { r.t.Stop() }
 
 // waitIdle blocks until no notification arrived for one idle gap (nil), ctx
 // is done (ctx.Err()) or the reader exited (errConnDone). The wait for the
 // first notification is bounded by first instead of gap.
 func (c *Conn) waitIdle(ctx context.Context, notify <-chan struct{}, first, gap time.Duration) error {
-	timer := time.NewTimer(first)
+	timer := c.newTimer(first)
 	defer timer.Stop()
 	for {
 		select {
 		case <-notify:
 			timer.Reset(gap)
-		case <-timer.C:
+		case <-timer.C():
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
@@ -432,15 +564,19 @@ func (c *Conn) waitIdle(ctx context.Context, notify <-chan struct{}, first, gap 
 // (WithReportBuffer). If the consumer falls behind and the buffer is full,
 // the newest report is dropped and counted (Dropped); the reader never
 // blocks on the consumer. Calling StartReports again returns the same
-// channel.
+// channel. Like every stream control it waits for a command in flight
+// and for an owed drain (see Command) before it sends.
 func (c *Conn) StartReports(ctx context.Context) (<-chan []byte, error) {
-	c.mu.Lock()
-	c.reporting, c.display = true, false
-	c.mu.Unlock()
-	if err := c.send(ctx, "MCr"); err != nil {
+	err := c.control(ctx, "MCr", func() {
+		c.mu.Lock()
+		c.reporting, c.display = true, false
+		c.mu.Unlock()
+	}, func() {
 		c.mu.Lock()
 		c.reporting = false
 		c.mu.Unlock()
+	})
+	if err != nil {
 		return nil, err
 	}
 	return c.reports, nil
@@ -454,16 +590,15 @@ func (c *Conn) StartReports(ctx context.Context) (<-chan []byte, error) {
 // while the display streams. Never send the display protocol's button codes
 // ("MC" + raw byte).
 func (c *Conn) StartDisplay(ctx context.Context) error {
-	c.mu.Lock()
-	c.display = true
-	c.mu.Unlock()
-	if err := c.send(ctx, "MC@"); err != nil {
+	return c.control(ctx, "MC@", func() {
+		c.mu.Lock()
+		c.display = true
+		c.mu.Unlock()
+	}, func() {
 		c.mu.Lock()
 		c.display = false
 		c.mu.Unlock()
-		return err
-	}
-	return nil
+	})
 }
 
 // DisplayFrames returns the channel of raw display frames ("<…>", CR+LF
@@ -479,12 +614,15 @@ func (c *Conn) Notices() <-chan []byte { return c.notices }
 
 // StopReports sends "MC " (MC + space), which resets the machine's state and
 // stops the report stream (and the display stream, see StartDisplay).
-// Reports and frames still in flight afterwards are discarded.
+// Reports and frames still in flight afterwards are discarded. If it gives
+// up while it waits for the command lock or a drain, it sends nothing and
+// the streams stay as they were.
 func (c *Conn) StopReports(ctx context.Context) error {
-	c.mu.Lock()
-	c.reporting, c.display = false, false
-	c.mu.Unlock()
-	return c.send(ctx, "MC ")
+	return c.control(ctx, "MC ", func() {
+		c.mu.Lock()
+		c.reporting, c.display = false, false
+		c.mu.Unlock()
+	}, func() {})
 }
 
 // Close closes the connection, waits for the reader goroutine to exit and

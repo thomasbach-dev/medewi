@@ -511,7 +511,7 @@ func (d *Daemon) readImage(ctx context.Context) ([]byte, error) {
 				last = err
 				return
 			}
-			lines, err := conn.CommandOpts(ctx, "MCm", d.tn.dumpFirstLine, d.tn.dumpIdleGap)
+			lines, _, err := d.dumpCmd(ctx, conn, "MCm")
 			if err != nil {
 				last = err
 				return

@@ -124,6 +124,15 @@ type Config struct {
 	// of a settings read-back. Like XmodemFault, it runs with the server's
 	// lock held, so it must not call methods of the Server.
 	MCuLines func(img []byte) []string
+	// CutReply, if set, is asked for every reply to a command (cmd as
+	// received). A non-nil rest cuts the reply after its first at lines:
+	// they go out at once, the others once rest is closed, like a dump
+	// that pauses longer than a client's idle gap. A command that arrives
+	// meanwhile is counted (IntoCut): on the machine, a command sent into
+	// a running dump restarted the controller once. Like XmodemFault, it
+	// runs with the server's lock held, so it must not call methods of
+	// the Server.
+	CutReply func(cmd string) (at int, rest <-chan struct{})
 }
 
 // Server is a fake leva! controller.
@@ -173,6 +182,10 @@ type Server struct {
 	clockUsers atomic.Int32
 
 	received []string // every command line from any client, in order
+
+	// cutPending counts cut replies whose rest is not sent yet; intoCut
+	// counts the commands that arrived while one was (Config.CutReply).
+	cutPending, intoCut int
 
 	// image is the EEPROM image; MCm answers from it once imageWritten.
 	image        []byte
@@ -453,6 +466,9 @@ func (s *Server) inputLocked(c *client, p []byte) bool {
 // commandLocked is the firmware's handling of one command line. s.mu held.
 func (s *Server) commandLocked(cmd string) {
 	s.received = append(s.received, cmd)
+	if s.cutPending > 0 {
+		s.intoCut++
+	}
 	if events, ok := s.cfg.Switch[cmd]; ok {
 		s.switchStreamLocked(events)
 	}
@@ -475,16 +491,65 @@ func (s *Server) commandLocked(cmd string) {
 		if s.cfg.MCmImage != nil {
 			img = s.cfg.MCmImage(append([]byte(nil), img...))
 		}
-		s.broadcastLocked(mcmLines(img))
+		s.replyLocked(cmd, mcmLines(img))
 		return
 	}
 	if cmd == "MCu" && s.cfg.MCuLines != nil {
-		s.broadcastLocked(s.cfg.MCuLines(append([]byte(nil), s.image...)))
+		s.replyLocked(cmd, s.cfg.MCuLines(append([]byte(nil), s.image...)))
 		return
 	}
 	if resp, ok := s.cfg.Responses[cmd]; ok {
-		s.broadcastLocked(resp)
+		s.replyLocked(cmd, resp)
 	}
+}
+
+// replyLocked sends the reply to cmd, cut as Config.CutReply says. s.mu
+// held.
+func (s *Server) replyLocked(cmd string, lines []string) {
+	var (
+		at   int
+		rest <-chan struct{}
+	)
+	if s.cfg.CutReply != nil {
+		at, rest = s.cfg.CutReply(cmd)
+	}
+	if rest == nil || at < 0 || at >= len(lines) {
+		s.broadcastLocked(lines)
+		return
+	}
+	s.broadcastLocked(lines[:at])
+	tail := append([]string(nil), lines[at:]...)
+	s.cutPending++
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		select {
+		case <-rest:
+		case <-s.quit:
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.cutPending--
+		if !s.stopped {
+			s.broadcastLocked(tail)
+		}
+	}()
+}
+
+// CutPending returns how many cut replies still wait for their rest
+// (Config.CutReply).
+func (s *Server) CutPending() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cutPending
+}
+
+// IntoCut returns how many commands arrived while a cut reply waited for
+// its rest (Config.CutReply).
+func (s *Server) IntoCut() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.intoCut
 }
 
 // broadcastLocked queues one response, CRLF-joined, as a single queue item

@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/fixture"
+	"github.com/thomasbach-dev/medewi/leva"
 	"github.com/thomasbach-dev/medewi/sim"
 )
 
@@ -436,6 +438,122 @@ func TestStatusApplyKept(t *testing.T) {
 	waitFor(t, "disconnected", func() bool { return !d.Status().Connected })
 	if got := d.Status().Apply; got == nil || *got != (ApplyStatus{ID: "abc123", State: ApplyRunning, Message: "m"}) {
 		t.Errorf("Status().Apply = %+v", got)
+	}
+}
+
+// cutOnce returns a sim.Config.CutReply that cuts the first reply to cmd
+// after its first two lines; the rest waits for the returned gate.
+func cutOnce(cmd string) (func(string) (int, <-chan struct{}), chan struct{}) {
+	gate := make(chan struct{})
+	n := 0
+	return func(c string) (int, <-chan struct{}) {
+		if c != cmd {
+			return 0, nil
+		}
+		if n++; n > 1 {
+			return 0, nil
+		}
+		return 2, gate
+	}, gate
+}
+
+// quietHook is a tuning.waitQuiet that records each call's gap and runs
+// first before the real wait.
+type quietHook struct {
+	mu    sync.Mutex
+	gaps  []time.Duration
+	first func()
+}
+
+func (q *quietHook) tune(k *tuning) {
+	k.waitQuiet = func(ctx context.Context, conn *leva.Conn, gap time.Duration) error {
+		q.mu.Lock()
+		q.gaps = append(q.gaps, gap)
+		f := q.first
+		q.mu.Unlock()
+		if f != nil {
+			f()
+		}
+		return conn.WaitQuiet(ctx, gap)
+	}
+}
+
+func (q *quietHook) calls() []time.Duration {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.Clone(q.gaps)
+}
+
+// A dump cut by a pause longer than the idle gap comes back damaged. The
+// second try waits for the line to be quiet for the dump's idle gap
+// first, so it is not sent into the dump that still runs: the rest of
+// the cut dump arrives (the hook lets the sim send it) before MCu goes
+// out again. The sim counts every command that arrives in a cut reply.
+func TestPlanDumpRetryWaitsForQuiet(t *testing.T) {
+	t.Parallel()
+	for _, cmd := range []string{"MCu", "MCm"} {
+		t.Run(cmd, func(t *testing.T) {
+			t.Parallel()
+			cut, gate := cutOnce(cmd)
+			s := applySim(t, sim.Config{CutReply: cut})
+			var once sync.Once
+			release := func() { once.Do(func() { close(gate) }) }
+			t.Cleanup(release)
+			q := &quietHook{first: func() {
+				release()
+				waitFor(t, "the rest of the cut dump", func() bool { return s.CutPending() == 0 })
+			}}
+			d, _ := applyDaemon(t, s, q.tune)
+			if _, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}); err != nil {
+				t.Fatalf("PlanApply: %v", err)
+			}
+			if n := s.IntoCut(); n != 0 {
+				t.Errorf("%d commands went into the cut dump", n)
+			}
+			if got := q.calls(); len(got) != 1 || got[0] != 200*time.Millisecond {
+				t.Errorf("waitQuiet calls %v, want one with the dump idle gap", got)
+			}
+			u, m := dumpsSent(s)
+			if want := map[string][2]int{"MCu": {2, 1}, "MCm": {1, 2}}[cmd]; u != want[0] || m != want[1] {
+				t.Errorf("dumps sent: MCu %d, MCm %d; want %v", u, m, want)
+			}
+		})
+	}
+}
+
+// After the apply's transfer, a damaged MCm read-back waits for quiet
+// before its second try too.
+func TestApplyReadBackRetryWaitsForQuiet(t *testing.T) {
+	t.Parallel()
+	gate := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	var mcm atomic.Int32
+	cut := func(c string) (int, <-chan struct{}) {
+		// The plan's and the confirm's MCm are whole; the first read-back
+		// after the transfer is cut.
+		if c == "MCm" && mcm.Add(1) == 3 {
+			return 2, gate
+		}
+		return 0, nil
+	}
+	s := applySim(t, sim.Config{CutReply: cut})
+	q := &quietHook{}
+	q.first = func() {
+		release()
+		waitFor(t, "the rest of the cut dump", func() bool { return s.CutPending() == 0 })
+	}
+	e := startApply(t, s, nil, q.tune)
+	got := confirmed(t, e.d, setGain)
+	if got.State != ApplyClosed || got.Result != ResultApplied {
+		t.Errorf("state %q, result %q, message %q", got.State, got.Result, got.Message)
+	}
+	if n := s.IntoCut(); n != 0 {
+		t.Errorf("%d commands went into the cut dump", n)
+	}
+	if calls := q.calls(); len(calls) != 1 {
+		t.Errorf("waitQuiet calls %v, want one", calls)
 	}
 }
 

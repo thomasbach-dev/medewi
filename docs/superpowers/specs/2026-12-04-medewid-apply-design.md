@@ -204,6 +204,17 @@ them as `levabak check` does (`backup.Backup.Problems`, with the
 layout, so the two files are also checked against each other). A
 backup with a problem is a refusal that names the first problem.
 
+Each dump gets two tries (here, at the confirm and after the transfer).
+A damaged reply may be a dump cut by a pause longer than the idle gap
+that still runs, and a command sent into a running dump restarted the
+controller once. So after a damaged reply medewid waits until no
+command output came for the dump idle gap (2 s) before it sends
+anything, the second try or another command (issue #110). The idle
+banner cannot tell: it is silent while the report stream runs, and
+medewid dumps only while it runs. A caller that gives up in the middle
+of a dump leaves the same wait owed: `leva.Conn` waits out the aborted
+command's own idle gap before its next command or stream control.
+
 It applies each pair with `backup.Layout.Set`. Its refusals (unknown
 path, an entry of confidence "guess", a negative value, one that is
 not a multiple of the scale or does not fit the entry's width, a byte

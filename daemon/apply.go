@@ -339,20 +339,45 @@ func planDumpErr(err error) error {
 func (d *Daemon) dumpTwice(ctx context.Context, conn *leva.Conn, cmd string) ([]string, error) {
 	var last error
 	for try := 1; try <= dumpTries; try++ {
-		lines, err := conn.CommandOpts(ctx, cmd, d.tn.dumpFirstLine, d.tn.dumpIdleGap)
+		lines, ps, err := d.dumpCmd(ctx, conn, cmd)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			last = &dumpError{text: fmt.Sprintf("the %s dump failed: %v", cmd, err), err: err}
-		} else if ps := backup.CheckDump(cmd, lines); len(ps) > 0 {
+		case len(ps) > 0:
 			last = &dumpError{text: fmt.Sprintf("the %s dump is damaged: %s", cmd, problemText(ps[0])), damaged: true}
-		} else {
+		default:
 			return lines, nil
 		}
 		slog.Warn("dump failed", "cmd", cmd, "try", try, "err", last)
 	}
 	return nil, last
+}
+
+// dumpCmd runs the dump cmd (MCu or MCm) with the dump timings and
+// checks the reply (backup.CheckDump). A reply with a problem may be a
+// dump cut by a pause longer than the idle gap that still runs, and a
+// command sent into a running dump restarted the controller once
+// (docs/machine-behaviour.md). So after one, dumpCmd waits until no
+// command output came for the dump idle gap (tuning.waitQuiet) before
+// it returns: the next command, a second try or any other, goes out on
+// a quiet line. The idle banner cannot tell: it is silent while the
+// report stream runs, as it always does here. A failed command needs no
+// wait: leva.Conn drains after an aborted one by itself. err is the
+// command's, or the wait's.
+func (d *Daemon) dumpCmd(ctx context.Context, conn *leva.Conn, cmd string) (lines []string, ps []backup.Problem, err error) {
+	lines, err = conn.CommandOpts(ctx, cmd, d.tn.dumpFirstLine, d.tn.dumpIdleGap)
+	if err != nil {
+		return lines, nil, err
+	}
+	if ps = backup.CheckDump(cmd, lines); len(ps) > 0 {
+		if werr := d.tn.waitQuiet(ctx, conn, d.tn.dumpIdleGap); werr != nil {
+			return lines, ps, fmt.Errorf("waiting for quiet after a damaged %s dump: %w", cmd, werr)
+		}
+	}
+	return lines, ps, nil
 }
 
 // problemText is a backup problem for people: "MCu line 3: …".

@@ -194,7 +194,7 @@ func (d *Daemon) holds(ctx context.Context, conn *leva.Conn, e *applyEntry) stri
 		}
 		return "not read: medewid is not connected"
 	}
-	lines, err := conn.CommandOpts(ctx, "MCm", d.tn.dumpFirstLine, d.tn.dumpIdleGap)
+	lines, _, err := d.dumpCmd(ctx, conn, "MCm")
 	if err != nil {
 		return "not read: the MCm dump failed: " + err.Error()
 	}
