@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/thomasbach-dev/medewi/store"
@@ -95,16 +96,16 @@ func (b versionBody) check(w http.ResponseWriter) (store.RecipeVersion, bool) {
 		}
 		v.DoseVolumeML = b.DoseVolumeML
 	}
-	if !validText(b.Dose, maxName) {
+	v.Dose = strings.TrimSpace(b.Dose)
+	if !validText(v.Dose, maxName) {
 		fieldErr(w, "dose", "at most 100 bytes of text on one line, without control characters")
 		return v, false
 	}
-	v.Dose = b.Dose
-	if !validText(b.Note, maxText) {
+	v.Note = strings.TrimSpace(b.Note)
+	if !validText(v.Note, maxText) {
 		fieldErr(w, "note", "at most 200 bytes of text on one line, without control characters")
 		return v, false
 	}
-	v.Note = b.Note
 	return v, true
 }
 

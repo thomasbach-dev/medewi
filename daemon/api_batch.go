@@ -216,6 +216,19 @@ func (a *api) portionBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, st := r.Context(), a.d.Store()
+	if cur, err := st.Batch(ctx, id); err == nil {
+		cs, cerr := st.Coffees(ctx)
+		if cerr != nil {
+			storeFail(w, "coffee", "", cerr)
+			return
+		}
+		for _, c := range cs {
+			if c.ID == cur.CoffeeID && c.RoastedOn != nil && p.FrozenOn < *c.RoastedOn {
+				writeErr(w, http.StatusBadRequest, errors.New("frozen_on is before the coffee's roast date"))
+				return
+			}
+		}
+	}
 	if err := st.PortionBatch(ctx, id, p, a.d.tn.now()); err != nil {
 		msg := ""
 		if errors.Is(err, store.ErrConflict) {

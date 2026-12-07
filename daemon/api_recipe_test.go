@@ -102,3 +102,16 @@ func TestAPIRecipeChecks(t *testing.T) {
 	wantCode(t, invDo(t, h, "POST", "/api/drinks", `{"name":"Lungo"}`), 200, "")
 	wantCode(t, invDo(t, h, "POST", "/api/recipes", `{"batch_id":1,"drink_id":2,`+ok+`}`), 409, "the batch is finished")
 }
+
+func TestAPIRecipeTrimsDoseAndNote(t *testing.T) {
+	t.Parallel()
+	h := recipeHandler(t)
+	r := decode[map[string]any](t, invDo(t, h, "POST", "/api/recipes", `{"batch_id":1,"drink_id":1,"version":{"temperature_c":92,"grind":"2","target_out_g":40,"dose":"  Dbl Espresso ","note":" a bit sour  "}}`))
+	if cur, _ := r["current"].(map[string]any); cur["dose"] != "Dbl Espresso" || cur["note"] != "a bit sour" {
+		t.Fatalf("untrimmed version = %v", r)
+	}
+	v := decode[map[string]any](t, invDo(t, h, "POST", "/api/recipes/1/versions", `{"temperature_c":92,"grind":"2","target_out_g":40,"dose":" X ","note":" y "}`))
+	if v["dose"] != "X" || v["note"] != "y" {
+		t.Fatalf("untrimmed version = %v", v)
+	}
+}

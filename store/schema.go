@@ -10,7 +10,9 @@ import (
 )
 
 // ErrOldSchema is returned by Open for a database of the schema before
-// version 1 of PRAGMA user_version (it has a schema_version table). Open
+// version 1 of PRAGMA user_version (it has a schema_version table and its
+// user_version is not 1; an old medewid started once on a new database adds
+// that table and leaves user_version at 1, which is no old schema). Open
 // has not written to the file then.
 var ErrOldSchema = errors.New("store: database of the old schema")
 
@@ -104,7 +106,7 @@ func Open(path string) (*Store, error) {
 
 // refuseOld opens an existing file read-only, so that not even the WAL
 // switch touches it, and returns ErrOldSchema if it has a schema_version
-// table.
+// table and a user_version other than 1.
 func refuseOld(path string) error {
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -136,7 +138,8 @@ func countOldTable(path, query string) (int, error) {
 	}
 	defer func() { _ = db.Close() }()
 	var n int
-	err = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'`).Scan(&n)
+	err = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'
+		AND (SELECT user_version FROM pragma_user_version) <> ?`, schemaUserVersion).Scan(&n)
 	return n, err
 }
 

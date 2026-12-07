@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
@@ -312,5 +313,45 @@ func TestOpenRefusesOldSchemaWALReadOnlyDir(t *testing.T) {
 	}
 	if fileSum(t, path) != sum {
 		t.Error("the main file changed")
+	}
+}
+
+// An old medewid started once on a new database adds a schema_version
+// table and leaves user_version at 1; that file is still of the new schema.
+func TestOpenAcceptsNewDatabaseWithStraySchemaVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddDrink(context.Background(), "cappuccino"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE schema_version (version INTEGER NOT NULL)`,
+		`INSERT INTO schema_version VALUES (3)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	drinks, err := s.Drinks(context.Background())
+	if err != nil || len(drinks) != 1 || drinks[0].Name != "cappuccino" {
+		t.Errorf("drinks = %v, %v", drinks, err)
 	}
 }

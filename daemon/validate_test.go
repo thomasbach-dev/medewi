@@ -20,8 +20,8 @@ func TestValidText(t *testing.T) {
 		{"too long", strings.Repeat("a", 201), 200, false},
 		{"newline", "a\nb", 200, false},
 		{"tab", "a\tb", 200, false},
-		{"line separator", "a b", 200, false},
-		{"paragraph separator", "a b", 200, false},
+		{"line separator", "a\u2028b", 200, false},
+		{"paragraph separator", "a\u2029b", 200, false},
 		{"replacement char", "�", 200, false},
 		{"invalid UTF-8", "a\xffb", 200, false},
 	}

@@ -99,3 +99,20 @@ func TestAPIBatchChecks(t *testing.T) {
 	wantCode(t, apiDo(t, h, "POST", "/api/batches/1/finish", ""), 200, "")
 	wantCode(t, p(`{"grams_in":18,"doses":16,"frozen_on":"2026-11-24"}`), 409, "the batch is finished")
 }
+
+func TestAPIBatchCorrectionNeedsPortioning(t *testing.T) {
+	t.Parallel()
+	h := batchHandler(t, time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC))
+	wantCode(t, invDo(t, h, "POST", "/api/batches", `{"coffee_id":1,"opened_on":"2026-11-20"}`), 200, "")
+	wantCode(t, invDo(t, h, "PUT", "/api/batches/1", `{"opened_on":"2026-11-20","correction":-2}`), 409, "portion the batch first")
+	wantCode(t, invDo(t, h, "PUT", "/api/batches/1", `{"opened_on":"2026-11-20","correction":0}`), 200, "")
+}
+
+func TestAPIPortionFrozenBeforeRoast(t *testing.T) {
+	t.Parallel()
+	h := batchHandler(t, time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC))
+	wantCode(t, invDo(t, h, "PUT", "/api/coffees/1", `{"name":"medium roast A","roasted_on":"2026-11-10"}`), 200, "")
+	wantCode(t, invDo(t, h, "POST", "/api/batches", `{"coffee_id":1,"opened_on":"2026-11-01"}`), 200, "")
+	wantCode(t, invDo(t, h, "POST", "/api/batches/1/portion", `{"grams_in":18,"doses":16,"frozen_on":"2026-11-09"}`), 400, "frozen_on is before the coffee's roast date")
+	wantCode(t, invDo(t, h, "POST", "/api/batches/1/portion", `{"grams_in":18,"doses":16,"frozen_on":"2026-11-10"}`), 200, "")
+}

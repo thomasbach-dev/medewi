@@ -160,7 +160,7 @@ func (s *Store) UpdateBatch(ctx context.Context, b Batch) error {
 			correction = ?, doses_frozen = ?, frozen_on = ? WHERE id = ?`,
 			string(b.OpenedOn), b.GramsIn, b.Basket, b.Correction, *b.DosesFrozen, string(*b.FrozenOn), b.ID)
 	} else {
-		if b.DosesFrozen != nil || b.FrozenOn != nil {
+		if b.DosesFrozen != nil || b.FrozenOn != nil || b.Correction != 0 {
 			return ErrConflict
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE batches SET opened_on = ?, grams_in = ?, basket = ?,
