@@ -119,8 +119,8 @@ const (
 	slotTrackFlow32 = 0x62
 	slotTrackS32    = 0x64
 	slotCue32       = 0x66
-	slotPID1_32     = 0x67
-	slotPID2_32     = 0x69
+	slotPID1C32     = 0x67
+	slotPID2C32     = 0x69
 )
 
 // slotReserved32 are the bytes of a slot that no step of the mapping moved.
@@ -134,6 +134,7 @@ var slotReserved32 = []int{
 var slotReservedWant32 = map[int]byte{
 	0x09: 0x01, 0x0A: 0x00, 0x0B: 0xb4, 0x0C: 0x00,
 	0x31: 0x01, 0x32: 0x00, 0x33: 0x00, 0x34: 0x00,
+	0x5A: 0x00, 0x5C: 0x00, 0x5F: 0x00, 0x61: 0x00, 0x63: 0x00, 0x65: 0x00,
 }
 
 // The settings of the whole machine under Profiles.
@@ -199,9 +200,9 @@ func profileEntries32() []Entry {
 		c, ev = conf(true, "- -> 23 -> - (17)")
 		out = append(out, Entry{base + slotCue32, "u8", 1, 0, name + "cue (s)", path + "Cue", true, c, ev})
 		c, ev = conf(true, "- -> 93.3 -> -")
-		out = append(out, Entry{base + slotPID1_32, "u16", 0.1, 0, name + "PID 1 setpoint (°)", path + "PID 1", true, c, ev})
+		out = append(out, Entry{base + slotPID1C32, "u16", 0.1, 0, name + "PID 1 setpoint (°)", path + "PID 1", true, c, ev})
 		c, ev = conf(true, "- -> 120.0 -> - (b0 04)")
-		out = append(out, Entry{base + slotPID2_32, "u16", 0.1, 0, name + "PID 2 setpoint (°)", path + "PID 2", true, c, ev})
+		out = append(out, Entry{base + slotPID2C32, "u16", 0.1, 0, name + "PID 2 setpoint (°)", path + "PID 2", true, c, ev})
 	}
 	return out
 }

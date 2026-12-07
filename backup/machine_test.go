@@ -47,8 +47,8 @@ func TestMachineDecodesSlot(t *testing.T) {
 	raw[slotTrackFlow32] = 35
 	raw[slotTrackS32] = 45
 	raw[slotCue32] = 23
-	u16raw(raw, slotPID1_32, 933)
-	u16raw(raw, slotPID2_32, 1200)
+	u16raw(raw, slotPID1C32, 933)
+	u16raw(raw, slotPID2C32, 1200)
 	backuptest.SetSlot32(img, 2, "   TEST A", raw)
 
 	m, err := layout32T(t).Machine(img)
@@ -131,6 +131,34 @@ func TestMachineSparsePoints(t *testing.T) {
 	}
 	if sh[2].TimeS != nil || !eqPtr(sh[2].Bar, f(1)) {
 		t.Errorf("point 3 = %+v", sh[2])
+	}
+}
+
+func TestMachinePointlessSlotWithFields(t *testing.T) {
+	for name, tc := range map[string]struct {
+		raw   map[int]byte
+		check func(p Profile) bool
+	}{
+		"cue":    {map[int]byte{slotCue32: 23}, func(p Profile) bool { return p.CueS == 23 }},
+		"pid1":   {map[int]byte{slotPID1C32: 0xa5, slotPID1C32 + 1: 0x03}, func(p Profile) bool { return eqPtr(p.PID1C, f(93.3)) }},
+		"end":    {map[int]byte{slotEnd32: 2}, func(p Profile) bool { return p.End == "full power" }},
+		"resize": {map[int]byte{slotResizeS32: 25}, func(p Profile) bool { return p.ResizeSBar == 2.5 }},
+	} {
+		img := backuptest.Image32()
+		backuptest.SetSlot32(img, 4, "TEST A", tc.raw)
+		m, err := layout32T(t).Machine(img)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		s := m.Slots[3]
+		if s.Empty || !tc.check(s.Profile) || s.Label != "TEST A" {
+			t.Errorf("%s: slot = %+v", name, s)
+		}
+	}
+	img := backuptest.Image32()
+	backuptest.SetSlot32(img, 4, "TEST A", map[int]byte{slotEnd32: 3})
+	if _, err := layout32T(t).Machine(img); err == nil || !strings.Contains(err.Error(), "profile slot 4: end reads 0x03") {
+		t.Errorf("err = %v", err)
 	}
 }
 

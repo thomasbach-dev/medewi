@@ -30,7 +30,8 @@ type Profile struct {
 }
 
 // Slot is one of the machine's profile slots. Empty: no point is set in
-// either list; Profile is then the zero value.
+// either list and every other field is zero; Profile is then the zero
+// value. A slot with other fields set but no points is not empty.
 type Slot struct {
 	Label   string // trimmed, UTF-8; "" for a never-used or cleared name
 	Empty   bool
@@ -183,10 +184,6 @@ func decodeSlot32(img []byte, slot int) (Slot, error) {
 	if p.Shot, err = decodePoints32(img, slot, "shot", base+slotShot32); err != nil {
 		return Slot{}, err
 	}
-	if len(p.PI) == 0 && len(p.Shot) == 0 {
-		s.Empty = true
-		return s, nil
-	}
 	p.PIRepeat = int(img[base+slotPIRepeat32])
 	p.PIWaitS = tenth(int(img[base+slotPIWait32]))
 	p.ResizePIBar = tenth(int(img[base+slotResizePI32]))
@@ -204,8 +201,14 @@ func decodeSlot32(img []byte, slot int) (Slot, error) {
 	p.TrackFlowMLS = tenth(int(img[base+slotTrackFlow32]))
 	p.TrackS = tenth(int(img[base+slotTrackS32]))
 	p.CueS = int(img[base+slotCue32])
-	p.PID1C = optTenth(u16(img, base+slotPID1_32))
-	p.PID2C = optTenth(u16(img, base+slotPID2_32))
+	p.PID1C = optTenth(u16(img, base+slotPID1C32))
+	p.PID2C = optTenth(u16(img, base+slotPID2C32))
+	if len(p.PI) == 0 && len(p.Shot) == 0 && p.PIRepeat == 0 && p.PIWaitS == 0 &&
+		p.ResizePIBar == 0 && p.ResizeSBar == 0 && p.End == "stop" && p.TrackFlowMLS == 0 &&
+		p.TrackS == 0 && p.CueS == 0 && p.PID1C == nil && p.PID2C == nil {
+		s.Empty = true
+		return s, nil
+	}
 	s.Profile = p
 	return s, nil
 }
