@@ -268,10 +268,13 @@ More routes under `/api`:
   archived one a 409.
 
 The read is the daemon's only new use of the machine: `MCm` through the
-existing dump path. The stale mark (the selected profile's label is in no slot's label
-of the last read) is not stored. `medewictl machine
-read|show|history` and `medewictl profile list|show|set|archive|unarchive`
-use these routes, and `recipe add` and `recipe set` take `--profile`.
+existing dump path. The stale mark (the selected profile's label is in
+no slot's label of the last read) is not stored. It is cleared on a
+disconnect and while the machine is in standby (the stream names no
+profile then), so `machine show` with the machine off shows no STALE.
+`medewictl machine read|show|history` and `medewictl profile
+list|show|set|archive|unarchive` use these routes, and `recipe add` and
+`recipe set` take `--profile`.
 The library holds what the machine held; nothing is written to the
 machine.
 

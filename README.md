@@ -246,11 +246,10 @@ medewictl coffee add "medium roast A" --roaster 1 --roasted 2026-11-20   # coffe
 medewictl drink add cappuccino                              # drink list|add|rename
 medewictl batch open 1                                      # batch list|open|portion|set|correct|finish|reopen
 medewictl batch portion 1 --grams-in 18 --basket "18 g basket" --doses 16
-medewictl recipe add --batch 1 --drink 1 --temp 92 --grind 2.4 --out 45   # recipe list|add|set|show
-medewictl recipe set 1 --grind 2.2 --note "a bit sour"      # adds a version
-medewictl recipe add --batch 1 --drink 1 --temp 92 --grind 2.4 --out 45 --profile 1   # a version names its profile
 medewictl machine read                                       # read the profiles and doses now; show|history
 medewictl profile list                                       # the library: list|show|set|archive|unarchive
+medewictl recipe add --batch 1 --drink 1 --temp 92 --grind 2.4 --out 45 --profile 1   # recipe list|add|set|show; a version names its profile
+medewictl recipe set 1 --grind 2.2 --note "a bit sour"      # adds a version
 ```
 
 The inventory and the recipes are records: medewi stores them and shows the

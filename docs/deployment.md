@@ -570,6 +570,9 @@ and changes no existing rows. Copy the file first (stop medewid, then
 file at start ("store: unsupported schema version 2 (want 1)"). Going
 back to an older medewid needs that copy.
 
+The library starts empty. After the upgrade, run `medewictl machine
+read` once, before `recipe add` or `recipe set`: it stores the
+machine's profiles, and `medewictl profile list` shows their ids.
 Recipe versions made before the upgrade have no profile. `recipe set`
 on such a recipe needs `--profile`.
 
