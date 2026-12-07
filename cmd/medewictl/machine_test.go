@@ -86,6 +86,24 @@ func TestMachineShow(t *testing.T) {
 	}
 }
 
+func TestMachineProfilesOffAndNoDoses(t *testing.T) {
+	off := strings.Replace(readBody, `"in_use":1`, `"in_use":0`, 1)
+	off = strings.Replace(off, `"doses":[{"name":"Ristretto","volume_ml":30,"in_g":0,"out_g":0,"ratio":0},`+
+		`{"name":"Espresso","volume_ml":45,"in_g":0,"out_g":0,"ratio":0}]`, `"doses":[]`, 1)
+	srv := newInvServer(t, map[string]string{
+		"/api/machine":       `{"read":` + off + `,"stale":false,"stale_label":"","last_refusal":null}`,
+		"/api/machine/reads": `{"reads":[` + off + `]}`,
+	})
+	_, out, _ := execAt(t, srv, "machine", "show")
+	if !strings.Contains(out, "    in use: none (profiles off)   setpoint: 93.0 °C\n") || !strings.HasSuffix(out, "    doses: -\n") {
+		t.Errorf("show: %q", out)
+	}
+	_, out, _ = execAt(t, srv, "machine", "history")
+	if !strings.Contains(out, "  in use: none (profiles off)  setpoint 93.0 °C  last seen ") {
+		t.Errorf("history: %q", out)
+	}
+}
+
 func TestMachineHistory(t *testing.T) {
 	srv := newInvServer(t, map[string]string{"/api/machine/reads": `{"reads":[` + readBody + `]}`})
 	code, out, errs := execAt(t, srv, "machine", "history", "--limit", "5")

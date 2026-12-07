@@ -51,7 +51,7 @@ func onOff(b bool) string {
 
 func (r readRec) inUse() string {
 	if r.InUse == 0 {
-		return "in use: unknown"
+		return "in use: none (profiles off)"
 	}
 	return fmt.Sprintf("in use: slot %d", r.InUse)
 }
@@ -93,6 +93,9 @@ func (r readRec) lines() string {
 	doses := make([]string, len(r.Doses))
 	for i, d := range r.Doses {
 		doses[i] = d.Name + " " + num(d.VolumeML) + " ml"
+	}
+	if len(doses) == 0 {
+		doses = []string{"-"}
 	}
 	fmt.Fprintf(&b, "    doses: %s\n", strings.Join(doses, ", "))
 	return b.String()
@@ -165,8 +168,13 @@ func machineShow(cfg *config, args []string, e env) int {
 		StaleLabel  string      `json:"stale_label"`
 		LastRefusal *refusalRec `json:"last_refusal"`
 	}
-	if code := apiCall(e, c.client, http.MethodGet, c.base+"/api/machine", nil, &out); code != 0 {
-		return code
+	if resp.StatusCode != http.StatusOK {
+		_, _ = fmt.Fprintf(e.stderr, "medewictl: %s\n", errorText(raw))
+		return 1
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		_, _ = fmt.Fprintf(e.stderr, "medewictl: decode reply: %v\n", err)
+		return 1
 	}
 	_, _ = fmt.Fprint(e.stdout, out.Read.lines())
 	if out.Stale {
