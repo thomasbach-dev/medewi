@@ -57,7 +57,9 @@ detail.
      one profile for them, found again when they return. It keeps the
      first label it was seen under; each read keeps the label per slot.
      A slot is empty when it has no point in either list and every other
-     field is unset.
+     field is unset. The fields are stored as canonical JSON
+     (`backup.Profile`); a change to that JSON needs a migration of
+     `profiles.fields`, or every slot becomes a new profile.
    - A read is made on three occasions: on request
      (`medewictl machine read`), after an apply's read-back and when a
      client fetches the `MCm` backup. A read equal to the one before

@@ -13,7 +13,9 @@ type Point struct {
 }
 
 // Profile is the content of one slot without its label. Zero numbers
-// are "not set"; the menu shows "-".
+// are "not set"; the menu shows "-". Its JSON (Fields) is the identity
+// of a stored profile: a renamed tag, a reordered or an added field
+// needs a migration of profiles.fields (TestProfileFieldsGolden).
 type Profile struct {
 	PI           []Point  `json:"pi"`   // up to 9, without trailing unset points
 	Shot         []Point  `json:"shot"` // up to 9, without trailing unset points

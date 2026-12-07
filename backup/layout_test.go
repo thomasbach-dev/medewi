@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -62,6 +63,46 @@ func TestProfileEntriesMapped(t *testing.T) {
 		}
 		if e.Confidence != "confirmed" || !strings.HasPrefix(e.Name, "Profiles: ") {
 			t.Errorf("entry at %#x = %q, %q", off, e.Name, e.Confidence)
+		}
+	}
+	// Compare flags and MCu paths. The two Track entries share a path, so
+	// neither is compared.
+	for slot := 1; slot <= 4; slot++ {
+		base := 0x04FF + (slot-1)*0x6B
+		for _, c := range []struct {
+			in      int
+			path    string
+			compare bool
+		}{
+			{0x59, "Resize PI", true},
+			{0x5B, "Resize S", true},
+			{0x62, "Track", false},
+			{0x64, "Track", false},
+			{0x66, "Cue", true},
+			{0x69, "PID 2", true},
+		} {
+			e, _ := at(base + c.in)
+			want := fmt.Sprintf("Profiles/Edit/%d/%s", slot, c.path)
+			if e.MCuPath != want || e.Compare != c.compare {
+				t.Errorf("slot %d in-slot %#x: path %q, compare %v; want %q, %v", slot, c.in, e.MCuPath, e.Compare, want, c.compare)
+			}
+		}
+	}
+	for _, c := range []struct {
+		off     int
+		path    string
+		compare bool
+	}{
+		{0x04F6, "Profiles/Flood/Pressure", true},
+		{0x04F8, "Profiles/Flood/PumpPwr", false},
+		{0x04FA, "Profiles/Execute PI", false},
+		{0x04FB, "Profiles/Execute shot", false},
+		{0x04FC, "Profiles/Drop ends PI", false},
+		{0x04FD, "Profiles/Limit", true},
+	} {
+		e, _ := at(c.off)
+		if e.MCuPath != c.path || e.Compare != c.compare {
+			t.Errorf("entry at %#x: path %q, compare %v; want %q, %v", c.off, e.MCuPath, e.Compare, c.path, c.compare)
 		}
 	}
 	e, _ := at(0x04FD)

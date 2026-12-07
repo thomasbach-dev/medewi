@@ -280,6 +280,47 @@ func TestMachineNoStateBlock(t *testing.T) {
 	}
 }
 
+// TestMachineStateBlockMoved: the firmware moves the state block within
+// its region; the setpoint is found at another base.
+func TestMachineStateBlockMoved(t *testing.T) {
+	img := backuptest.Image32()
+	clear(img[0x0003:0x0083])
+	img[0x0021] = 1
+	img[0x0023], img[0x0024] = 915&0xff, 915>>8
+	m, err := layout32T(t).Machine(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !eqPtr(m.SetpointC, f(91.5)) {
+		t.Errorf("SetpointC = %v", m.SetpointC)
+	}
+}
+
+// TestProfileFieldsGolden pins the identity string. A change to it makes
+// every slot a new profile: it needs a migration of profiles.fields.
+func TestProfileFieldsGolden(t *testing.T) {
+	p := Profile{
+		PI:   []Point{{TimeS: f(0.5), Bar: f(1.5)}},
+		Shot: []Point{{TimeS: f(1), Bar: f(6)}, {Bar: f(9)}}, PIRepeat: 2, PIWaitS: 4.4,
+		ResizePIBar: 1.5, ResizeSBar: 2.5, End: "sustain", TrackFlowMLS: 3.5, TrackS: 4.5,
+		CueS: 23, PID1C: f(93.3), PID2C: f(120),
+	}
+	for _, c := range []struct {
+		p    Profile
+		want string
+	}{
+		{p, `{"pi":[{"time_s":0.5,"bar":1.5}],"shot":[{"time_s":1,"bar":6},{"time_s":null,"bar":9}],` +
+			`"pi_repeat":2,"pi_wait_s":4.4,"resize_pi_bar":1.5,"resize_s_bar":2.5,"end":"sustain",` +
+			`"track_flow_ml_s":3.5,"track_s":4.5,"cue_s":23,"pid1_c":93.3,"pid2_c":120}`},
+		{Profile{}, `{"pi":[],"shot":[],"pi_repeat":0,"pi_wait_s":0,"resize_pi_bar":0,"resize_s_bar":0,"end":"",` +
+			`"track_flow_ml_s":0,"track_s":0,"cue_s":0,"pid1_c":null,"pid2_c":null}`},
+	} {
+		if got := c.p.Fields(); got != c.want {
+			t.Errorf("Fields() =\n%s\nwant\n%s", got, c.want)
+		}
+	}
+}
+
 func baseProfile() Profile {
 	return Profile{
 		PI:   []Point{{TimeS: f(0), Bar: f(1.5)}},
