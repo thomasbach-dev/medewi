@@ -102,3 +102,38 @@ func SetTables32(img []byte, flow, pressure []uint16) {
 	put(FlowFlag32, FlowTable32, flow)
 	put(PressureFlag32, PressureTable32, pressure)
 }
+
+// Image32 returns a synthetic 3.2 image of 4096 bytes: the reserved bytes
+// of all four slots set, both Execute bytes on, slot 1 in use, and the
+// state block at 0x0003 with a PID 1 setpoint of 93.0°. Names and values
+// are invented.
+func Image32() []byte {
+	img := make([]byte, 4096)
+	for slot := 0; slot < 4; slot++ {
+		base := 0x04FF + slot*0x6B
+		copy(img[base+0x09:], []byte{0x01, 0x00, 0xb4, 0x00})
+		copy(img[base+0x31:], []byte{0x01, 0x00, 0x00, 0x00})
+	}
+	img[0x04F9] = 1
+	img[0x04FA] = 1
+	img[0x04FB] = 1
+	// The state block: a non-zero first byte, then the setpoint 930 at
+	// block offset 2.
+	img[0x0003] = 1
+	img[0x0005], img[0x0006] = 930&0xff, 930>>8
+	return img
+}
+
+// SetSlot32 writes label, right-aligned in nine bytes and padded with
+// spaces, and the bytes of raw (offset in the slot to value) into slot
+// 1-4 of img.
+func SetSlot32(img []byte, slot int, label string, raw map[int]byte) {
+	base := 0x04FF + (slot-1)*0x6B
+	for i := 0; i < 9; i++ {
+		img[base+i] = ' '
+	}
+	copy(img[base+9-len(label):], label)
+	for off, v := range raw {
+		img[base+off] = v
+	}
+}

@@ -19,15 +19,15 @@ var layout32 = Layout{Firmware: "3.2", Entries: sorted(
 		{0x0175, "u16", 0.1, 0, "PID 1 Ti (s)", "PID 1/Ti", true, "confirmed", "67.2 -> 72.3"},
 		{0x0177, "u16", 0.1, 0, "PID 1 Td (s)", "PID 1/Td", true, "confirmed", "16.8 -> 18.1"},
 		{0x0179, "u16", 0.1, 0, "PID 1 windup limit (%)", "PID 1/WU limit", true, "likely", "200 = MCu 20.0 %, unchanged"},
-		{0x04F6, "u8", 0.1, 0, "Profiles: flood pressure (bar)", "Profiles/Flood/Pressure", true, "confirmed", "0.7 -> 0.9 -> 0.7; 0 is -"},
+		{floodPressure32, "u8", 0.1, 0, "Profiles: flood pressure (bar)", "Profiles/Flood/Pressure", true, "confirmed", "0.7 -> 0.9 -> 0.7; 0 is -"},
 		// The MCu shows the flow of this phase angle, not the angle.
-		{0x04F8, "u8", 1, 0, "Profiles: flood pump power (°)", "Profiles/Flood/PumpPwr", false, "confirmed", "- -> 16 -> -"},
-		{0x04F9, "u8", 1, 0, "Profiles: Use (slot)", "Profiles/Use", false, "likely", "1 -> 3, MCu SOAK 1.0b -> DARK"},
-		{0x04FA, "u8", 1, 0, "Profiles: execute PI (0 off, 1 on)", "Profiles/Execute PI", false, "confirmed", "on -> off -> on"},
-		{0x04FB, "u8", 1, 0, "Profiles: execute shot (0 off, 1 on)", "Profiles/Execute shot", false, "confirmed", "on -> off -> on"},
+		{floodPumpPwr32, "u8", 1, 0, "Profiles: flood pump power (°)", "Profiles/Flood/PumpPwr", false, "confirmed", "- -> 16 -> -"},
+		{inUse32, "u8", 1, 0, "Profiles: Use (slot)", "Profiles/Use", false, "likely", "1 -> 3, MCu SOAK 1.0b -> DARK"},
+		{executePI32, "u8", 1, 0, "Profiles: execute PI (0 off, 1 on)", "Profiles/Execute PI", false, "confirmed", "on -> off -> on"},
+		{executeShot32, "u8", 1, 0, "Profiles: execute shot (0 off, 1 on)", "Profiles/Execute shot", false, "confirmed", "on -> off -> on"},
 		// The MCu shows / and - for this switch, not a number.
-		{0x04FC, "u8", 1, 0, "Profiles: drop ends PI (0 off, 1 on)", "Profiles/Drop ends PI", false, "confirmed", "off -> on -> off"},
-		{0x04FD, "u8", 0.1, 0, "Profiles: limit (g)", "Profiles/Limit", true, "confirmed", "0.2 -> 0.5 -> 0.2"},
+		{dropEndsPI32, "u8", 1, 0, "Profiles: drop ends PI (0 off, 1 on)", "Profiles/Drop ends PI", false, "confirmed", "off -> on -> off"},
+		{limit32, "u8", 0.1, 0, "Profiles: limit (g)", "Profiles/Limit", true, "confirmed", "0.2 -> 0.5 -> 0.2"},
 		{0x08AA, "u16", 1, 0, "Eco: time to eco (min)", "Eco/Eco", true, "confirmed", "45 -> 46 -> 45"},
 		{0x08AC, "u16", 1, 0, "Eco: time to standby (min)", "Eco/Standby", true, "confirmed", "90 -> 91 -> 90"},
 		{flowFlag32, "u8", 1, 0, "flow test has data (0 no, 1 yes)", "", false, "confirmed", "0 -> 1 with the first flow test"},
@@ -105,6 +105,48 @@ const (
 	profilePoints = 9
 )
 
+// Offsets within a slot.
+const (
+	slotLabel32     = 0x00 // 9 bytes
+	slotLabelLen32  = 9
+	slotPI32        = 0x0D // 9 points of u16 time, u16 pressure
+	slotShot32      = 0x35 // same
+	slotResizePI32  = 0x59
+	slotResizeS32   = 0x5B
+	slotPIRepeat32  = 0x5D
+	slotPIWait32    = 0x5E
+	slotEnd32       = 0x60
+	slotTrackFlow32 = 0x62
+	slotTrackS32    = 0x64
+	slotCue32       = 0x66
+	slotPID1_32     = 0x67
+	slotPID2_32     = 0x69
+)
+
+// slotReserved32 are the bytes of a slot that no step of the mapping moved.
+// They hold slotReservedWant32 in every slot of every backup seen.
+var slotReserved32 = []int{
+	0x09, 0x0A, 0x0B, 0x0C, 0x31, 0x32, 0x33, 0x34,
+	0x5A, 0x5C, 0x5F, 0x61, 0x63, 0x65,
+}
+
+// slotReservedWant32 maps a reserved offset to its value.
+var slotReservedWant32 = map[int]byte{
+	0x09: 0x01, 0x0A: 0x00, 0x0B: 0xb4, 0x0C: 0x00,
+	0x31: 0x01, 0x32: 0x00, 0x33: 0x00, 0x34: 0x00,
+}
+
+// The settings of the whole machine under Profiles.
+const (
+	floodPressure32 = 0x04F6
+	floodPumpPwr32  = 0x04F8
+	inUse32         = 0x04F9
+	executePI32     = 0x04FA
+	executeShot32   = 0x04FB
+	dropEndsPI32    = 0x04FC
+	limit32         = 0x04FD
+)
+
 // profileEntries32 lists the entries of the four profile slots. Slot 4
 // was edited on 2026-11-27 (confirmed); the other slots have the same
 // structure and their values equal the MCu (likely).
@@ -123,7 +165,7 @@ func profileEntries32() []Entry {
 		for _, part := range []struct {
 			menu, label string
 			off, edited int // edited: how many points were changed in slot 4
-		}{{"Edit PI...", "PI", 0x0D, 1}, {"Edit shot...", "shot", 0x35, 3}} {
+		}{{"Edit PI...", "PI", slotPI32, 1}, {"Edit shot...", "shot", slotShot32, 3}} {
 			for pt := 1; pt <= profilePoints; pt++ {
 				off := base + part.off + 4*(pt-1)
 				c, ev := conf(pt <= part.edited, "- -> set -> -; raw = tenths of a second + 1")
@@ -139,27 +181,27 @@ func profileEntries32() []Entry {
 			}
 		}
 		c, ev := conf(true, "- -> 5 -> -")
-		out = append(out, Entry{base + 0x5D, "u8", 1, 0, name + "PI repeat", path + "Edit PI.../Repeat", true, c, ev})
+		out = append(out, Entry{base + slotPIRepeat32, "u8", 1, 0, name + "PI repeat", path + "Edit PI.../Repeat", true, c, ev})
 		c, ev = conf(true, "- -> 4.4 -> -")
-		out = append(out, Entry{base + 0x5E, "u8", 0.1, 0, name + "PI wait (s)", path + "Edit PI.../Wait", true, c, ev})
+		out = append(out, Entry{base + slotPIWait32, "u8", 0.1, 0, name + "PI wait (s)", path + "Edit PI.../Wait", true, c, ev})
 		c, ev = conf(true, "- -> 1.5 -> - (0f)")
-		out = append(out, Entry{base + 0x59, "u8", 0.1, 0, name + "resize PI (bar)", path + "Resize PI", true, c, ev})
+		out = append(out, Entry{base + slotResizePI32, "u8", 0.1, 0, name + "resize PI (bar)", path + "Resize PI", true, c, ev})
 		c, ev = conf(true, "- -> 2.5 -> - (19)")
-		out = append(out, Entry{base + 0x5B, "u8", 0.1, 0, name + "resize S (bar)", path + "Resize S", true, c, ev})
+		out = append(out, Entry{base + slotResizeS32, "u8", 0.1, 0, name + "resize S (bar)", path + "Resize S", true, c, ev})
 		c, ev = conf(true, "all three set")
-		out = append(out, Entry{base + 0x60, "u8", 1, 0, name + "end (0 STOP, 1 SUSTAIN, 2 FULL POWER)", path + "End", false, c, ev})
+		out = append(out, Entry{base + slotEnd32, "u8", 1, 0, name + "end (0 STOP, 1 SUSTAIN, 2 FULL POWER)", path + "End", false, c, ev})
 		// The two Track entries share one MCu path, so neither is compared:
 		// the cross-check finds an entry by its path.
 		c, ev = conf(true, "- -> 3.5 -> - (23)")
-		out = append(out, Entry{base + 0x62, "u8", 0.1, 0, name + "track flow (ml/s)", path + "Track", false, c, ev})
+		out = append(out, Entry{base + slotTrackFlow32, "u8", 0.1, 0, name + "track flow (ml/s)", path + "Track", false, c, ev})
 		c, ev = conf(true, "- -> 4.5 -> - (2d)")
-		out = append(out, Entry{base + 0x64, "u8", 0.1, 0, name + "track time (s)", path + "Track", false, c, ev})
+		out = append(out, Entry{base + slotTrackS32, "u8", 0.1, 0, name + "track time (s)", path + "Track", false, c, ev})
 		c, ev = conf(true, "- -> 23 -> - (17)")
-		out = append(out, Entry{base + 0x66, "u8", 1, 0, name + "cue (s)", path + "Cue", true, c, ev})
+		out = append(out, Entry{base + slotCue32, "u8", 1, 0, name + "cue (s)", path + "Cue", true, c, ev})
 		c, ev = conf(true, "- -> 93.3 -> -")
-		out = append(out, Entry{base + 0x67, "u16", 0.1, 0, name + "PID 1 setpoint (°)", path + "PID 1", true, c, ev})
+		out = append(out, Entry{base + slotPID1_32, "u16", 0.1, 0, name + "PID 1 setpoint (°)", path + "PID 1", true, c, ev})
 		c, ev = conf(true, "- -> 120.0 -> - (b0 04)")
-		out = append(out, Entry{base + 0x69, "u16", 0.1, 0, name + "PID 2 setpoint (°)", path + "PID 2", true, c, ev})
+		out = append(out, Entry{base + slotPID2_32, "u16", 0.1, 0, name + "PID 2 setpoint (°)", path + "PID 2", true, c, ev})
 	}
 	return out
 }
