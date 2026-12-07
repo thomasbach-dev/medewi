@@ -41,6 +41,46 @@ detail.
    medewid does not delete the old file. It refuses it and says to
    move it away.
 
+7. **Slice 2 settled the profile and the machine read** (the plan:
+   [profiles and machine reads](../superpowers/plans/2026-12-07-profiles-machine-reads.md)).
+   - A profile is kept as decoded fields only: the points, the
+     pre-infusion and shot settings, the end mode, the track values, the
+     cue and the two profile setpoints. No raw slot bytes, no image and
+     no `MCu` text are stored.
+   - Reserved bytes refuse a read. A slot's reserved bytes hold the same
+     value in every slot of every backup; a read that finds another value
+     is refused, with the slot, the offset, the value found and the value
+     expected. Nothing is stored then. The bytes next to the machine-wide
+     settings and in the dose records are not mapped and not checked.
+     Pump-power points were never seen and refuse a read too.
+   - Identity is the decoded fields without the label. The library holds
+     one profile for them, found again when they return. It keeps the
+     first label it was seen under; each read keeps the label per slot.
+     A slot is empty when it has no point in either list and every other
+     field is unset. The fields are stored as canonical JSON
+     (`backup.Profile`); a change to that JSON needs a migration of
+     `profiles.fields`, or every slot becomes a new profile.
+   - A read is made on three occasions: on request
+     (`medewictl machine read`), after an apply's read-back and when a
+     client fetches the `MCm` backup. A read equal to the one before
+     stores nothing new; only its "last seen" moves.
+   - The profile settings of the whole machine (`Execute PI`,
+     `Execute shot`, `Drop ends PI`, `Limit`, `Flood`) belong to a
+     read, not to a profile. A read that differs only in them is a new
+     read and makes no new profile. A dose is part of a read, not a
+     library record.
+   - A read is stale when the label of the selected profile in the
+     report stream is the label of no slot of the last read. The mark
+     lives in memory: after a restart the next report sets it again.
+   - A refused read never fails what triggered it. A backup or an apply
+     goes on; the refusal and its time are kept in memory and shown by
+     `medewictl machine show`.
+   - A stored profile is never changed in its fields or label and never
+     deleted. Its library name, its "made from" and its archive mark
+     can change. A recipe version names its profile.
+   - The database moves from schema version 1 to 2 by itself at start
+     (see [deployment.md](../deployment.md)).
+
 ## Consequences
 
 - The work comes in five slices, each with its own plan, branch and
@@ -54,9 +94,9 @@ detail.
      deviation and the suggestion; grams in and out; doses left.
   4. Export of recipes, history and shots for an agent.
   5. Panel, after a round of mockups.
-- A mapping session at the machine comes before slice 2. It assigns
-  the 21 profile bytes and the menu entries that are not mapped yet,
-  so that a profile decodes completely.
+- The mapping session at the machine came before slice 2 (done
+  2026-12-07). The profile slot is fully mapped; the reserved bytes are
+  in [machine-behaviour.md](../machine-behaviour.md).
 - Whether the machine was at temperature when a shot started is not
   derived. The brew records the setpoint and the temperature curve.
   A rule needs more captures; it is

@@ -70,6 +70,20 @@ type Status struct {
 	// Apply is the running, open or last closed apply; nil while there is
 	// none or only a plan.
 	Apply *ApplyStatus
+	// ReadRefusal is the last machine read that was refused; a stored
+	// read clears it. Not in /api/status.
+	ReadRefusal *ReadRefusal
+	// MachineReadStale: the stream names a selected profile whose label
+	// is in no slot of the last machine read, so the machine was edited
+	// since; StaleLabel is that label. In memory only.
+	MachineReadStale bool
+	StaleLabel       string
+}
+
+// ReadRefusal is why a machine read was refused, and when.
+type ReadRefusal struct {
+	At      time.Time
+	Message string
 }
 
 // DisplaySnapshot is the LCD content of the latest sampled frame.
@@ -104,6 +118,10 @@ func (d *Daemon) Status() Status {
 	if s.Apply != nil {
 		a := *s.Apply
 		s.Apply = &a
+	}
+	if s.ReadRefusal != nil {
+		rr := *s.ReadRefusal
+		s.ReadRefusal = &rr
 	}
 	if r := s.ReleasedUntil; r != nil {
 		s.ReleasedUntil = nil

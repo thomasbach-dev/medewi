@@ -28,6 +28,9 @@ type versionJSON struct {
 	Dose         string    `json:"dose"`
 	DoseVolumeML *float64  `json:"dose_volume_ml"`
 	Note         string    `json:"note"`
+	ProfileID    *int64    `json:"profile_id"`
+	ProfileName  string    `json:"profile_name"`
+	ProfileLabel string    `json:"profile_label"`
 }
 
 func toVersionJSON(v store.RecipeVersion) versionJSON {
@@ -69,9 +72,11 @@ type versionBody struct {
 	Dose         string   `json:"dose"`
 	DoseVolumeML *float64 `json:"dose_volume_ml"`
 	Note         string   `json:"note"`
+	ProfileID    *int64   `json:"profile_id"`
 }
 
-// check validates b and answers a 400 naming the first bad field.
+// check validates b and answers a 400 naming the first bad field. It does
+// not look the profile up: see profileOK.
 func (b versionBody) check(w http.ResponseWriter) (store.RecipeVersion, bool) {
 	var v store.RecipeVersion
 	if b.TemperatureC == nil || !inRange(*b.TemperatureC, 80, 105) {
@@ -106,7 +111,31 @@ func (b versionBody) check(w http.ResponseWriter) (store.RecipeVersion, bool) {
 		fieldErr(w, "note", "at most 200 bytes of text on one line, without control characters")
 		return v, false
 	}
+	if b.ProfileID == nil || *b.ProfileID <= 0 {
+		fieldErr(w, "profile_id", "required")
+		return v, false
+	}
+	v.ProfileID = b.ProfileID
 	return v, true
+}
+
+// profileOK answers a 404 for an unknown profile and a 409 for an archived
+// one; a new version may not name either.
+func (a *api) profileOK(w http.ResponseWriter, id int64) bool {
+	p, err := a.d.Store().Profile(id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, errors.New("profile_id: no such profile"))
+		return false
+	}
+	if err != nil {
+		storeFail(w, "profile", "", err)
+		return false
+	}
+	if p.ArchivedAt != nil {
+		writeErr(w, http.StatusConflict, fmt.Errorf("profile_id: profile #%d is archived", id))
+		return false
+	}
+	return true
 }
 
 func (a *api) listRecipes(w http.ResponseWriter, r *http.Request) {
@@ -196,6 +225,9 @@ func (a *api) addRecipe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, errors.New("drink_id: no such drink"))
 		return
 	}
+	if !a.profileOK(w, *v.ProfileID) {
+		return
+	}
 	if b.FinishedAt != nil {
 		writeErr(w, http.StatusConflict, errors.New(msgBatchFinished))
 		return
@@ -234,6 +266,14 @@ func (a *api) addRecipeVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	v, ok := body.check(w)
 	if !ok {
+		return
+	}
+	// The recipe first: an unknown recipe is a 404 whatever the profile.
+	if _, err := a.d.Store().Recipe(r.Context(), id); err != nil {
+		storeFail(w, "recipe", "", err)
+		return
+	}
+	if !a.profileOK(w, *v.ProfileID) {
 		return
 	}
 	nv, err := a.d.Store().AddRecipeVersion(r.Context(), id, v, a.d.tn.now())

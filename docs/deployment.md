@@ -560,6 +560,22 @@ Going back to the old version needs the moved file. Before you go back
 to an older medewid, move the new database file away: it holds the
 recipes, and the old version would change it.
 
+### Upgrading to schema version 2 (profiles and machine reads)
+
+The release with profiles and machine reads upgrades the database from
+schema version 1 to 2 at start, in one transaction. It adds the tables
+`profiles` and `machine_reads` and a profile column on recipe versions,
+and changes no existing rows. Copy the file first (stop medewid, then
+`cp` the database file), because an older medewid refuses a version 2
+file at start ("store: unsupported schema version 2 (want 1)"). Going
+back to an older medewid needs that copy.
+
+The library starts empty. After the upgrade, run `medewictl machine
+read` once, before `recipe add` or `recipe set`: it stores the
+machine's profiles, and `medewictl profile list` shows their ids.
+Recipe versions made before the upgrade have no profile. `recipe set`
+on such a recipe needs `--profile`.
+
 ## Brew notes
 
 A recorded brew can carry one short note, for example a verdict after

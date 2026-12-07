@@ -69,13 +69,13 @@ func TestAPIStatus(t *testing.T) {
 		t.Fatalf("code = %d", rec.Code)
 	}
 	m := decode[map[string]any](t, rec)
-	for _, k := range []string{"connected", "spec_ok", "ready", "machine_ready", "brew_open", "power", "firmware", "temp", "setpoint", "last_brew", "display", "released_until", "apply"} {
+	for _, k := range []string{"connected", "spec_ok", "ready", "machine_ready", "brew_open", "power", "firmware", "temp", "setpoint", "last_brew", "display", "released_until", "apply", "machine_read_stale", "stale_label"} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("status lacks key %q: %v", k, m)
 		}
 	}
-	if len(m) != 13 {
-		t.Errorf("status has %d keys, want 13: %v", len(m), m)
+	if len(m) != 15 {
+		t.Errorf("status has %d keys, want 15: %v", len(m), m)
 	}
 	if m["power"] != "active" || m["connected"] != true || m["spec_ok"] != true {
 		t.Errorf("status = %v", m)

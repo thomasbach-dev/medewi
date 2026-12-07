@@ -178,3 +178,53 @@ func TestRecipesOfFinishedBatches(t *testing.T) {
 		t.Errorf("a new batch changed Recipes(false): %d", len(open))
 	}
 }
+
+func TestRecipeVersionProfile(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	if _, _, _, err := s.AddMachineRead(testMachine(), "3.2", "medewictl", readAt); err != nil {
+		t.Fatal(err)
+	}
+	b := portioned(t, s, addTestCoffee(t, s, "medium roast A"))
+	d, _ := s.AddDrink(ctx, "cappuccino")
+	at := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	one, two := int64(1), int64(2)
+	id, err := s.AddRecipe(ctx, b, d, RecipeVersion{TemperatureC: 92, Grind: "2.4", TargetOutG: 45, ProfileID: &one}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := s.AddRecipeVersion(ctx, id, RecipeVersion{TemperatureC: 92, Grind: "2.4", TargetOutG: 45, ProfileID: &two}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v2.ProfileID == nil || *v2.ProfileID != 2 {
+		t.Errorf("stored version = %+v", v2)
+	}
+	r, err := s.Recipe(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := r.Current; c.ProfileID == nil || *c.ProfileID != 2 || c.ProfileName != "TEST B" || c.ProfileLabel != "TEST B" {
+		t.Errorf("current = %+v", c)
+	}
+	vs, err := s.RecipeVersions(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vs[1].ProfileID == nil || *vs[1].ProfileID != 1 || vs[1].ProfileName != "TEST A" {
+		t.Errorf("version 1 = %+v", vs[1])
+	}
+	unknown := int64(99)
+	if _, err := s.AddRecipeVersion(ctx, id, RecipeVersion{TemperatureC: 92, Grind: "2", TargetOutG: 40, ProfileID: &unknown}, at); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown profile: %v, want ErrNotFound", err)
+	}
+	// An old version has no profile and still lists.
+	id2, err := s.AddRecipe(ctx, portioned(t, s, addTestCoffee(t, s, "medium roast B")), d, RecipeVersion{TemperatureC: 92, Grind: "2", TargetOutG: 40}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.RecipeVersions(ctx, id2)
+	if err != nil || len(old) != 1 || old[0].ProfileID != nil || old[0].ProfileName != "" || old[0].ProfileLabel != "" {
+		t.Errorf("old version = %+v, %v", old, err)
+	}
+}

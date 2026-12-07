@@ -1,9 +1,115 @@
 package backup
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
+
+// The second mapping session (2026-12-07): the rest of the profile slot and
+// the machine-wide entries under Profiles.
+func TestProfileEntriesMapped(t *testing.T) {
+	l, _ := LayoutFor("3.2")
+	at := func(off int) (Entry, bool) {
+		for _, e := range l.Entries {
+			if e.Offset == off {
+				return e, true
+			}
+		}
+		return Entry{}, false
+	}
+	decode := func(e Entry, raw ...byte) float64 {
+		img := make([]byte, e.Offset+len(raw))
+		copy(img[e.Offset:], raw)
+		_, v, ok := e.Decode(img)
+		if !ok {
+			t.Fatalf("entry at %#x did not decode", e.Offset)
+		}
+		return v
+	}
+	for _, c := range []struct {
+		slot int
+		conf string
+	}{{4, "confirmed"}, {1, "likely"}} {
+		base := 0x04FF + (c.slot-1)*0x6B
+		for _, in := range []int{0x59, 0x5B, 0x60, 0x62, 0x64, 0x66, 0x69} {
+			e, ok := at(base + in)
+			if !ok {
+				t.Errorf("slot %d: no entry at in-slot %#x", c.slot, in)
+				continue
+			}
+			if e.Confidence != c.conf {
+				t.Errorf("slot %d in-slot %#x: confidence %q, want %q", c.slot, in, e.Confidence, c.conf)
+			}
+		}
+	}
+	base := 0x04FF + 3*0x6B
+	for _, c := range []struct {
+		in  int
+		raw []byte
+		v   float64
+	}{{0x62, []byte{0x23}, 3.5}, {0x66, []byte{0x17}, 23}, {0x69, []byte{0xb0, 0x04}, 120.0}} {
+		e, _ := at(base + c.in)
+		if v := decode(e, c.raw...); math.Abs(v-c.v) > 1e-9 {
+			t.Errorf("in-slot %#x decodes to %v, want %v", c.in, v, c.v)
+		}
+	}
+	for _, off := range []int{0x04F6, 0x04F8, 0x04FA, 0x04FB, 0x04FC, 0x04FD} {
+		e, ok := at(off)
+		if !ok {
+			t.Errorf("no machine-wide entry at %#x", off)
+			continue
+		}
+		if e.Confidence != "confirmed" || !strings.HasPrefix(e.Name, "Profiles: ") {
+			t.Errorf("entry at %#x = %q, %q", off, e.Name, e.Confidence)
+		}
+	}
+	// Compare flags and MCu paths. The two Track entries share a path, so
+	// neither is compared.
+	for slot := 1; slot <= 4; slot++ {
+		base := 0x04FF + (slot-1)*0x6B
+		for _, c := range []struct {
+			in      int
+			path    string
+			compare bool
+		}{
+			{0x59, "Resize PI", true},
+			{0x5B, "Resize S", true},
+			{0x62, "Track", false},
+			{0x64, "Track", false},
+			{0x66, "Cue", true},
+			{0x69, "PID 2", true},
+		} {
+			e, _ := at(base + c.in)
+			want := fmt.Sprintf("Profiles/Edit/%d/%s", slot, c.path)
+			if e.MCuPath != want || e.Compare != c.compare {
+				t.Errorf("slot %d in-slot %#x: path %q, compare %v; want %q, %v", slot, c.in, e.MCuPath, e.Compare, want, c.compare)
+			}
+		}
+	}
+	for _, c := range []struct {
+		off     int
+		path    string
+		compare bool
+	}{
+		{0x04F6, "Profiles/Flood/Pressure", true},
+		{0x04F8, "Profiles/Flood/PumpPwr", false},
+		{0x04FA, "Profiles/Execute PI", false},
+		{0x04FB, "Profiles/Execute shot", false},
+		{0x04FC, "Profiles/Drop ends PI", false},
+		{0x04FD, "Profiles/Limit", true},
+	} {
+		e, _ := at(c.off)
+		if e.MCuPath != c.path || e.Compare != c.compare {
+			t.Errorf("entry at %#x: path %q, compare %v; want %q, %v", c.off, e.MCuPath, e.Compare, c.path, c.compare)
+		}
+	}
+	e, _ := at(0x04FD)
+	if v := decode(e, 0x05); math.Abs(v-0.5) > 1e-9 {
+		t.Errorf("limit decodes to %v, want 0.5", v)
+	}
+}
 
 func TestLayout32(t *testing.T) {
 	l, ok := LayoutFor("3.2")
@@ -27,7 +133,7 @@ func TestLayout32(t *testing.T) {
 		{Offset: 0x0697, Type: "u16", Scale: 0.1, Sub: 181, MCuPath: "Profiles/Edit/4/Edit shot.../9/Pump", Compare: true, Confidence: "likely"},
 		{Offset: 0x069D, Type: "u8", Scale: 1, MCuPath: "Profiles/Edit/4/Edit PI.../Repeat", Compare: true, Confidence: "confirmed"},
 		{Offset: 0x069E, Type: "u8", Scale: 0.1, MCuPath: "Profiles/Edit/4/Edit PI.../Wait", Compare: true, Confidence: "confirmed"},
-		{Offset: 0x06A0, Type: "u8", Scale: 1, MCuPath: "Profiles/Edit/4/End", Confidence: "likely"},
+		{Offset: 0x06A0, Type: "u8", Scale: 1, MCuPath: "Profiles/Edit/4/End", Confidence: "confirmed"},
 		{Offset: 0x06A7, Type: "u16", Scale: 0.1, MCuPath: "Profiles/Edit/4/PID 1", Compare: true, Confidence: "confirmed"},
 		// Dose 1 starts at 0x079E, each dose is 0x11 bytes.
 		{Offset: 0x07A2, Type: "u16", Scale: 0.1, MCuPath: "Doses/Ristretto/In", Compare: true, Confidence: "likely"},
@@ -65,10 +171,10 @@ func TestLayout32(t *testing.T) {
 			t.Errorf("entry at %#x = %+v, want %+v", w.Offset, e, w)
 		}
 	}
-	// The checksum, 6 fixed entries, 4 profile slots of 41 entries, 11 doses of 4,
+	// The checksum, 12 fixed entries, 4 profile slots of 46 entries, 11 doses of 4,
 	// 6 more in the PID 1 block, 2 eco timers, 2 test flags. The counters are in the
 	// state block (TestLayout32State).
-	if got, want := len(l.Entries), 1+6+4*41+11*4+6+2+2; got != want {
+	if got, want := len(l.Entries), 1+12+4*46+11*4+6+2+2; got != want {
 		t.Errorf("got %d entries, want %d", got, want)
 	}
 	if _, ok := LayoutFor("unknown"); ok {

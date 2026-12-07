@@ -834,6 +834,25 @@ func TestStatusReleasedUntil(t *testing.T) {
 	}
 }
 
+func TestStatusMachineReadStale(t *testing.T) {
+	for _, tc := range []struct{ json, want string }{
+		{
+			`"machine_read_stale":true,"stale_label":"TEST C"`,
+			"machine read: STALE (the machine names profile \"TEST C\", which is in no slot of the last read)\n",
+		},
+		{`"machine_read_stale":false,"stale_label":""`, ""},
+	} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"connected":true,` + tc.json + `}`))
+		}))
+		code, stdout, stderr := exec(t, srv, "status")
+		srv.Close()
+		if code != 0 || strings.Contains(stdout, "machine read") != (tc.want != "") || !strings.Contains(stdout, tc.want) {
+			t.Errorf("%s: exit %d out %q err %q", tc.json, code, stdout, stderr)
+		}
+	}
+}
+
 func TestSingleDashLongFlagRejected(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"-ca", "x", "status"}, &out, &errb); code != 2 {

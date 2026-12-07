@@ -99,10 +99,23 @@ func usage(w io.Writer) {
                              --frozen take a DATE too
   recipe [list] [--all]
   recipe add --batch ID --drink ID --temp C --grind TEXT --out G
-             [--dose NAME] [--dose-ml ML] [--note TEXT]
+             --profile ID [--dose NAME] [--dose-ml ML] [--note TEXT]
   recipe set ID [--temp C] [--grind TEXT] [--out G] [--dose NAME]
-             [--dose-ml ML|none] [--note TEXT]    adds a version
+             [--dose-ml ML|none] [--profile ID] [--note TEXT]
+                             adds a version; without --profile it keeps the
+                             current version's profile
   recipe show ID             the versions, newest first
+
+  machine read               read the machine's profiles and doses now
+  machine show               the last read; STALE when the machine has moved on
+  machine history [--limit N]
+                             one line per read, newest first
+  profile [list] [--all]     the profile library (--all: with archived ones)
+  profile show ID            the points, the lineage, the slots that hold it
+  profile set ID [--name TEXT] [--made-from ID|none]
+  profile archive ID
+  profile unarchive ID       a profile is never changed or deleted; only its
+                             name, its "made from" and its archive mark are
 
   e.g. medewictl apply --out ~/backups --set 'PID 1/Eco=79'
        medewictl apply --dry-run --set 'PID 1/Eco=79'
@@ -465,6 +478,8 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 			State   string `json:"state"`
 			Message string `json:"message"`
 		} `json:"apply"`
+		ReadStale  bool   `json:"machine_read_stale"`
+		StaleLabel string `json:"stale_label"`
 	}
 	if err := json.Unmarshal(body, &s); err != nil {
 		_, _ = fmt.Fprintf(stderr, "medewictl: decode status: %v\n", err)
@@ -505,6 +520,9 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 	}
 	if a := s.Apply; a != nil {
 		_, _ = fmt.Fprintf(stdout, "apply: %s %s: %s\n", a.ID, a.State, a.Message)
+	}
+	if s.ReadStale {
+		_, _ = fmt.Fprintf(stdout, "machine read: STALE (the machine names profile %q, which is in no slot of the last read)\n", s.StaleLabel)
 	}
 	return 0
 }

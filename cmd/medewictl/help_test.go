@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/thomasbach-dev/medewi/backup"
@@ -36,5 +37,20 @@ func TestHelpExamplesNameRealSettings(t *testing.T) {
 	}
 	if examples == 0 {
 		t.Fatal("the help has no --set example")
+	}
+}
+
+// The help names every command of the profile library and machine reads.
+func TestHelpNamesProfileCommands(t *testing.T) {
+	var buf bytes.Buffer
+	usage(&buf)
+	for _, want := range []string{
+		"machine read", "machine show", "machine history [--limit N]",
+		"profile [list] [--all]", "profile show ID", "profile set ID [--name TEXT] [--made-from ID|none]",
+		"profile archive ID", "profile unarchive ID", "--profile ID",
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("the help lacks %q", want)
+		}
 	}
 }

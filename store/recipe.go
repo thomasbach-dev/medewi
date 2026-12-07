@@ -18,6 +18,10 @@ type RecipeVersion struct {
 	Dose         string // the machine dose's name; "" when not given
 	DoseVolumeML *float64
 	Note         string
+	ProfileID    *int64 // nil for a version from before profiles
+	// ProfileName and ProfileLabel are the profile's, read with the version;
+	// "" without a profile. They are ignored when storing.
+	ProfileName, ProfileLabel string
 }
 
 // Recipe is the recipe of one drink from one batch, with its newest version.
@@ -43,7 +47,7 @@ func (r Recipe) Ratio() *float64 {
 // AddRecipe stores a recipe of drinkID from batchID and its version 1 in one
 // transaction and returns the recipe's id. ID, Seq and CreatedAt of v are
 // ignored. A second recipe for the pair, or a finished batch, is
-// ErrConflict; an unknown batch or drink is ErrNotFound.
+// ErrConflict; an unknown batch, drink or profile is ErrNotFound.
 func (s *Store) AddRecipe(ctx context.Context, batchID, drinkID int64, v RecipeVersion, at time.Time) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -70,7 +74,7 @@ func (s *Store) AddRecipe(ctx context.Context, batchID, drinkID int64, v RecipeV
 
 // AddRecipeVersion appends v as the recipe's next version and returns it as
 // stored. ID, Seq and CreatedAt of v are ignored. A finished batch is
-// ErrConflict; an unknown recipe ErrNotFound.
+// ErrConflict; an unknown recipe or profile is ErrNotFound.
 func (s *Store) AddRecipeVersion(ctx context.Context, recipeID int64, v RecipeVersion, at time.Time) (RecipeVersion, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -121,9 +125,9 @@ func insertVersion(ctx context.Context, tx *sql.Tx, recipeID int64, v RecipeVers
 		return RecipeVersion{}, err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO recipe_versions
-		(recipe_id, seq, created_at, temperature_c, grind, target_out_g, dose, dose_volume_ml, note)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		recipeID, seq, ts(at), v.TemperatureC, v.Grind, v.TargetOutG, v.Dose, v.DoseVolumeML, v.Note)
+		(recipe_id, seq, created_at, temperature_c, grind, target_out_g, dose, dose_volume_ml, note, profile_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		recipeID, seq, ts(at), v.TemperatureC, v.Grind, v.TargetOutG, v.Dose, v.DoseVolumeML, v.Note, v.ProfileID)
 	if err != nil {
 		return RecipeVersion{}, constraintErr(err)
 	}
@@ -132,17 +136,28 @@ func insertVersion(ctx context.Context, tx *sql.Tx, recipeID int64, v RecipeVers
 		return RecipeVersion{}, err
 	}
 	v.ID, v.Seq, v.CreatedAt = id, seq, at.UTC()
+	v.ProfileName, v.ProfileLabel = "", ""
+	if v.ProfileID != nil {
+		err = tx.QueryRowContext(ctx, `SELECT name, label FROM profiles WHERE id = ?`, *v.ProfileID).
+			Scan(&v.ProfileName, &v.ProfileLabel)
+		if err != nil {
+			return RecipeVersion{}, err
+		}
+	}
 	return v, nil
 }
 
-const versionSelect = `SELECT id, seq, created_at, temperature_c, grind, target_out_g, dose, dose_volume_ml, note
-	FROM recipe_versions`
+const versionSelect = `SELECT v.id, v.seq, v.created_at, v.temperature_c, v.grind, v.target_out_g, v.dose,
+	v.dose_volume_ml, v.note, v.profile_id, COALESCE(p.name, ''), COALESCE(p.label, '')
+	FROM recipe_versions v LEFT JOIN profiles p ON p.id = v.profile_id`
 
 func scanVersion(r rowScanner) (RecipeVersion, error) {
 	var v RecipeVersion
 	var created string
 	var vol sql.NullFloat64
-	if err := r.Scan(&v.ID, &v.Seq, &created, &v.TemperatureC, &v.Grind, &v.TargetOutG, &v.Dose, &vol, &v.Note); err != nil {
+	var profile sql.NullInt64
+	if err := r.Scan(&v.ID, &v.Seq, &created, &v.TemperatureC, &v.Grind, &v.TargetOutG, &v.Dose, &vol, &v.Note,
+		&profile, &v.ProfileName, &v.ProfileLabel); err != nil {
 		return RecipeVersion{}, err
 	}
 	var err error
@@ -150,6 +165,9 @@ func scanVersion(r rowScanner) (RecipeVersion, error) {
 		return RecipeVersion{}, err
 	}
 	v.DoseVolumeML = nf(vol)
+	if profile.Valid {
+		v.ProfileID = &profile.Int64
+	}
 	return v, nil
 }
 
@@ -175,7 +193,7 @@ func (s *Store) Recipe(ctx context.Context, id int64) (Recipe, error) {
 	}
 	r.CoffeeName, r.GramsIn, r.DosesLeft, r.BatchFinished = b.CoffeeName, b.GramsIn, b.DosesLeft(), b.FinishedAt != nil
 	r.Current, err = scanVersion(s.db.QueryRowContext(ctx,
-		versionSelect+` WHERE recipe_id = ? ORDER BY seq DESC LIMIT 1`, id))
+		versionSelect+` WHERE v.recipe_id = ? ORDER BY v.seq DESC LIMIT 1`, id))
 	if err != nil {
 		return Recipe{}, err
 	}
@@ -232,7 +250,7 @@ func (s *Store) RecipeVersions(ctx context.Context, recipeID int64) ([]RecipeVer
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, versionSelect+` WHERE recipe_id = ? ORDER BY seq DESC`, recipeID)
+	rows, err := s.db.QueryContext(ctx, versionSelect+` WHERE v.recipe_id = ? ORDER BY v.seq DESC`, recipeID)
 	if err != nil {
 		return nil, err
 	}

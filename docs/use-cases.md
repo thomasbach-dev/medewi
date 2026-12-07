@@ -50,8 +50,9 @@ Adjusting it right after tasting *is* the logging gesture; the edit history
 *is* the dial-in journal.
 
 Status: the store holds recipes per batch and drink, in versions, and
-`medewictl recipe` adds and shows them. Profiles, linking shots to a
-version and loading a recipe onto the machine are still to come
+`medewictl recipe` adds and shows them. A version names its profile from
+the library (`--profile`). Linking shots to a version and loading a
+recipe onto the machine are still to come
 ([decision 0010](decisions/0010-recipe-data-model.md)).
 
 ## UC4: Dialing in a new coffee
@@ -167,6 +168,12 @@ edits profiles and dose amounts on a screen, sees them as curves, keeps
 more of them than the machine has slots, and loads the ones in play onto
 the machine. How they get there:
 [decision 0007](decisions/0007-settings-write-mechanisms.md).
+
+Status: the library holds what the machine held. medewid reads the four
+slots and the doses (`medewictl machine read`), keeps every profile it
+has seen, and lets the barista name, archive and trace them
+(`medewictl profile`). Nothing is written to the machine by this: editing
+on a screen, curves and loading a profile are still to come.
 
 ## Constraints
 

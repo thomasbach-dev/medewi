@@ -187,6 +187,14 @@ type Daemon struct {
 	// (Release, Reclaim, Run's startup read), so the two never diverge.
 	releaseMu sync.Mutex
 
+	// readLabels are the trimmed slot labels of the last machine read;
+	// haveRead says there is one. selected is the last trimmed selected
+	// profile label of the stream ("" if none, masked or empty). All
+	// three are guarded by mu.
+	readLabels []string
+	haveRead   bool
+	selected   string
+
 	ap applyState // the plan and the apply record
 	// applyHold, under mu, keeps the daemon off port 23 while an apply
 	// hands the machine to the bootloader: no session starts, the
@@ -293,6 +301,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		close(d.workerDone)
 		return fmt.Errorf("daemon: reading the apply record: %w", err)
 	}
+	d.loadReadLabels()
 	d.runCtx = ctx
 	// Deferred before the worker's end, so it runs after it: no apply can
 	// start once the worker is gone. A transfer is not cut by ctx; Run
@@ -592,7 +601,11 @@ func (d *Daemon) disconnected(ctx context.Context, conn *leva.Conn, cut brew.Kin
 	}
 	d.det = watch.NewDetector(d.cfg.Watch)
 	d.update(func(s *Status) {
-		*s = Status{Power: PowerUnknown, LastBrew: s.LastBrew, ReleasedUntil: s.ReleasedUntil, Apply: s.Apply}
+		*s = Status{
+			Power: PowerUnknown, LastBrew: s.LastBrew, ReleasedUntil: s.ReleasedUntil,
+			Apply: s.Apply, ReadRefusal: s.ReadRefusal,
+		}
+		d.selected = ""
 	})
 }
 
@@ -645,7 +658,10 @@ func (d *Daemon) handle(ctx context.Context, raw []byte) {
 		d.met.heaterPercent.Set(*smp.Heat)
 	}
 	ready, open := d.det.Ready() && power == PowerActive, d.rec.Open()
+	sel := selectedLabel(rec)
 	d.update(func(s *Status) {
+		d.selected = sel
+		d.markStale(s)
 		s.Power, s.Ready, s.BrewOpen, s.Reporting = power, ready, open, true
 		s.Temp, s.Setpoint = smp.Temp, smp.Setpoint
 		if power == PowerEco || power == PowerStandby || power == PowerCold {

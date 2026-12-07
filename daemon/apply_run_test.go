@@ -144,6 +144,8 @@ func TestApplyGood(t *testing.T) {
 		sentBlocks(want),
 		"machine is back",
 		"MCm: identical to the image sent",
+		// The fixture's image has no profile slots: the read is refused.
+		"machine read: refused: profile slot 1: reserved byte 0x09 reads 0x00, want 0x01; a setting medewi does not know is in use",
 		"MCu: Alpha/Gain shows 30.0%; nothing else changed",
 		"applied and verified",
 	}

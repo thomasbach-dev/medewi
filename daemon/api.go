@@ -44,8 +44,10 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/brews/{id}/points", a.points)
 	mux.HandleFunc("POST /api/brews/{id}/note", a.note)
 	mux.HandleFunc("GET /api/backup/mcu", func(w http.ResponseWriter, r *http.Request) { a.backup(w, r, d.DumpMCu) })
-	mux.HandleFunc("GET /api/backup/mcm", func(w http.ResponseWriter, r *http.Request) { a.backup(w, r, d.DumpMCm) })
+	mux.HandleFunc("GET /api/backup/mcm", a.backupMCm)
 	a.applyRoutes(mux)
+	a.machineRoutes(mux)
+	a.profileRoutes(mux)
 	a.inventoryRoutes(mux)
 	if metrics != nil {
 		mux.Handle("GET /metrics", metrics)
@@ -128,7 +130,9 @@ func (a *api) status(w http.ResponseWriter, _ *http.Request) {
 		Display       *displayJSON     `json:"display"`
 		ReleasedUntil *time.Time       `json:"released_until"`
 		Apply         *applyStatusJSON `json:"apply"`
-	}{s.Connected, s.SpecOK, s.Ready, s.MachineReady, s.BrewOpen, s.Power, s.Firmware, s.Temp, s.Setpoint, last, display, s.ReleasedUntil, ap})
+		ReadStale     bool             `json:"machine_read_stale"`
+		StaleLabel    string           `json:"stale_label"`
+	}{s.Connected, s.SpecOK, s.Ready, s.MachineReady, s.BrewOpen, s.Power, s.Firmware, s.Temp, s.Setpoint, last, display, s.ReleasedUntil, ap, s.MachineReadStale, s.StaleLabel})
 }
 
 type displayJSON struct {
@@ -237,6 +241,8 @@ func (a *api) reclaim(w http.ResponseWriter, r *http.Request) {
 // statusFor maps a daemon refusal or failure to its HTTP status.
 func statusFor(err error) int {
 	switch {
+	case errors.As(err, new(*ReadRefusedError)):
+		return http.StatusUnprocessableEntity
 	case errors.Is(err, ErrApplyNotStarted):
 		// First: a confirm's own check failed on a request that was fine
 		// (the machine changed), so it is a conflict even when it wraps
@@ -375,6 +381,18 @@ func (a *api) backup(w http.ResponseWriter, r *http.Request, dump func(context.C
 		return
 	}
 	writeDump(w, dp)
+}
+
+// backupMCm answers the MCm backup and then stores a machine read of it.
+// The backup is answered whatever the read does.
+func (a *api) backupMCm(w http.ResponseWriter, r *http.Request) {
+	dp, err := a.d.DumpMCm(r.Context())
+	if err != nil {
+		writeErr(w, statusFor(err), err)
+		return
+	}
+	writeDump(w, dp)
+	a.d.readAfterBackup(dp)
 }
 
 // writeDump answers with a dump as text, one line per dump line.

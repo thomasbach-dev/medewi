@@ -148,21 +148,35 @@ session. See the
   free-text note per brew (`notes`, set via `POST /api/brews/{id}/note`),
   the machine release and the one apply record. Settings backups are files
   that `medewictl backup` writes, not database rows. The schema is at
-  version 1 again ([decision 0010](decisions/0010-recipe-data-model.md)),
-  with the inventory and recipe tables:
+  version 2. Slice 1 started it again at version 1
+  ([decision 0010](decisions/0010-recipe-data-model.md)), with the
+  inventory and recipe tables:
   `roasters`, `coffees`, `drinks`, `batches`, `recipes` and
   `recipe_versions`. A recipe is one per batch and drink; its versions
-  are numbered, and the store refuses to change or delete one.
+  are numbered, and the store refuses to change or delete one. Schema
+  version 2 adds `profiles` (the library: decoded fields as the unique
+  identity, label, name, "made from", origin, archive mark; never
+  changed in its fields, never deleted), `machine_reads` (history: slots
+  with the profile found in each, the machine-wide profile settings, the
+  doses, the setpoint) and the profile on a recipe version. A new
+  database gets both steps; a version 1 file is upgraded in place.
+- `backup/` also decodes one `MCm` image into profile slots, the shared
+  profile settings, the doses and the setpoint (`Layout.Machine`). A
+  reserved byte with another value gives a `ReservedError` and no read.
 - `rawlog/` — raw traffic log: gzip'd per-session JSON lines, allowlist
   that keeps license-key replies out, retention, marks as notes, the
   session's XML name as an `xml:` note in every file.
 - `daemon/` — connection supervision, HTTP API, metrics, ops panel
   (`panel.html`, embedded), power control, machine READY (`[READY]`),
-  display sampling, marks and the apply (see "Changing settings" above).
+  display sampling, marks and the apply (see "Changing settings" above),
+  and the machine read: it decodes the `MCm` dump on request, after an
+  apply's read-back and with a backup, and marks the last read stale
+  from the report stream (see "Profiles and machine reads").
 - `cmd/medewid` — the daemon binary (mTLS API, plaintext health listener).
 - `cmd/medewictl` — client for status, power, release/reclaim, marks, brew notes, backups,
   `apply`, and the inventory and recipes (`roaster`, `coffee`, `drink`,
-  `batch`, `recipe`).
+  `batch`, `recipe`), the machine reads (`machine`) and the profile
+  library (`profile`).
 - `program/` — finds machine program runs (warm-up, autotune, pressure and
   flow test, backflush, descale, purge) in report samples and LCD frames;
   pure, no I/O. `logview` feeds it for `levalog programs`.
@@ -237,14 +251,41 @@ The API under `/api` (mTLS, JSON) has these routes:
 doses left of its batch. This is the record only: medewi does not load
 a recipe onto the machine, and a shot is not yet linked to a version.
 
+## Profiles and machine reads
+
+More routes under `/api`:
+
+- `POST /api/machine/read` (a read now; 422 with the reason when the
+  image is refused; the dump's own refusals keep their statuses),
+  `GET /api/machine` (the last read, whether it is stale and the last
+  refusal; 404 without a read), `GET /api/machine/reads`
+  (`?limit=`, 1-200, default 20)
+- `GET /api/profiles`, `GET /api/profiles/{id}`, `PUT /api/profiles/{id}`
+  (name and "made from"), `POST /api/profiles/{id}/archive` and
+  `/unarchive`
+- `POST /api/recipes` and `/api/recipes/{id}/versions` take `profile_id`;
+  a version without a profile is a 400, an unknown profile a 404, an
+  archived one a 409.
+
+The read is the daemon's only new use of the machine: `MCm` through the
+existing dump path. The stale mark (the selected profile's label is in
+no slot's label of the last read) is not stored. It is cleared on a
+disconnect and while the machine is in standby (the stream names no
+profile then), so `machine show` with the machine off shows no STALE.
+`medewictl machine read|show|history` and `medewictl profile
+list|show|set|archive|unarchive` use these routes, and `recipe add` and
+`recipe set` take `--profile`.
+The library holds what the machine held; nothing is written to the
+machine.
+
 ## Build order
 
 1. Capture session against the real machine → protocol fixtures.
 2. Simulator + protocol library (developed against the fixtures).
 3. Daemon: exporter, shot capture → DB, HTTP API — **implemented** (phase 2);
    recipes and the inventory are stored (slice 1 of
-   [decision 0010](decisions/0010-recipe-data-model.md)); profiles,
-   linking shots to recipes, export and recipe execution are still to come.
+   [decision 0010](decisions/0010-recipe-data-model.md)); profiles and
+   machine reads exist (slice 2); linking shots to recipes, export and recipe execution are still to come.
 4. Web UI: guided mode and barista mode.
 5. Extensions: hot-water dosing, steam guidance, settings push (write
    paths: [decision 0007](decisions/0007-settings-write-mechanisms.md)),
