@@ -359,6 +359,7 @@ func (d *Daemon) afterTransfer(ctx context.Context, a *applyRun, start time.Time
 		d.applyEnd(a, ApplyOpen, reason, reason)
 		return
 	}
+	d.readAfterApply(a, img)
 	switch {
 	case resetOnly:
 		d.applyEnd(a, ApplyClosed, ResultNotApplied, msgResetUnchanged)

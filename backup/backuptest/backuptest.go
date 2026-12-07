@@ -4,6 +4,7 @@ package backuptest
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -136,4 +137,15 @@ func SetSlot32(img []byte, slot int, label string, raw map[int]byte) {
 	for off, v := range raw {
 		img[base+off] = v
 	}
+}
+
+// SetShotPoint32 sets shot point 1-9 of slot 1-4 in img to timeS seconds
+// and bar, little-endian: time raw = tenths of a second + 1, pressure
+// raw = tenths of a bar + 181.
+func SetShotPoint32(img []byte, slot, point int, timeS, bar float64) {
+	off := 0x04FF + (slot-1)*0x6B + 0x35 + (point-1)*4
+	t := int(math.Round(timeS*10)) + 1
+	p := int(math.Round(bar*10)) + 181
+	img[off], img[off+1] = byte(t), byte(t>>8)
+	img[off+2], img[off+3] = byte(p), byte(p>>8)
 }

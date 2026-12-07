@@ -1,0 +1,84 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/store"
+)
+
+// ReadRefusedError says a machine read was refused: no layout for the
+// firmware, or the image does not decode (a reserved byte of a slot holds
+// another value, a flag reads neither 0 nor 1). Its text is the reason.
+type ReadRefusedError struct{ Err error }
+
+func (e *ReadRefusedError) Error() string { return e.Err.Error() }
+func (e *ReadRefusedError) Unwrap() error { return e.Err }
+
+// recordRead decodes img, an MCm image of firmware, and stores what it
+// holds as a machine read of origin. On an error the text and time are
+// kept as the last refusal; a stored read clears it. changed is false
+// when the read equals the newest one.
+func (d *Daemon) recordRead(img []byte, firmware, origin string) (store.MachineRead, bool, error) {
+	now := d.tn.now()
+	r, changed, err := d.storeRead(img, firmware, origin, now)
+	if err != nil {
+		d.update(func(s *Status) { s.ReadRefusal = &ReadRefusal{At: now, Message: err.Error()} })
+		return store.MachineRead{}, false, err
+	}
+	d.update(func(s *Status) { s.ReadRefusal = nil })
+	return r, changed, nil
+}
+
+func (d *Daemon) storeRead(img []byte, firmware, origin string, now time.Time) (store.MachineRead, bool, error) {
+	l, ok := d.tn.layoutFor(firmware)
+	if !ok {
+		return store.MachineRead{}, false, &ReadRefusedError{fmt.Errorf("no layout for firmware %s", firmware)}
+	}
+	m, err := l.Machine(img)
+	if err != nil {
+		return store.MachineRead{}, false, &ReadRefusedError{err}
+	}
+	r, changed, _, err := d.Store().AddMachineRead(m, firmware, origin, now)
+	if err != nil {
+		return store.MachineRead{}, false, fmt.Errorf("daemon: store the machine read: %w", err)
+	}
+	return r, changed, nil
+}
+
+// MachineRead takes the MCm dump and stores what it holds (origin
+// "request"). It refuses as DumpMCm does; an image that does not decode
+// gives a *ReadRefusedError.
+func (d *Daemon) MachineRead(ctx context.Context) (store.MachineRead, bool, error) {
+	dp, err := d.DumpMCm(ctx)
+	if err != nil {
+		return store.MachineRead{}, false, err
+	}
+	return d.recordRead(backup.ParseMCm(dp.Lines).Image, dp.Firmware, "request")
+}
+
+// readAfterBackup stores a read of the MCm backup dp. A refusal is only
+// logged: the backup is answered whatever the read does.
+func (d *Daemon) readAfterBackup(dp Dump) {
+	if _, _, err := d.recordRead(backup.ParseMCm(dp.Lines).Image, dp.Firmware, "backup"); err != nil {
+		slog.Warn("machine read of the MCm backup", "err", err)
+	}
+}
+
+// readAfterApply stores a read of img, the apply's verified read-back,
+// and adds the step that says what became of it. The apply's result does
+// not depend on it.
+func (d *Daemon) readAfterApply(a *applyRun, img []byte) {
+	r, changed, err := d.recordRead(img, a.e.Firmware, "apply")
+	switch {
+	case err != nil:
+		d.applyStep(a, "machine read: refused: "+err.Error())
+	case changed:
+		d.applyStep(a, fmt.Sprintf("machine read: stored as #%d", r.ID))
+	default:
+		d.applyStep(a, fmt.Sprintf("machine read: unchanged (#%d)", r.ID))
+	}
+}
