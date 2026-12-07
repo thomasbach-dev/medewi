@@ -444,7 +444,13 @@ Tray 250 ml, Purge 2000 ml.
   | state+0x16 | u8 | 1 | shot counter? | guess: +1 = one shot |
   | state+0x02 | u16 | 0.1 | PID 1 setpoint (deg) | likely: equals MCu in all 16 backup pairs |
   | state+0x04 | u16 | 0.1 | PID 2 setpoint (deg)? | likely: equals MCu in all 16 backup pairs |
+  | 0x04F6 | u8 | 0.1 | Profiles: flood pressure (bar) | confirmed: 0.7 -> 0.9 -> 0.7; 0 is `-`, the menu allows 0.1-1.0 |
+  | 0x04F8 | u8 | 1 | Profiles: flood pump power (deg) | confirmed: - -> 16 -> -; a phase angle, the MCu shows its flow |
   | 0x04F9 | u8 | 1 | Profiles: Use (slot) | likely: 1 -> 3, MCu slot 1 -> 3 |
+  | 0x04FA | u8 | 1 | Profiles: execute PI (0 off, 1 on) | confirmed: on -> off -> on |
+  | 0x04FB | u8 | 1 | Profiles: execute shot (0 off, 1 on) | confirmed: on -> off -> on |
+  | 0x04FC | u8 | 1 | Profiles: drop ends PI (0 off, 1 on) | confirmed: off -> on -> off; the MCu shows `/` and `-` |
+  | 0x04FD | u8 | 0.1 | Profiles: limit (g) | confirmed: 0.2 -> 0.5 -> 0.2; the menu allows 0.2-1.0 |
 
   `state+` offsets count from the start of the state block (below).
   Hypothesis: the copy at state+0x0E leaves out the water of descale and
@@ -465,15 +471,39 @@ Tray 250 ml, Purge 2000 ml.
     | 0x00 | 9 chars | name, right-aligned and space-padded; a cleared name is nine spaces, a never-used one nine zero bytes |
     | 0x0D | 9 x (u16, u16) | pre-infusion points: time, pressure |
     | 0x35 | 9 x (u16, u16) | shot points: time, pressure |
+    | 0x59 | u8, 0.1 bar | resize PI |
+    | 0x5B | u8, 0.1 bar | resize S |
     | 0x5D | u8 | pre-infusion repeat |
     | 0x5E | u8, 0.1 s | pre-infusion wait |
-    | 0x60 | u8 | end: 0 STOP, 1 SUSTAIN (likely) |
+    | 0x60 | u8 | end: 0 STOP, 1 SUSTAIN, 2 FULL POWER |
+    | 0x62 | u8, 0.1 ml/s | track (flow) |
+    | 0x64 | u8, 0.1 s | track (time) |
+    | 0x66 | u8, s | cue |
     | 0x67 | u16, 0.1 deg | the profile's PID 1 setpoint |
+    | 0x69 | u16, 0.1 deg | the profile's PID 2 setpoint |
+
+    Mapped on 2026-12-07 (slot 4, one entry per step, a backup after each):
+    0x59, 0x5B, 0x62, 0x64 and 0x66 went from `-` to 1.5 bar (`0f`), 2.5
+    bar (`19`), 3.5 ml/s (`23`), 4.5 s (`2d`) and 23 s (`17`) and back;
+    0x60 was set to all three values; 0x69 went from `-` to 120.0 (`b0 04`)
+    and back. The two Track entries share one MCu path (`Track`).
 
     A point's time is stored as tenths of a second plus 1, its pressure
     as tenths of a bar plus 181; 0 means "not set". Raw pressure values
     of 1-180 were not seen; they would fit a pump power as a phase
-    angle. The bytes at 0x09, 0x31 and 0x59 of a slot are unknown.
+    angle. These bytes of a slot are reserved. No step moved them, and they
+    hold the same value in every slot of every backup, the never-used slot
+    included:
+
+    | in slot | value |
+    |---|---|
+    | 0x09-0x0C | `01 00 b4 00` |
+    | 0x31-0x34 | `01 00 00 00` |
+    | 0x5A, 0x5C, 0x5F, 0x61, 0x63, 0x65 | `00` |
+
+    The six single bytes may be the high bytes of 16-bit fields; no value
+    above 25.5 was set, so this is not known. A read that finds another
+    value in them is refused.
   - **Doses:** eleven records of 0x11 bytes from 0x079E, in menu order.
     In a record: 0x02 volume (u16, ml), 0x04 in, 0x06 out (u16, 0.1 g),
     0x08 ratio (u16, 0.1). The MCu shows only the fields of the dose's

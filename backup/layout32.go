@@ -19,7 +19,15 @@ var layout32 = Layout{Firmware: "3.2", Entries: sorted(
 		{0x0175, "u16", 0.1, 0, "PID 1 Ti (s)", "PID 1/Ti", true, "confirmed", "67.2 -> 72.3"},
 		{0x0177, "u16", 0.1, 0, "PID 1 Td (s)", "PID 1/Td", true, "confirmed", "16.8 -> 18.1"},
 		{0x0179, "u16", 0.1, 0, "PID 1 windup limit (%)", "PID 1/WU limit", true, "likely", "200 = MCu 20.0 %, unchanged"},
+		{0x04F6, "u8", 0.1, 0, "Profiles: flood pressure (bar)", "Profiles/Flood/Pressure", true, "confirmed", "0.7 -> 0.9 -> 0.7; 0 is -"},
+		// The MCu shows the flow of this phase angle, not the angle.
+		{0x04F8, "u8", 1, 0, "Profiles: flood pump power (°)", "Profiles/Flood/PumpPwr", false, "confirmed", "- -> 16 -> -"},
 		{0x04F9, "u8", 1, 0, "Profiles: Use (slot)", "Profiles/Use", false, "likely", "1 -> 3, MCu SOAK 1.0b -> DARK"},
+		{0x04FA, "u8", 1, 0, "Profiles: execute PI (0 off, 1 on)", "Profiles/Execute PI", false, "confirmed", "on -> off -> on"},
+		{0x04FB, "u8", 1, 0, "Profiles: execute shot (0 off, 1 on)", "Profiles/Execute shot", false, "confirmed", "on -> off -> on"},
+		// The MCu shows / and - for this switch, not a number.
+		{0x04FC, "u8", 1, 0, "Profiles: drop ends PI (0 off, 1 on)", "Profiles/Drop ends PI", false, "confirmed", "off -> on -> off"},
+		{0x04FD, "u8", 0.1, 0, "Profiles: limit (g)", "Profiles/Limit", true, "confirmed", "0.2 -> 0.5 -> 0.2"},
 		{0x08AA, "u16", 1, 0, "Eco: time to eco (min)", "Eco/Eco", true, "confirmed", "45 -> 46 -> 45"},
 		{0x08AC, "u16", 1, 0, "Eco: time to standby (min)", "Eco/Standby", true, "confirmed", "90 -> 91 -> 90"},
 		{flowFlag32, "u8", 1, 0, "flow test has data (0 no, 1 yes)", "", false, "confirmed", "0 -> 1 with the first flow test"},
@@ -134,16 +142,24 @@ func profileEntries32() []Entry {
 		out = append(out, Entry{base + 0x5D, "u8", 1, 0, name + "PI repeat", path + "Edit PI.../Repeat", true, c, ev})
 		c, ev = conf(true, "- -> 4.4 -> -")
 		out = append(out, Entry{base + 0x5E, "u8", 0.1, 0, name + "PI wait (s)", path + "Edit PI.../Wait", true, c, ev})
-		out = append(out, Entry{
-			base + 0x60, "u8", 1, 0, name + "end (0 STOP, 1 SUSTAIN)", path + "End", false,
-			"likely", "1 in the slots that say SUSTAIN, 0 in the one that says STOP",
-		})
+		c, ev = conf(true, "- -> 1.5 -> - (0f)")
+		out = append(out, Entry{base + 0x59, "u8", 0.1, 0, name + "resize PI (bar)", path + "Resize PI", true, c, ev})
+		c, ev = conf(true, "- -> 2.5 -> - (19)")
+		out = append(out, Entry{base + 0x5B, "u8", 0.1, 0, name + "resize S (bar)", path + "Resize S", true, c, ev})
+		c, ev = conf(true, "all three set")
+		out = append(out, Entry{base + 0x60, "u8", 1, 0, name + "end (0 STOP, 1 SUSTAIN, 2 FULL POWER)", path + "End", false, c, ev})
+		// The two Track entries share one MCu path, so neither is compared:
+		// the cross-check finds an entry by its path.
+		c, ev = conf(true, "- -> 3.5 -> - (23)")
+		out = append(out, Entry{base + 0x62, "u8", 0.1, 0, name + "track flow (ml/s)", path + "Track", false, c, ev})
+		c, ev = conf(true, "- -> 4.5 -> - (2d)")
+		out = append(out, Entry{base + 0x64, "u8", 0.1, 0, name + "track time (s)", path + "Track", false, c, ev})
+		c, ev = conf(true, "- -> 23 -> - (17)")
+		out = append(out, Entry{base + 0x66, "u8", 1, 0, name + "cue (s)", path + "Cue", true, c, ev})
 		c, ev = conf(true, "- -> 93.3 -> -")
 		out = append(out, Entry{base + 0x67, "u16", 0.1, 0, name + "PID 1 setpoint (°)", path + "PID 1", true, c, ev})
-		out = append(out, Entry{
-			base + 0x69, "u16", 0.1, 0, name + "PID 2 setpoint (°)?", path + "PID 2", false,
-			"guess", "last two bytes of the slot, after PID 1; unset",
-		})
+		c, ev = conf(true, "- -> 120.0 -> - (b0 04)")
+		out = append(out, Entry{base + 0x69, "u16", 0.1, 0, name + "PID 2 setpoint (°)", path + "PID 2", true, c, ev})
 	}
 	return out
 }
