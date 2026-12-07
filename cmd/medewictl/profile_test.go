@@ -1,0 +1,135 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+const (
+	profileTwo = `{"id":2,"name":"soak, 2 s shorter","label":"TEST B","origin":"slot","created_at":"2026-12-07T09:00:00Z",` +
+		`"archived_at":null,"made_from_id":1,"fields":{"pi":[{"time_s":0,"bar":1.5},{"time_s":6,"bar":1.5}],` +
+		`"shot":[{"time_s":null,"bar":1.5}],"pi_repeat":2,"pi_wait_s":3,"resize_pi_bar":0,"resize_s_bar":2,` +
+		`"end":"stop","track_flow_ml_s":0,"track_s":0,"cue_s":4,"pid1_c":93,"pid2_c":null}}`
+	profileTwoTail = `,"lineage":[{"id":2,"name":"soak, 2 s shorter","label":"TEST B"},` +
+		`{"id":1,"name":"TEST B","label":"TEST B"},{"id":4,"name":"TEST A","label":"TEST A"}],"in_slots":[2]}`
+)
+
+// profileTwoShow is profileTwo with the lineage and slots the show route adds.
+var profileTwoShow = strings.TrimSuffix(profileTwo, "}") + profileTwoTail
+
+func TestProfileList(t *testing.T) {
+	archived := strings.Replace(profileTwo, `"archived_at":null`, `"archived_at":"2026-12-07T20:00:00Z"`, 1)
+	srv := newInvServer(t, map[string]string{"/api/profiles": `{"profiles":[` + profileTwo + `,` + archived + `]}`})
+	code, out, errs := execAt(t, srv, "profile", "list", "--all")
+	if code != 0 {
+		t.Fatalf("exit %d, %s", code, errs)
+	}
+	if got := srv.seen()[0].path; got != "/api/profiles?all=1" {
+		t.Errorf("requested %q", got)
+	}
+	line := "#2  soak, 2 s shorter  (label TEST B)  made from #1   " + local(t, "2026-12-07T09:00:00Z")[:10]
+	want := line + "\n" + line + "  archived " + local(t, "2026-12-07T20:00:00Z")[:10] + "\n"
+	if out != want {
+		t.Errorf("stdout %q, want %q", out, want)
+	}
+	execAt(t, srv, "profile", "list")
+	if got := srv.seen()[1].path; got != "/api/profiles" {
+		t.Errorf("requested %q", got)
+	}
+	root := strings.Replace(profileTwo, `"made_from_id":1`, `"made_from_id":null`, 1)
+	srv = newInvServer(t, map[string]string{"/api/profiles": `{"profiles":[` + root + `]}`})
+	_, out, _ = execAt(t, srv, "profile")
+	if want := "#2  soak, 2 s shorter  (label TEST B)   " + local(t, "2026-12-07T09:00:00Z")[:10] + "\n"; out != want {
+		t.Errorf("no parent: %q, want %q", out, want)
+	}
+	srv = newInvServer(t, map[string]string{"/api/profiles": `{"profiles":[]}`})
+	if _, out, _ := execAt(t, srv, "profile", "list"); out != "no profiles\n" {
+		t.Errorf("empty: %q", out)
+	}
+}
+
+func TestProfileShow(t *testing.T) {
+	srv := newInvServer(t, map[string]string{"/api/profiles/2": profileTwoShow})
+	code, out, errs := execAt(t, srv, "profile", "show", "2")
+	if code != 0 {
+		t.Fatalf("exit %d, %s", code, errs)
+	}
+	want := "#2  soak, 2 s shorter  (label TEST B)  made from #1   " + local(t, "2026-12-07T09:00:00Z")[:10] + "\n" +
+		"    PI: 0.0 s 1.5 bar, 6.0 s 1.5 bar\n" +
+		"    shot: - s 1.5 bar\n" +
+		"    PI repeat: 2   wait: 3 s\n" +
+		"    end: stop\n" +
+		"    resize shot: 2 bar\n" +
+		"    cue: 4 s\n" +
+		"    PID 1: 93.0 °C\n" +
+		"    made from #1 \"TEST B\" ← #4 \"TEST A\"\n" +
+		"    in slots: 2\n"
+	if out != want {
+		t.Errorf("stdout %q, want %q", out, want)
+	}
+
+	bare := `{"id":5,"name":"N","label":"L","origin":"slot","created_at":"2026-12-07T09:00:00Z","archived_at":"2026-12-07T20:00:00Z",` +
+		`"made_from_id":null,"fields":{"pi":[],"shot":[],"pi_repeat":0,"pi_wait_s":0,"resize_pi_bar":0,"resize_s_bar":0,` +
+		`"end":"sustain","track_flow_ml_s":2,"track_s":3,"cue_s":0,"pid1_c":null,"pid2_c":88},` +
+		`"lineage":[{"id":5,"name":"N","label":"L"}],"in_slots":[]}`
+	srv = newInvServer(t, map[string]string{"/api/profiles/5": bare})
+	_, out, _ = execAt(t, srv, "profile", "show", "5")
+	want = "#5  N  (label L)   " + local(t, "2026-12-07T09:00:00Z")[:10] + "\n" +
+		"    PI: -\n    shot: -\n    PI repeat: 0   wait: 0 s\n    end: sustain\n" +
+		"    track flow: 2 ml/s\n    track: 3 s\n    PID 2: 88.0 °C\n" +
+		"    in slots: none\n    archived " + local(t, "2026-12-07T20:00:00Z")[:10] + "\n"
+	if out != want {
+		t.Errorf("bare: stdout %q, want %q", out, want)
+	}
+}
+
+func TestProfileSet(t *testing.T) {
+	srv := newInvServer(t, map[string]string{"/api/profiles/2": profileTwoShow})
+	srv.reply = profileTwoShow
+	code, _, errs := execAt(t, srv, "profile", "set", "2")
+	if code != 2 || !strings.Contains(errs, "profile set") || len(srv.seen()) != 0 {
+		t.Errorf("no flag: exit %d, stderr %q, requests %d", code, errs, len(srv.seen()))
+	}
+
+	if code, _, errs = execAt(t, srv, "profile", "set", "2", "--name", "new name"); code != 0 {
+		t.Fatalf("exit %d, %s", code, errs)
+	}
+	reqs := srv.seen()
+	if len(reqs) != 2 || reqs[0].method != "GET" || reqs[1].method != "PUT" || reqs[1].path != "/api/profiles/2" ||
+		strings.TrimSpace(reqs[1].body) != `{"name":"new name","made_from_id":1}` {
+		t.Errorf("requests %+v", reqs)
+	}
+
+	execAt(t, srv, "profile", "set", "2", "--made-from", "none")
+	if r, _ := srv.lastWrite(t); strings.TrimSpace(r.body) != `{"name":"soak, 2 s shorter","made_from_id":null}` {
+		t.Errorf("none: %s", r.body)
+	}
+	execAt(t, srv, "profile", "set", "2", "--made-from", "3")
+	if r, _ := srv.lastWrite(t); strings.TrimSpace(r.body) != `{"name":"soak, 2 s shorter","made_from_id":3}` {
+		t.Errorf("3: %s", r.body)
+	}
+	n := len(srv.seen())
+	if code, _, _ := execAt(t, srv, "profile", "set", "2", "--made-from", "x"); code != 2 || len(srv.seen()) != n {
+		t.Errorf("bad --made-from: exit %d", code)
+	}
+}
+
+func TestProfileArchive(t *testing.T) {
+	srv := newInvServer(t, nil)
+	srv.reply = profileTwoShow
+	for _, a := range []string{"archive", "unarchive"} {
+		code, out, errs := execAt(t, srv, "profile", a, "2")
+		if code != 0 || !strings.HasPrefix(out, "#2  soak") {
+			t.Fatalf("%s: exit %d, stdout %q, stderr %q", a, code, out, errs)
+		}
+		if r := srv.seen(); r[len(r)-1].method != "POST" || r[len(r)-1].path != "/api/profiles/2/"+a {
+			t.Errorf("%s sent %+v", a, r[len(r)-1])
+		}
+	}
+	srv.code = 409
+	srv.reply = `{"error":"in slot 2 of the last machine read"}`
+	code, _, errs := execAt(t, srv, "profile", "archive", "2")
+	if code != 1 || errs != "medewictl: in slot 2 of the last machine read\n" {
+		t.Errorf("409: exit %d, stderr %q", code, errs)
+	}
+}

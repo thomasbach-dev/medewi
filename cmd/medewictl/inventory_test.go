@@ -23,6 +23,8 @@ type invServer struct {
 	lists map[string]string
 	code  int
 	reply string
+	// getCodes gives the status of a GET by path; the default is 200.
+	getCodes map[string]int
 }
 
 func newInvServer(t *testing.T, lists map[string]string) *invServer {
@@ -38,6 +40,9 @@ func newInvServer(t *testing.T, lists map[string]string) *invServer {
 			l, ok := s.lists[r.URL.Path]
 			if !ok {
 				l = "[]"
+			}
+			if c, ok := s.getCodes[r.URL.Path]; ok {
+				w.WriteHeader(c)
 			}
 			_, _ = io.WriteString(w, l)
 			return

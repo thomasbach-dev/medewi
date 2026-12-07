@@ -21,6 +21,8 @@ type versionRec struct {
 	Dose         string    `json:"dose"`
 	DoseVolumeML *float64  `json:"dose_volume_ml"`
 	Note         string    `json:"note"`
+	ProfileID    *int64    `json:"profile_id"`
+	ProfileName  string    `json:"profile_name"`
 }
 
 type recipeRec struct {
@@ -48,6 +50,7 @@ type versionBody struct {
 	Dose         string   `json:"dose"`
 	DoseVolumeML *float64 `json:"dose_volume_ml"`
 	Note         string   `json:"note"`
+	ProfileID    *int64   `json:"profile_id"`
 }
 
 type recipeAddBody struct {
@@ -59,10 +62,13 @@ type recipeAddBody struct {
 // num prints a number without trailing zeros.
 func num(x float64) string { return strconv.FormatFloat(x, 'f', -1, 64) }
 
-// settings is the version's values as one text: temperature, grind (when
-// withGrind), grams out and the dose.
+// settings is the version's values as one text: temperature, profile (when
+// it has one), grind (when withGrind), grams out and the dose.
 func (v versionRec) settings(withGrind bool, outSuffix string) string {
 	parts := []string{fmt.Sprintf("%.1f °C", v.TemperatureC)}
+	if v.ProfileID != nil {
+		parts = append(parts, fmt.Sprintf("profile %q", v.ProfileName))
+	}
 	if withGrind {
 		parts = append(parts, "grind "+v.Grind)
 	}
@@ -181,7 +187,7 @@ func mlArg(s string, allowNone bool) (*float64, error) {
 
 func recipeAdd(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "recipe", "add",
-		"recipe add --batch ID --drink ID --temp C --grind TEXT --out G [--dose NAME] [--dose-ml ML] [--note TEXT]")
+		"recipe add --batch ID --drink ID --temp C --grind TEXT --out G --profile ID [--dose NAME] [--dose-ml ML] [--note TEXT]")
 	batch := c.fs.Int64("batch", 0, "the batch (one portioning of a coffee)")
 	drink := c.fs.Int64("drink", 0, "the drink")
 	temp := c.fs.Float64("temp", 0, "brew temperature in °C")
@@ -190,18 +196,19 @@ func recipeAdd(cfg *config, args []string, e env) int {
 	dose := c.fs.String("dose", "", "name of the dose (portioning on the machine)")
 	doseML := c.fs.String("dose-ml", "", "volume of the dose in ml")
 	note := c.fs.String("note", "", "a note on this version")
+	profile := c.fs.Int64("profile", 0, "the profile (see medewictl profile list)")
 	if code, done := c.parse(args, 0); done {
 		return code
 	}
-	for _, f := range []string{"batch", "drink", "temp", "grind", "out"} {
+	for _, f := range []string{"batch", "drink", "temp", "grind", "out", "profile"} {
 		if !c.fs.Changed(f) {
 			return usageErr(e, "recipe add needs --%s", f)
 		}
 	}
-	if *batch < 1 || *drink < 1 {
-		return usageErr(e, "--batch and --drink want a positive id")
+	if *batch < 1 || *drink < 1 || *profile < 1 {
+		return usageErr(e, "--batch, --drink and --profile want a positive id")
 	}
-	body := recipeAddBody{*batch, *drink, versionBody{TemperatureC: *temp, Grind: *grind, TargetOutG: *out, Dose: *dose, Note: *note}}
+	body := recipeAddBody{*batch, *drink, versionBody{TemperatureC: *temp, Grind: *grind, TargetOutG: *out, Dose: *dose, Note: *note, ProfileID: profile}}
 	if c.fs.Changed("dose-ml") {
 		ml, err := mlArg(*doseML, false)
 		if err != nil {
@@ -222,13 +229,14 @@ func recipeAdd(cfg *config, args []string, e env) int {
 
 func recipeSet(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "recipe", "set",
-		"recipe set ID [--temp C] [--grind TEXT] [--out G] [--dose NAME] [--dose-ml ML|none] [--note TEXT]")
+		"recipe set ID [--temp C] [--grind TEXT] [--out G] [--dose NAME] [--dose-ml ML|none] [--profile ID] [--note TEXT]")
 	temp := c.fs.Float64("temp", 0, "brew temperature in °C")
 	grind := c.fs.String("grind", "", "grinder setting")
 	out := c.fs.Float64("out", 0, "grams in the cup")
 	dose := c.fs.String("dose", "", "name of the dose")
 	doseML := c.fs.String("dose-ml", "", "volume of the dose in ml, or none")
 	note := c.fs.String("note", "", "a note on the new version")
+	profile := c.fs.Int64("profile", 0, "the profile of the new version (default: the current one's)")
 	if code, done := c.parse(args, 1); done {
 		return code
 	}
@@ -236,8 +244,11 @@ func recipeSet(cfg *config, args []string, e env) int {
 	if err != nil {
 		return usageErr(e, "%v", err)
 	}
-	if !anyChanged(c.fs, "temp", "grind", "out", "dose", "dose-ml") {
-		return usageErr(e, "recipe set changes nothing: give at least one of --temp, --grind, --out, --dose, --dose-ml")
+	if !anyChanged(c.fs, "temp", "grind", "out", "dose", "dose-ml", "profile") {
+		return usageErr(e, "recipe set changes nothing: give at least one of --temp, --grind, --out, --dose, --dose-ml, --profile")
+	}
+	if c.fs.Changed("profile") && *profile < 1 {
+		return usageErr(e, "--profile wants a positive id")
 	}
 	var ml *float64
 	if c.fs.Changed("dose-ml") {
@@ -253,7 +264,13 @@ func recipeSet(cfg *config, args []string, e env) int {
 		return code
 	}
 	v := cur.Current
-	body := versionBody{v.TemperatureC, v.Grind, v.TargetOutG, v.Dose, v.DoseVolumeML, *note}
+	body := versionBody{v.TemperatureC, v.Grind, v.TargetOutG, v.Dose, v.DoseVolumeML, *note, v.ProfileID}
+	if c.fs.Changed("profile") {
+		body.ProfileID = profile
+	}
+	if body.ProfileID == nil {
+		return usageErr(e, "the recipe's current version has no profile; give --profile")
+	}
 	if c.fs.Changed("temp") {
 		body.TemperatureC = *temp
 	}
