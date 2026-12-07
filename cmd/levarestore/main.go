@@ -186,27 +186,14 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 	if o.yes && !fs.Changed("machine") {
 		return o, fail(e.stderr, 2, "--yes needs --machine on the command line; the address from %s is not taken without a prompt", envMachine), true
 	}
-	host, port, err := splitAddr(o.machine)
+	bl, err := restore.CheckAddrs(o.machine, o.bootloader)
+	if ae := (*restore.AddrError)(nil); errors.As(err, &ae) && ae.Bootloader {
+		from = "--bootloader"
+	}
 	if err != nil {
-		return o, fail(e.stderr, 2, "%s %q: %v", from, o.machine, err), true
+		return o, fail(e.stderr, 2, "%s %v", from, err), true
 	}
-	if port == bootloaderPort {
-		return o, fail(e.stderr, 2, "%s %q: that is the bootloader port; give the port-23 address", from, o.machine), true
-	}
-	if o.bootloader == "" {
-		if o.bootloader, err = restore.BootloaderAddr(o.machine); err != nil {
-			return o, fail(e.stderr, 2, "%s %q: %v", from, o.machine, err), true
-		}
-	}
-	bhost, bport, err := splitAddr(o.bootloader)
-	switch {
-	case err != nil:
-		return o, fail(e.stderr, 2, "--bootloader %q: %v", o.bootloader, err), true
-	case strings.EqualFold(bhost, host) && bport == port:
-		return o, fail(e.stderr, 2, "--bootloader %q is the machine's port-23 address; give the bootloader's address", o.bootloader), true
-	case !strings.EqualFold(bhost, host):
-		return o, fail(e.stderr, 2, "--bootloader %q: its host is not the machine's host %q; both ports are on the machine", o.bootloader, host), true
-	}
+	o.bootloader = bl
 	o.timeout, err = systime.ParseSpan(timeout)
 	if err != nil {
 		return o, fail(e.stderr, 2, "--timeout: %v", err), true
@@ -215,20 +202,6 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 		return o, fail(e.stderr, 2, "--timeout must be more than 0"), true
 	}
 	return o, 0, false
-}
-
-// splitAddr splits HOST:PORT and parses the port as a number, so that
-// "02323" is port 2323.
-func splitAddr(addr string) (host string, port int, err error) {
-	host, p, err := net.SplitHostPort(addr)
-	if err != nil {
-		return "", 0, err
-	}
-	n, err := strconv.ParseUint(p, 10, 16)
-	if err != nil || n == 0 {
-		return "", 0, errors.New("the port is not a number from 1 to 65535")
-	}
-	return host, int(n), nil
 }
 
 // loadImage resolves, loads and checks the backup. It returns the image,

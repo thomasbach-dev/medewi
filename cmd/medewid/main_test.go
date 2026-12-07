@@ -772,7 +772,9 @@ func TestBootloaderAddr(t *testing.T) {
 	for _, c := range []struct {
 		name, machine, flag, want, errHas string
 	}{
-		{"unset", "brew.example:23", "", "", ""},
+		{"unset", "brew.example:23", "", "brew.example:2323", ""},
+		{"machine on the bootloader port", "brew.example:2323", "", "", `--machine "brew.example:2323": that is the bootloader port`},
+		{"machine without port", "brew.example", "brew.example:2323", "", "--machine"},
 		{"same host", "brew.example:23", "brew.example:2323", "brew.example:2323", ""},
 		{"host case", "Brew.Example:23", "brew.EXAMPLE:2400", "brew.EXAMPLE:2400", ""},
 		{"other host", "brew.example:23", "other.example:2323", "", "not the machine's host"},
@@ -792,6 +794,24 @@ func TestBootloaderAddr(t *testing.T) {
 				t.Fatalf("err = %v, want it to contain %q", err, c.errHas)
 			}
 		})
+	}
+}
+
+// The machine's address on the bootloader port is refused at the start,
+// with or without --bootloader, as levarestore refuses it.
+func TestMachineOnBootloaderPortRefused(t *testing.T) {
+	clearEnv(t)
+	_, xml := startSim(t)
+	for name, extra := range map[string][]string{
+		"derived":         nil,
+		"with bootloader": {"--bootloader", "127.0.0.1:2400"},
+	} {
+		args := append(baseArgs(t, "127.0.0.1:2323", xml), "--insecure-http")
+		code, se := runExit(t, append(args, extra...)...)
+		want := `--machine "127.0.0.1:2323": that is the bootloader port; give the port-23 address`
+		if code != 2 || !strings.Contains(se, want) {
+			t.Errorf("%s: exit %d, stderr %q; want 2 and %q", name, code, se, want)
+		}
 	}
 }
 

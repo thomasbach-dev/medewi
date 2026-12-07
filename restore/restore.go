@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/thomasbach-dev/medewi/bootloader"
@@ -83,16 +84,60 @@ func Send(ctx context.Context, addr string, img []byte, firmware string, o Optio
 // BootloaderAddr returns machine's host with port 2323. It refuses a
 // machine address that is itself port 2323.
 func BootloaderAddr(machine string) (string, error) {
-	host, p, err := net.SplitHostPort(machine)
+	return CheckAddrs(machine, "")
+}
+
+// AddrError is an address that CheckAddrs refuses. Its text starts with
+// the address in quotes; the caller puts the flag or variable it came
+// from in front ("--machine", "--bootloader", an environment variable).
+type AddrError struct {
+	Bootloader bool   // the bootloader address is refused, else the machine's
+	Addr       string // the address as given
+	reason     string // the text after the quoted address
+}
+
+func (e *AddrError) Error() string { return strconv.Quote(e.Addr) + e.reason }
+
+// CheckAddrs checks the machine's port-23 address and the bootloader
+// address, and returns the bootloader address: boot as given, or for ""
+// the machine's host with port 2323. The rules: both are HOST:PORT with a
+// port from 1 to 65535 (read as a number, so "02323" is 2323); the
+// machine's port is not 2323; the bootloader has the machine's host (in
+// any case) and not the machine's port. A refusal is an *AddrError.
+// levarestore and medewid check their flags with it.
+func CheckAddrs(machine, boot string) (string, error) {
+	host, port, err := splitAddr(machine)
 	if err != nil {
-		return "", err
+		return "", &AddrError{Addr: machine, reason: ": " + err.Error()}
+	}
+	if port == bootloaderPort {
+		return "", &AddrError{Addr: machine, reason: ": that is the bootloader port; give the port-23 address"}
+	}
+	if boot == "" {
+		return net.JoinHostPort(host, strconv.Itoa(bootloaderPort)), nil
+	}
+	bhost, bport, err := splitAddr(boot)
+	switch {
+	case err != nil:
+		return "", &AddrError{Bootloader: true, Addr: boot, reason: ": " + err.Error()}
+	case strings.EqualFold(bhost, host) && bport == port:
+		return "", &AddrError{Bootloader: true, Addr: boot, reason: " is the machine's port-23 address; give the bootloader's address"}
+	case !strings.EqualFold(bhost, host):
+		return "", &AddrError{Bootloader: true, Addr: boot, reason: fmt.Sprintf(": its host is not the machine's host %q; both ports are on the machine", host)}
+	}
+	return boot, nil
+}
+
+// splitAddr splits HOST:PORT and reads the port as a number from 1 to
+// 65535.
+func splitAddr(addr string) (host string, port int, err error) {
+	host, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", 0, err
 	}
 	n, err := strconv.ParseUint(p, 10, 16)
 	if err != nil || n == 0 {
-		return "", errors.New("the port is not a number from 1 to 65535")
+		return "", 0, errors.New("the port is not a number from 1 to 65535")
 	}
-	if n == bootloaderPort {
-		return "", fmt.Errorf("%q is the bootloader port; give the port-23 address", machine)
-	}
-	return net.JoinHostPort(host, strconv.Itoa(bootloaderPort)), nil
+	return host, int(n), nil
 }
