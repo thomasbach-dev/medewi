@@ -20,8 +20,10 @@ by medewid's apply (`medewictl apply`: changes settings with an edited
 image, a plan, a yes and read-backs; decision 0009)
 and the NixOS module `nix/module.nix`; the store holds the inventory
 (roasters, coffees, batches, drinks) and recipes in versions, with
-`medewictl` commands for them (decision 0010); profiles, linking
-shots to recipes and recipe execution are still to come.
+`medewictl` commands for them (decision 0010); profiles and machine
+reads (`medewictl machine`, `profile`: the library holds what the machine
+held, nothing is written to it) and a profile on each recipe version;
+linking shots to recipes and recipe execution are still to come.
 Start with
 [docs/architecture.md](docs/architecture.md); decisions live in
 [docs/decisions/](docs/decisions/), plans in `docs/superpowers/plans/`,
@@ -216,5 +218,8 @@ Details and evidence: [docs/machine-behaviour.md](docs/machine-behaviour.md).
   first blocks of a refused and of a cut transfer). Treat every refused
   or cut transfer as a partly written image: restore the unedited image
   again.
+- The profile slot (0x6B bytes, four from 0x04FF) is fully mapped, with
+  its reserved bytes; a read that finds another value in them is
+  refused. See [docs/machine-behaviour.md](docs/machine-behaviour.md).
 - `MCm` ends with `:00000001F`, one digit short of the Intel HEX EOF
   `:00000001FF`; 256 contiguous 16-byte data records precede it.

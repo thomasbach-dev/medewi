@@ -459,6 +459,11 @@ Tray 250 ml, Purge 2000 ml.
   `Profiles/Use` is named in the layout but not compared (the MCu shows
   the profile name).
 
+  The six machine-wide rows (0x04F6, 0x04F8, 0x04FA-0x04FD) were mapped
+  in a second session on 2026-12-07, one entry per step, a backup after
+  each; the evidence is in the table. The bytes next to them (0x04F7,
+  0x04FE and those before 0x04F6) are not mapped and not checked.
+
   Mapped on 2026-11-27 by editing an empty profile slot, one dose, a
   user setpoint and the eco timers at the menu, with a backup after each
   step (`levabak layout` has every entry):
@@ -503,7 +508,9 @@ Tray 250 ml, Purge 2000 ml.
 
     The six single bytes may be the high bytes of 16-bit fields; no value
     above 25.5 was set, so this is not known. A read that finds another
-    value in them is refused.
+    value in them is refused: medewid stores nothing, keeps the reason
+    (slot, offset, value found, value expected) as the last refusal, and
+    the backup or apply that asked for the read goes on.
   - **Doses:** eleven records of 0x11 bytes from 0x079E, in menu order.
     In a record: 0x02 volume (u16, ml), 0x04 in, 0x06 out (u16, 0.1 g),
     0x08 ratio (u16, 0.1). The MCu shows only the fields of the dose's
