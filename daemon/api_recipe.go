@@ -268,6 +268,11 @@ func (a *api) addRecipeVersion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The recipe first: an unknown recipe is a 404 whatever the profile.
+	if _, err := a.d.Store().Recipe(r.Context(), id); err != nil {
+		storeFail(w, "recipe", "", err)
+		return
+	}
 	if !a.profileOK(w, *v.ProfileID) {
 		return
 	}

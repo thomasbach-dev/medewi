@@ -58,6 +58,7 @@ type readWire struct {
 		Label       string `json:"label"`
 		ProfileID   *int64 `json:"profile_id"`
 		ProfileName string `json:"profile_name"`
+		Archived    bool   `json:"profile_archived"`
 	} `json:"slots"`
 	Shared backup.Shared `json:"shared"`
 	Doses  []backup.Dose `json:"doses"`
@@ -225,6 +226,62 @@ func TestMachineReadsLimit(t *testing.T) {
 		if rec.Code != 200 || len(got.Reads) != 1 || got.Reads[0].Origin != "request" || len(got.Reads[0].Slots) != 4 {
 			t.Errorf("reads%s: %d %s", q, rec.Code, rec.Body)
 		}
+	}
+}
+
+// TestMachineReadArchivedProfile: an archived profile found again in a
+// slot stays archived, and the read says so.
+func TestMachineReadArchivedProfile(t *testing.T) {
+	t.Parallel()
+	e, h, _ := machineAPI(t, profileImage())
+	first := decode[machineWire](t, apiDo(t, h, "POST", "/api/machine/read", "{}"))
+	if first.Read == nil || first.Read.Slots[0].ProfileID == nil || first.Read.Slots[0].Archived {
+		t.Fatalf("first read: %+v", first.Read)
+	}
+	at := e.clk.Now()
+	if err := e.st.SetProfileArchived(*first.Read.Slots[0].ProfileID, &at); err != nil {
+		t.Fatal(err)
+	}
+	got := decode[machineWire](t, apiDo(t, h, "GET", "/api/machine", ""))
+	if got.Read == nil || !got.Read.Slots[0].Archived || got.Read.Slots[1].Archived || got.Read.Slots[2].Archived {
+		t.Errorf("GET /api/machine: %+v", got.Read)
+	}
+}
+
+// TestMachineReadCounterOnly: two images that differ only in a counter of
+// the state block are the same read.
+func TestMachineReadCounterOnly(t *testing.T) {
+	t.Parallel()
+	_, h, s := machineAPI(t, profileImage())
+	if rec := apiDo(t, h, "POST", "/api/machine/read", "{}"); rec.Code != 200 {
+		t.Fatalf("POST: %d %s", rec.Code, rec.Body)
+	}
+	img := profileImage()
+	img[0x0003+0x16]++ // the shot counter of the state block at 0x0003
+	s.SetImage(img)
+	rec := apiDo(t, h, "POST", "/api/machine/read", "{}")
+	if got := decode[machineWire](t, rec); rec.Code != 200 || got.Changed {
+		t.Errorf("second POST: %d %s; want changed false", rec.Code, rec.Body)
+	}
+}
+
+// TestStaleOverHTTP: a true stale mark shows in /api/status and in
+// /api/machine.
+func TestStaleOverHTTP(t *testing.T) {
+	t.Parallel()
+	d := staleDaemon(t)
+	if _, _, err := d.recordRead(profileImage(), "3.2", "request"); err != nil {
+		t.Fatal(err)
+	}
+	reportSelecting(t, d, "TEST C")
+	h := NewHandler(d, nil)
+	st := decode[map[string]any](t, apiDo(t, h, "GET", "/api/status", ""))
+	if st["machine_read_stale"] != true || st["stale_label"] != "TEST C" {
+		t.Errorf("/api/status: stale %v, label %v", st["machine_read_stale"], st["stale_label"])
+	}
+	rec := apiDo(t, h, "GET", "/api/machine", "")
+	if got := decode[machineWire](t, rec); rec.Code != 200 || !got.Stale || got.StaleLabel != "TEST C" {
+		t.Errorf("/api/machine: %d %s", rec.Code, rec.Body)
 	}
 }
 

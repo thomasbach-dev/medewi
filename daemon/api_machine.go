@@ -27,6 +27,7 @@ type readSlotJSON struct {
 	Label       string `json:"label"`
 	ProfileID   *int64 `json:"profile_id"`
 	ProfileName string `json:"profile_name"` // "" for an empty slot
+	Archived    bool   `json:"profile_archived"`
 }
 
 type readJSON struct {
@@ -47,7 +48,8 @@ type refusalJSON struct {
 	Message string    `json:"message"`
 }
 
-// toReadJSON gives r with the library name of each slot's profile.
+// toReadJSON gives r with the library name and archive mark of each
+// slot's profile.
 func (a *api) toReadJSON(r store.MachineRead) (readJSON, error) {
 	slots := make([]readSlotJSON, len(r.Slots))
 	for i, sl := range r.Slots {
@@ -60,6 +62,7 @@ func (a *api) toReadJSON(r store.MachineRead) (readJSON, error) {
 			return readJSON{}, err
 		}
 		slots[i].ProfileName = p.Name
+		slots[i].Archived = p.ArchivedAt != nil
 	}
 	doses := r.Doses
 	if doses == nil {

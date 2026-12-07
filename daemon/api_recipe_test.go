@@ -173,6 +173,8 @@ func TestAPIRecipeProfileChecks(t *testing.T) {
 	wantCode(t, invDo(t, h, "POST", "/api/recipes/1/versions", next(`,"profile_id":9`)), 404, "profile_id")
 	wantCode(t, invDo(t, h, "POST", "/api/recipes/1/versions", next(`,"profile_id":3`)), 409, "profile_id: profile #3 is archived")
 	wantCode(t, invDo(t, h, "POST", "/api/recipes/1/versions", next(`,"profile_id":1`)), 200, "")
+	// An unknown recipe is named before the archived profile.
+	wantCode(t, invDo(t, h, "POST", "/api/recipes/9/versions", next(`,"profile_id":3`)), 404, "no such recipe")
 }
 
 func TestAPIRecipeOldVersionWithoutProfile(t *testing.T) {
