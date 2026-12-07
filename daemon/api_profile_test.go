@@ -1,14 +1,11 @@
 package daemon
 
 import (
-	"database/sql"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	_ "modernc.org/sqlite" // the driver of the second connection
 
 	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/store"
@@ -22,12 +19,10 @@ func shotAt(bar float64) backup.Profile {
 	return backup.Profile{Shot: []backup.Point{{TimeS: &t, Bar: &b}}, End: "stop"}
 }
 
-// profileEnv is a handler, its store, and a second connection to the
-// database file for rows the store has no writer for yet.
+// profileEnv is a handler and its store.
 type profileEnv struct {
-	h   http.Handler
-	st  *store.Store
-	raw *sql.DB
+	h  http.Handler
+	st *store.Store
 }
 
 // newProfileEnv stores a read of four slots: TEST A and TEST B in slots 1
@@ -40,11 +35,6 @@ func newProfileEnv(t *testing.T) profileEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = raw.Close() })
 	d := New(daemonConfig("127.0.0.1:1", st))
 	n := 0
 	d.tn.now = func() time.Time { n++; return profileNow.Add(time.Duration(n) * time.Hour) }
@@ -57,7 +47,7 @@ func newProfileEnv(t *testing.T) profileEnv {
 	if _, _, _, err := st.AddMachineRead(m, "3.2", "medewictl", profileNow); err != nil {
 		t.Fatal(err)
 	}
-	return profileEnv{NewHandler(d, nil), st, raw}
+	return profileEnv{NewHandler(d, nil), st}
 }
 
 // replaceRead stores a later read in which only TEST B is left, in slot 1.
@@ -92,12 +82,13 @@ func (e profileEnv) recipeWith(t *testing.T, profile int, finished bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.raw.Exec(`INSERT INTO recipe_versions (recipe_id, seq, created_at, temperature_c, grind, target_out_g, profile_id)
-		VALUES (?, 2, ?, 92, '2.4', 45, ?)`, rid, "2026-12-07T09:00:00.000000000Z", profile); err != nil {
+	p := int64(profile)
+	v.ProfileID = &p
+	if _, err := st.AddRecipeVersion(ctx, rid, v, profileNow); err != nil {
 		t.Fatal(err)
 	}
 	if finished {
-		if _, err := e.raw.Exec(`UPDATE batches SET finished_at = ? WHERE id = ?`, "2026-12-07T09:30:00.000000000Z", bid); err != nil {
+		if err := st.FinishBatch(ctx, bid, profileNow.Add(30*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -234,8 +225,8 @@ func TestAPIProfileArchiveOlderVersionOrFinishedBatch(t *testing.T) {
 	e := newProfileEnv(t)
 	e.replaceRead(t)
 	e.recipeWith(t, 1, false)
-	if _, err := e.raw.Exec(`INSERT INTO recipe_versions (recipe_id, seq, created_at, temperature_c, grind, target_out_g)
-		VALUES (1, 3, '2026-12-07T09:10:00.000000000Z', 92, '2.4', 45)`); err != nil {
+	newer := store.RecipeVersion{TemperatureC: 92, Grind: "2.4", TargetOutG: 45}
+	if _, err := e.st.AddRecipeVersion(t.Context(), 1, newer, profileNow); err != nil {
 		t.Fatal(err)
 	}
 	wantCode(t, invDo(t, e.h, "POST", "/api/profiles/1/archive", ""), 200, "")
