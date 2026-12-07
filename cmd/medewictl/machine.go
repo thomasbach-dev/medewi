@@ -19,6 +19,7 @@ type readSlotRec struct {
 	Label       string `json:"label"`
 	ProfileID   *int64 `json:"profile_id"`
 	ProfileName string `json:"profile_name"`
+	Archived    bool   `json:"profile_archived"`
 }
 
 type readRec struct {
@@ -72,7 +73,11 @@ func (r readRec) lines() string {
 	for _, s := range r.Slots {
 		switch {
 		case s.ProfileID != nil:
-			fmt.Fprintf(&b, "    slot %d  %-10s profile #%d %q\n", s.Slot, s.Label, *s.ProfileID, s.ProfileName)
+			var arch string
+			if s.Archived {
+				arch = " (archived)"
+			}
+			fmt.Fprintf(&b, "    slot %d  %-10s profile #%d %q%s\n", s.Slot, s.Label, *s.ProfileID, s.ProfileName, arch)
 		case s.Label != "":
 			fmt.Fprintf(&b, "    slot %d  %s\n", s.Slot, s.Label)
 		default:

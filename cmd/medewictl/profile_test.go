@@ -43,8 +43,13 @@ func TestProfileList(t *testing.T) {
 		t.Errorf("no parent: %q, want %q", out, want)
 	}
 	srv = newInvServer(t, map[string]string{"/api/profiles": `{"profiles":[]}`})
-	if _, out, _ := execAt(t, srv, "profile", "list"); out != "no profiles\n" {
+	if _, out, _ := execAt(t, srv, "profile", "list"); out != "no profiles; run \"medewictl machine read\" to read them from the machine\n" {
 		t.Errorf("empty: %q", out)
+	}
+	noLabel := strings.Replace(profileTwo, `"label":"TEST B"`, `"label":""`, 1)
+	srv = newInvServer(t, map[string]string{"/api/profiles": `{"profiles":[` + noLabel + `]}`})
+	if _, out, _ := execAt(t, srv, "profile", "list"); !strings.Contains(out, "  soak, 2 s shorter  (no label)  made from #1") {
+		t.Errorf("no label: %q", out)
 	}
 }
 
@@ -68,13 +73,13 @@ func TestProfileShow(t *testing.T) {
 		t.Errorf("stdout %q, want %q", out, want)
 	}
 
-	bare := `{"id":5,"name":"N","label":"L","origin":"slot","created_at":"2026-12-07T09:00:00Z","archived_at":"2026-12-07T20:00:00Z",` +
+	bare := `{"id":5,"name":"N","label":"","origin":"slot","created_at":"2026-12-07T09:00:00Z","archived_at":"2026-12-07T20:00:00Z",` +
 		`"made_from_id":null,"fields":{"pi":[],"shot":[],"pi_repeat":0,"pi_wait_s":0,"resize_pi_bar":0,"resize_s_bar":0,` +
 		`"end":"sustain","track_flow_ml_s":2,"track_s":3,"cue_s":0,"pid1_c":null,"pid2_c":88},` +
-		`"lineage":[{"id":5,"name":"N","label":"L"}],"in_slots":[]}`
+		`"lineage":[{"id":5,"name":"N","label":""}],"in_slots":[]}`
 	srv = newInvServer(t, map[string]string{"/api/profiles/5": bare})
 	_, out, _ = execAt(t, srv, "profile", "show", "5")
-	want = "#5  N  (label L)   " + local(t, "2026-12-07T09:00:00Z")[:10] + "\n" +
+	want = "#5  N  (no label)   " + local(t, "2026-12-07T09:00:00Z")[:10] + "\n" +
 		"    PI: -\n    shot: -\n    PI repeat: 0   wait: 0 s\n    end: sustain\n" +
 		"    track flow: 2 ml/s\n    track: 3 s\n    PID 2: 88.0 °C\n" +
 		"    in slots: none\n    archived " + local(t, "2026-12-07T20:00:00Z")[:10] + "\n"

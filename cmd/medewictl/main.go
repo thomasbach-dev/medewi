@@ -478,6 +478,8 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 			State   string `json:"state"`
 			Message string `json:"message"`
 		} `json:"apply"`
+		ReadStale  bool   `json:"machine_read_stale"`
+		StaleLabel string `json:"stale_label"`
 	}
 	if err := json.Unmarshal(body, &s); err != nil {
 		_, _ = fmt.Fprintf(stderr, "medewictl: decode status: %v\n", err)
@@ -518,6 +520,9 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 	}
 	if a := s.Apply; a != nil {
 		_, _ = fmt.Fprintf(stdout, "apply: %s %s: %s\n", a.ID, a.State, a.Message)
+	}
+	if s.ReadStale {
+		_, _ = fmt.Fprintf(stdout, "machine read: STALE (the machine names profile %q, which is in no slot of the last read)\n", s.StaleLabel)
 	}
 	return 0
 }

@@ -7,11 +7,11 @@ import (
 
 const readBody = `{"id":3,"read_at":"2026-12-07T21:19:00Z","last_seen_at":"2026-12-07T21:40:00Z","origin":"request",` +
 	`"firmware":"3.2","in_use":1,"setpoint_c":93,"slots":[` +
-	`{"slot":1,"label":"TEST A","profile_id":1,"profile_name":"TEST A"},` +
-	`{"slot":2,"label":"TEST B","profile_id":2,"profile_name":"soak, 2 s shorter"},` +
-	`{"slot":3,"label":"","profile_id":null,"profile_name":""},` +
-	`{"slot":4,"label":"","profile_id":null,"profile_name":""}],` +
-	`"shared":{"execute_pi":true,"execute_shot":true,"drop_ends_pi":false,"limit_g":0.2,"flood_bar":0.7,"flood_pump_deg":0},` +
+	`{"slot":1,"label":"TEST A","profile_id":1,"profile_name":"TEST A","profile_archived":false},` +
+	`{"slot":2,"label":"TEST B","profile_id":2,"profile_name":"soak, 2 s shorter","profile_archived":true},` +
+	`{"slot":3,"label":"","profile_id":null,"profile_name":"","profile_archived":false},` +
+	`{"slot":4,"label":"","profile_id":null,"profile_name":"","profile_archived":false}],` +
+	`"shared":{"execute_pi":true,"execute_shot":true,"drop_ends_pi":false,"limit_g":0.4,"flood_bar":0.5,"flood_pump_deg":0},` +
 	`"doses":[{"name":"Ristretto","volume_ml":30,"in_g":0,"out_g":0,"ratio":0},` +
 	`{"name":"Espresso","volume_ml":45,"in_g":0,"out_g":0,"ratio":0}]}`
 
@@ -19,11 +19,11 @@ func readLines(t *testing.T) string {
 	return "read #3  " + local(t, "2026-12-07T21:19:00Z") + "  (request)  firmware 3.2  last seen " + local(t, "2026-12-07T21:40:00Z") + "\n" +
 		"    in use: slot 1   setpoint: 93.0 °C\n" +
 		"    slot 1  TEST A     profile #1 \"TEST A\"\n" +
-		"    slot 2  TEST B     profile #2 \"soak, 2 s shorter\"\n" +
+		"    slot 2  TEST B     profile #2 \"soak, 2 s shorter\" (archived)\n" +
 		"    slot 3  (empty)\n" +
 		"    slot 4  (empty)\n" +
-		"    execute PI: on   execute shot: on   drop ends PI: off (limit 0.2 g)\n" +
-		"    flood: 0.7 bar, pump power -\n" +
+		"    execute PI: on   execute shot: on   drop ends PI: off (limit 0.4 g)\n" +
+		"    flood: 0.5 bar, pump power -\n" +
 		"    doses: Ristretto 30 ml, Espresso 45 ml\n"
 }
 

@@ -45,7 +45,11 @@ func (p profileRec) head() string {
 	if p.MadeFromID != nil {
 		from = fmt.Sprintf("  made from #%d", *p.MadeFromID)
 	}
-	return fmt.Sprintf("#%d  %s  (label %s)%s   %s", p.ID, p.Name, p.Label, from, day(p.CreatedAt))
+	label := "label " + p.Label
+	if p.Label == "" {
+		label = "no label"
+	}
+	return fmt.Sprintf("#%d  %s  (%s)%s   %s", p.ID, p.Name, label, from, day(p.CreatedAt))
 }
 
 // line is the profile as list prints it.
@@ -158,7 +162,7 @@ func profileList(cfg *config, args []string, e env) int {
 	for i, p := range out.Profiles {
 		lines[i] = p.line()
 	}
-	return printList(e, "no profiles", lines)
+	return printList(e, `no profiles; run "medewictl machine read" to read them from the machine`, lines)
 }
 
 func profileShow(cfg *config, args []string, e env) int {
