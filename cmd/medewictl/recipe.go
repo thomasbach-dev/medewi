@@ -1,0 +1,272 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"time"
+)
+
+func init() {
+	recordCommands["recipe"] = recipeMain
+}
+
+type versionRec struct {
+	Seq          int       `json:"seq"`
+	CreatedAt    time.Time `json:"created_at"`
+	TemperatureC float64   `json:"temperature_c"`
+	Grind        string    `json:"grind"`
+	TargetOutG   float64   `json:"target_out_g"`
+	Dose         string    `json:"dose"`
+	DoseVolumeML *float64  `json:"dose_volume_ml"`
+	Note         string    `json:"note"`
+}
+
+type recipeRec struct {
+	ID         int64      `json:"id"`
+	CoffeeName string     `json:"coffee_name"`
+	DrinkName  string     `json:"drink_name"`
+	GramsIn    *float64   `json:"grams_in"`
+	DosesLeft  *int       `json:"doses_left"`
+	Ratio      *float64   `json:"ratio"`
+	Current    versionRec `json:"current"`
+}
+
+type recipeDetail struct {
+	recipeRec
+	Versions []versionRec `json:"versions"`
+}
+
+// versionBody is what the daemon takes for a version; the ratio is never sent.
+type versionBody struct {
+	TemperatureC float64  `json:"temperature_c"`
+	Grind        string   `json:"grind"`
+	TargetOutG   float64  `json:"target_out_g"`
+	Dose         string   `json:"dose"`
+	DoseVolumeML *float64 `json:"dose_volume_ml"`
+	Note         string   `json:"note"`
+}
+
+type recipeAddBody struct {
+	BatchID int64       `json:"batch_id"`
+	DrinkID int64       `json:"drink_id"`
+	Version versionBody `json:"version"`
+}
+
+// num prints a number without trailing zeros.
+func num(x float64) string { return strconv.FormatFloat(x, 'f', -1, 64) }
+
+// settings is the version's values as one text: temperature, grind (when
+// withGrind), grams out and the dose.
+func (v versionRec) settings(withGrind bool, outSuffix string) string {
+	parts := []string{fmt.Sprintf("%.1f °C", v.TemperatureC)}
+	if withGrind {
+		parts = append(parts, "grind "+v.Grind)
+	}
+	parts = append(parts, num(v.TargetOutG)+" g out"+outSuffix)
+	var ml string
+	if v.DoseVolumeML != nil {
+		ml = num(*v.DoseVolumeML) + " ml"
+	}
+	if dose := join(" ", v.Dose, ml); dose != "" {
+		parts = append(parts, dose)
+	}
+	return join(", ", parts...)
+}
+
+// lines are the three lines of a recipe, as list and show print them.
+func (r recipeRec) lines() string {
+	var in string
+	if r.GramsIn != nil {
+		in = fmt.Sprintf("%.1f g in", *r.GramsIn)
+	}
+	var ratio string
+	if r.Ratio != nil {
+		ratio = fmt.Sprintf(" (1:%.1f)", *r.Ratio)
+	}
+	left := "not portioned"
+	if r.DosesLeft != nil {
+		left = strconv.Itoa(*r.DosesLeft)
+	}
+	return fmt.Sprintf("#%d  %s / %s   %s\n    %s\n    doses left: %s\n",
+		r.ID, r.CoffeeName, r.DrinkName, join("  ", in, "grind "+r.Current.Grind),
+		r.Current.settings(false, ratio), left)
+}
+
+func (v versionRec) line() string {
+	s := fmt.Sprintf("    v%d  %s  %s", v.Seq, v.CreatedAt.In(time.Local).Format("2006-01-02 15:04"), v.settings(true, ""))
+	if v.Note != "" {
+		s += "  — " + v.Note
+	}
+	return s
+}
+
+func recipeMain(cfg *config, args []string, e env) int {
+	return recordMain("recipe", cfg, args, e, map[string]func(*config, []string, env) int{
+		"": recipeList, "list": recipeList, "add": recipeAdd, "set": recipeSet, "show": recipeShow,
+	})
+}
+
+func recipeList(cfg *config, args []string, e env) int {
+	if len(args) > 0 && args[0] == "list" {
+		args = args[1:]
+	}
+	c := newAction(cfg, e, "recipe", "list", "recipe [list] [--all]")
+	all := c.fs.Bool("all", false, "include recipes of finished batches")
+	if code, done := c.parse(args, 0); done {
+		return code
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	path := "/api/recipes"
+	if *all {
+		path += "?all=1"
+	}
+	var rs []recipeRec
+	if code := c.listAll(path, &rs); code != 0 {
+		return code
+	}
+	if len(rs) == 0 {
+		_, _ = fmt.Fprintln(e.stdout, "no recipes")
+	}
+	for _, r := range rs {
+		_, _ = fmt.Fprint(e.stdout, r.lines())
+	}
+	return 0
+}
+
+func recipeShow(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "recipe", "show", "recipe show ID")
+	if code, done := c.parse(args, 1); done {
+		return code
+	}
+	id, err := idArg(c.args[0])
+	if err != nil {
+		return usageErr(e, "%v", err)
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var d recipeDetail
+	if code := c.listAll(fmt.Sprintf("/api/recipes/%d", id), &d); code != 0 {
+		return code
+	}
+	_, _ = fmt.Fprint(e.stdout, d.lines())
+	sort.Slice(d.Versions, func(i, j int) bool { return d.Versions[i].Seq > d.Versions[j].Seq })
+	for _, v := range d.Versions {
+		_, _ = fmt.Fprintln(e.stdout, v.line())
+	}
+	return 0
+}
+
+// mlArg reads --dose-ml; "none" (when allowed) clears it.
+func mlArg(s string, allowNone bool) (*float64, error) {
+	if s == "none" && allowNone {
+		return nil, nil
+	}
+	x, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return nil, fmt.Errorf("--dose-ml: bad number %q", s)
+	}
+	return &x, nil
+}
+
+func recipeAdd(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "recipe", "add",
+		"recipe add --batch ID --drink ID --temp C --grind TEXT --out G [--dose NAME] [--dose-ml ML] [--note TEXT]")
+	batch := c.fs.Int64("batch", 0, "the batch (bag of beans)")
+	drink := c.fs.Int64("drink", 0, "the drink")
+	temp := c.fs.Float64("temp", 0, "brew temperature in °C")
+	grind := c.fs.String("grind", "", "grinder setting")
+	out := c.fs.Float64("out", 0, "grams in the cup")
+	dose := c.fs.String("dose", "", "name of the dose (portioning on the machine)")
+	doseML := c.fs.String("dose-ml", "", "volume of the dose in ml")
+	note := c.fs.String("note", "", "a note on this version")
+	if code, done := c.parse(args, 0); done {
+		return code
+	}
+	for _, f := range []string{"batch", "drink", "temp", "grind", "out"} {
+		if !c.fs.Changed(f) {
+			return usageErr(e, "recipe add needs --%s", f)
+		}
+	}
+	if *batch < 1 || *drink < 1 {
+		return usageErr(e, "--batch and --drink want a positive id")
+	}
+	body := recipeAddBody{*batch, *drink, versionBody{TemperatureC: *temp, Grind: *grind, TargetOutG: *out, Dose: *dose, Note: *note}}
+	if c.fs.Changed("dose-ml") {
+		ml, err := mlArg(*doseML, false)
+		if err != nil {
+			return usageErr(e, "%v", err)
+		}
+		body.Version.DoseVolumeML = ml
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var r recipeRec
+	if code := apiCall(e, c.client, http.MethodPost, c.base+"/api/recipes", body, &r); code != 0 {
+		return code
+	}
+	_, _ = fmt.Fprint(e.stdout, r.lines())
+	return 0
+}
+
+func recipeSet(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "recipe", "set",
+		"recipe set ID [--temp C] [--grind TEXT] [--out G] [--dose NAME] [--dose-ml ML|none] [--note TEXT]")
+	temp := c.fs.Float64("temp", 0, "brew temperature in °C")
+	grind := c.fs.String("grind", "", "grinder setting")
+	out := c.fs.Float64("out", 0, "grams in the cup")
+	dose := c.fs.String("dose", "", "name of the dose")
+	doseML := c.fs.String("dose-ml", "", "volume of the dose in ml, or none")
+	note := c.fs.String("note", "", "a note on the new version")
+	if code, done := c.parse(args, 1); done {
+		return code
+	}
+	id, err := idArg(c.args[0])
+	if err != nil {
+		return usageErr(e, "%v", err)
+	}
+	if !anyChanged(c.fs, "temp", "grind", "out", "dose", "dose-ml") {
+		return usageErr(e, "recipe set changes nothing: give at least one of --temp, --grind, --out, --dose, --dose-ml")
+	}
+	var ml *float64
+	if c.fs.Changed("dose-ml") {
+		if ml, err = mlArg(*doseML, true); err != nil {
+			return usageErr(e, "%v", err)
+		}
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var cur recipeDetail
+	if code := c.listAll(fmt.Sprintf("/api/recipes/%d", id), &cur); code != 0 {
+		return code
+	}
+	v := cur.Current
+	body := versionBody{v.TemperatureC, v.Grind, v.TargetOutG, v.Dose, v.DoseVolumeML, *note}
+	if c.fs.Changed("temp") {
+		body.TemperatureC = *temp
+	}
+	if c.fs.Changed("grind") {
+		body.Grind = *grind
+	}
+	if c.fs.Changed("out") {
+		body.TargetOutG = *out
+	}
+	if c.fs.Changed("dose") {
+		body.Dose = *dose
+	}
+	if c.fs.Changed("dose-ml") {
+		body.DoseVolumeML = ml
+	}
+	var nv versionRec
+	if code := apiCall(e, c.client, http.MethodPost, fmt.Sprintf("%s/api/recipes/%d/versions", c.base, id), body, &nv); code != 0 {
+		return code
+	}
+	_, _ = fmt.Fprintln(e.stdout, nv.line())
+	return 0
+}

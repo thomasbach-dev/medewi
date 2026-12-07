@@ -97,6 +97,12 @@ func usage(w io.Writer) {
   batch finish ID
   batch reopen ID            a batch is one bag of beans; --opened and
                              --frozen take a DATE too
+  recipe [list] [--all]
+  recipe add --batch ID --drink ID --temp C --grind TEXT --out G
+             [--dose NAME] [--dose-ml ML] [--note TEXT]
+  recipe set ID [--temp C] [--grind TEXT] [--out G] [--dose NAME]
+             [--dose-ml ML|none] [--note TEXT]    adds a version
+  recipe show ID             the versions, newest first
 
   e.g. medewictl apply --out ~/backups --set 'PID 1/Eco=79'
        medewictl apply --dry-run --set 'PID 1/Eco=79'

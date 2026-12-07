@@ -147,11 +147,19 @@ func (c *recordCmd) connect() (code int, ok bool) {
 
 // recordMain dispatches the action after a record command's name. actions
 // maps an action to its function; a missing or unknown one is a usage error.
+// An entry under "" is the default action: it runs, with all of args, when
+// there is no action or the first argument is an option.
 func recordMain(kind string, cfg *config, args []string, e env, actions map[string]func(*config, []string, env) int) int {
+	isHelp := len(args) > 0 && (args[0] == "-h" || args[0] == "--help")
+	if def, ok := actions[""]; ok && !isHelp && (len(args) == 0 || strings.HasPrefix(args[0], "-")) {
+		return def(cfg, args, e)
+	}
 	if len(args) == 0 {
 		names := make([]string, 0, len(actions))
 		for n := range actions {
-			names = append(names, n)
+			if n != "" {
+				names = append(names, n)
+			}
 		}
 		sort.Strings(names)
 		return usageErr(e, "%s needs an action: %s (see medewictl --help)", kind, strings.Join(names, ", "))
