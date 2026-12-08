@@ -148,7 +148,7 @@ session. See the
   free-text note per brew (`notes`, set via `POST /api/brews/{id}/note`),
   the machine release and the one apply record. Settings backups are files
   that `medewictl backup` writes, not database rows. The schema is at
-  version 2. Slice 1 started it again at version 1
+  version 3. Slice 1 started it again at version 1
   ([decision 0010](decisions/0010-recipe-data-model.md)), with the
   inventory and recipe tables:
   `roasters`, `coffees`, `drinks`, `batches`, `recipes` and
@@ -158,8 +158,16 @@ session. See the
   identity, label, name, "made from", origin, archive mark; never
   changed in its fields, never deleted), `machine_reads` (history: slots
   with the profile found in each, the machine-wide profile settings, the
-  doses, the setpoint) and the profile on a recipe version. A new
-  database gets both steps; a version 1 file is upgraded in place.
+  doses, the setpoint) and the profile on a recipe version. Schema
+  version 3 links shots to recipes. The `brews` table gets the version
+  a shot is linked to (`recipe_version_id`), how it was linked (`link`:
+  `default`, `next`, `moved` or empty), when it was examined
+  (`link_checked_at`), what the machine reported when the pump started
+  (`reported_label`, `reported_setpoint_c`, `reported_profile_id`), the
+  shot's own `grams_in_g` and `grams_out_g`, and the stored
+  `suggested_recipe_id`. The table `choice` has one row: the default
+  recipe, the next recipe and when it was tapped. A new database gets
+  all three steps; a version 1 or 2 file is upgraded in place.
 - `backup/` also decodes one `MCm` image into profile slots, the shared
   profile settings, the doses and the setpoint (`Layout.Machine`). A
   reserved byte with another value gives a `ReservedError` and no read.
@@ -171,12 +179,14 @@ session. See the
   display sampling, marks and the apply (see "Changing settings" above),
   and the machine read: it decodes the `MCm` dump on request, after an
   apply's read-back and with a backup, and marks the last read stale
-  from the report stream (see "Profiles and machine reads").
+  from the report stream (see "Profiles and machine reads"). Two hooks
+  link shots (see "Linking shots to recipes"): `begin` records what the
+  report that opened a brew said, `finish` links a closed shot.
 - `cmd/medewid` — the daemon binary (mTLS API, plaintext health listener).
 - `cmd/medewictl` — client for status, power, release/reclaim, marks, brew notes, backups,
   `apply`, and the inventory and recipes (`roaster`, `coffee`, `drink`,
-  `batch`, `recipe`), the machine reads (`machine`) and the profile
-  library (`profile`).
+  `batch`, `recipe`), the machine reads (`machine`), the profile
+  library (`profile`) and the brews with their recipe (`brews`, `brew`).
 - `program/` — finds machine program runs (warm-up, autotune, pressure and
   flow test, backflush, descale, purge) in report samples and LCD frames;
   pure, no I/O. `logview` feeds it for `levalog programs`.
@@ -248,8 +258,59 @@ The API under `/api` (mTLS, JSON) has these routes:
 
 `medewictl` has a command group for each: `roaster`, `coffee`, `drink`,
 `batch` and `recipe`. A recipe list shows the current version and the
-doses left of its batch. This is the record only: medewi does not load
-a recipe onto the machine, and a shot is not yet linked to a version.
+doses left of its batch. The recipe is the record: medewi does not load
+it onto the machine.
+
+## Linking shots to recipes
+
+The store functions:
+
+- `Choice`, `SetDefault`, `SetNext`: the default recipe and the next
+  recipe (the `choice` row). A next that ran out is left out when
+  read; reading writes nothing. Both refuse a recipe of a finished
+  batch. `FinishBatch` clears the default and the next that belong to
+  the batch and says which it cleared.
+- `BeginBrew(at, Reported)` writes what the machine reported when the
+  brew opens, once.
+- `LinkBrew(brew, at)` links a closed brew, as the decision says: the
+  next if tapped before the pump started and no more than 30 minutes
+  before, else the default, else nothing, with the version current at
+  pump start. It marks every brew it examined in `link_checked_at`,
+  linked or not, and never examines one twice. It stores the suggestion
+  too.
+- `MoveBrew` links a brew by hand to a recipe (`link` becomes `moved`)
+  or to nothing, and clears the suggestion. `SetBrewWeights` and
+  `DropSuggestion` change the other two columns of the barista.
+- `Compare` and `Suggest` (`deviation.go`) compare a version with what
+  was reported. The deviation is computed on reading and not stored.
+- `Batch.ShotsLinked` counts the shots linked to the batch's versions
+  since it was portioned; doses left subtracts them.
+
+The daemon has two hooks. `begin` (a brew opens) records the selected
+label, the setpoint and the profile id, resolved from the last machine
+read (`reported` in `machineread.go`). `finish` (a brew closes) calls
+`LinkBrew` for a brew that looked like a shot; a flush is not linked,
+and a brew closed by a crash is not either. A failed link is logged and
+never fails the summary.
+
+More routes under `/api`:
+
+- `GET /api/choice`, `PUT /api/choice/default`, `PUT /api/choice/next`
+  (`{"recipe_id": n}`, or `null` to clear; the key is required)
+- `GET /api/brews` (with its recipe, what it reported, the deviation
+  and the suggestion), `GET /api/brews/{id}`,
+  `POST /api/brews/{id}/move` (to a recipe or to none),
+  `PUT /api/brews/{id}/weights` (grams in 1-40, out 1-200, or null),
+  `DELETE /api/brews/{id}/suggestion`
+- A recipe has `default`, `next` and `next_until`. A finished batch's
+  reply has `cleared`. A new recipe or version that sets a temperature
+  more than 0.5 °C away from its profile's own gets `warnings`.
+
+A linked brew's `recipe` object has the batch's grams in
+(`batch_grams_in_g`), so a client can print the ratio. The status's
+`last_brew` is refreshed after a move, a weights change, a dropped
+suggestion and a note. `medewictl brews`, `brew show|move|weigh|
+drop-suggestion` and `recipe default|next` use these routes.
 
 ## Profiles and machine reads
 
@@ -285,7 +346,8 @@ machine.
 3. Daemon: exporter, shot capture → DB, HTTP API — **implemented** (phase 2);
    recipes and the inventory are stored (slice 1 of
    [decision 0010](decisions/0010-recipe-data-model.md)); profiles and
-   machine reads exist (slice 2); linking shots to recipes, export and recipe execution are still to come.
+   machine reads exist (slice 2); shots are linked to recipes (slice 3);
+   the export, the panel for it and recipe execution are still to come.
 4. Web UI: guided mode and barista mode.
 5. Extensions: hot-water dosing, steam guidance, settings push (write
    paths: [decision 0007](decisions/0007-settings-write-mechanisms.md)),

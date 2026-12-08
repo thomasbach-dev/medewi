@@ -25,8 +25,8 @@ detail.
 2. **A recipe is a list of versions.** A version holds the temperature,
    the grind setting, the target out, the machine dose and its volume,
    and a note. A version is never changed or deleted (the store
-   refuses both). A change after tasting adds a version. A shot will
-   point at a version. The ratio is not stored: it is target out
+   refuses both). A change after tasting adds a version. A shot points
+   at a version. The ratio is not stored: it is target out
    divided by the batch's grams in.
 3. **A profile is fixed once stored.** An edit on the machine gives a
    new profile. It is kept as decoded fields only, not as the slot's
@@ -80,6 +80,52 @@ detail.
      can change. A recipe version names its profile.
    - The database moves from schema version 1 to 2 by itself at start
      (see [deployment.md](../deployment.md)).
+
+8. **Slice 3 settled how a shot is linked** (the plan:
+   [linking shots to recipes](../superpowers/plans/2026-12-07-recipe-linking.md)).
+   - A shot is linked once, when it closes. A brew that looked like a
+     shot is checked at that moment and marked as examined, linked or
+     not. It is never examined twice: a shot that closed with nothing to
+     link to stays unlinked, also when a default is set later. A brew
+     that a crash closed is not linked; what it looked like is not known.
+   - The rule: the next recipe if it was tapped before the pump started,
+     no more than 30 minutes before, and its batch is open; else the
+     default if its batch is open; else nothing. A next that was used is
+     cleared. A tap during or after the shot does not count as the
+     shot's next; it can still be a move. Next holds for one shot or 30
+     minutes, whichever comes first. Finishing a batch clears the default
+     and the next when they belong to it.
+   - The version linked is the one current at pump start, for the
+     automatic link too. A later version does not change a shot.
+   - What the machine reported (the selected profile's label, the
+     setpoint and the profile) is written once, when the pump starts.
+     The profile is resolved then, from the last machine read medewi
+     holds: it is the one slot of that read that carries the label, and
+     none when there is no read or no single slot fits. A later read
+     does not change it.
+   - The deviation is computed on reading, not stored: versions,
+     profiles and the reported values never change. The profile differs
+     by id, else by label. The temperature differs when it is more than
+     0.5 °C apart from the version's. What cannot be compared is
+     unknown, never a deviation. The suggestion is stored, because it
+     depends on which recipes were open at the time: when a shot
+     deviates and exactly one other open recipe fits both profile and
+     temperature, that recipe is kept as the shot's suggestion. It
+     moves nothing and can be dropped.
+   - medewi never moves a shot by itself. Every later change is the
+     barista's: a move to another recipe or to nothing (any brew but a
+     flush, also a truncated one, also to a recipe of a finished
+     batch), the grams in and out of the shot, dropping the suggestion.
+   - Every linked shot counts a dose for the batch it is linked to, if
+     it started at or after the batch was portioned, a moved one too.
+     Doses left is the frozen doses, less those shots, plus the
+     correction. It can go below zero.
+   - A version whose temperature is more than 0.5 °C from its profile's
+     own setpoint gets a warning when it is added; it is still stored.
+   - The database moves from schema version 2 to 3 by itself at start
+     (see [deployment.md](../deployment.md)). Brews from before have no
+     reported values and no link, show no deviation and can be moved by
+     hand.
 
 ## Consequences
 
