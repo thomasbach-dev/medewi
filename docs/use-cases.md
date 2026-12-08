@@ -57,8 +57,8 @@ Adjusting it right after tasting *is* the logging gesture; the edit history
 
 Status: the store holds recipes per batch and drink, in versions, and
 `medewictl recipe` adds and shows them. A version names its profile from
-the library (`--profile`). Linking shots to a version and loading a
-recipe onto the machine is still to come. The version journal has its
+the library (`--profile`). Loading a recipe onto the machine is still
+to come. The version journal has its
 shots now: each shot is linked to the version that was current when
 its pump started, and `medewictl brews` shows it with what the machine
 reported. It marks where a shot ran with another profile or
@@ -124,7 +124,7 @@ Status: roasters, coffees and batches exist, with `medewictl roaster`,
 `coffee` and `batch`. A batch is one portioning of a coffee, with its
 grams in, basket and frozen doses; the list shows the doses left. Every
 shot linked to a recipe of the batch counts one dose, if it started
-after the batch was portioned. The barista corrects the count with
+at or after the batch was portioned. The barista corrects the count with
 `batch correct`.
 
 ## UC11: Machine settings visibility

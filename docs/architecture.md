@@ -269,18 +269,22 @@ The store functions:
   recipe (the `choice` row). A next that ran out is left out when
   read; reading writes nothing. Both refuse a recipe of a finished
   batch. `FinishBatch` clears the default and the next that belong to
-  the batch and says which it cleared.
+  the batch and says which it cleared; a next that had run out is
+  cleared but not reported.
 - `BeginBrew(at, Reported)` writes what the machine reported when the
   brew opens, once.
 - `LinkBrew(brew, at)` links a closed brew, as the decision says: the
-  next if tapped before the pump started and no more than 30 minutes
+  next if tapped at or before the pump started and no more than 30 minutes
   before, else the default, else nothing, with the version current at
   pump start. It marks every brew it examined in `link_checked_at`,
   linked or not, and never examines one twice. It stores the suggestion
   too.
 - `MoveBrew` links a brew by hand to a recipe (`link` becomes `moved`)
   or to nothing, and clears the suggestion. `SetBrewWeights` and
-  `DropSuggestion` change the other two columns of the barista.
+  `DropSuggestion` change the other two columns of the barista. A move
+  and the weights refuse a flush and an open brew.
+- Every transaction takes the write lock at `BEGIN` (`_txlock=immediate`),
+  so a read-then-write waits for another writer under the busy timeout.
 - `Compare` and `Suggest` (`deviation.go`) compare a version with what
   was reported. The deviation is computed on reading and not stored.
 - `Batch.ShotsLinked` counts the shots linked to the batch's versions
@@ -307,9 +311,11 @@ More routes under `/api`:
   more than 0.5 °C away from its profile's own gets `warnings`.
 
 A linked brew's `recipe` object has the batch's grams in
-(`batch_grams_in_g`), so a client can print the ratio. The status's
-`last_brew` is refreshed after a move, a weights change, a dropped
-suggestion and a note. `medewictl brews`, `brew show|move|weigh|
+(`batch_grams_in_g`), so a client can print the ratio. Its
+`deviation.says` is what the version says: profile id, name and label,
+temperature, dose and dose volume. The status's `last_brew` is the
+newest closed brew; it is refreshed after a move, a weights change, a
+dropped suggestion and a note. `medewictl brews`, `brew show|move|weigh|
 drop-suggestion` and `recipe default|next` use these routes.
 
 ## Profiles and machine reads

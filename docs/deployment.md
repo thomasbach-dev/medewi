@@ -593,6 +593,14 @@ brew move ID --to RECIPE`. Set a default recipe after the upgrade
 that closed with nothing to link to stays unlinked, also when you set a
 default later; move it by hand.
 
+A shot cut by a lost connection can appear as two linked brews; unlink
+one with `medewictl brew move ID --none`. After a daemon restart
+mid-shot the first half stays unlinked and the second is linked.
+
+Start times, the tap of a next recipe and the link use the host's
+clock. A clock that steps back between a tap and the shot sends the
+shot to the default and leaves the tap set.
+
 ## Brew notes
 
 A recorded brew can carry one short note, for example a verdict after

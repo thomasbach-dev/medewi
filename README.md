@@ -261,8 +261,8 @@ medewictl brew weigh 42 --in 18.2 --out 44                  # grams in and out o
 The inventory and the recipes are records: medewi stores them and shows the
 doses left per batch, but does not load a recipe onto the machine
 ([decision 0010](docs/decisions/0010-recipe-data-model.md)). A shot is
-linked once, when it ends: to the next recipe if you tapped one before
-the pump started, else to the default, else to nothing. Each linked shot
+linked once, when it ends: to the next recipe if you tapped one at or
+before the pump started, else to the default, else to nothing. Each linked shot
 counts one dose of its batch. `brews` shows where a shot ran with
 another profile or temperature than its recipe says, and may suggest the
 one other open recipe that fits. medewi never moves a shot by itself.

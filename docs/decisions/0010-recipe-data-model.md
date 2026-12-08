@@ -88,11 +88,13 @@ detail.
      not. It is never examined twice: a shot that closed with nothing to
      link to stays unlinked, also when a default is set later. A brew
      that a crash closed is not linked; what it looked like is not known.
-   - The rule: the next recipe if it was tapped before the pump started,
-     no more than 30 minutes before, and its batch is open; else the
-     default if its batch is open; else nothing. A next that was used is
-     cleared. A tap during or after the shot does not count as the
-     shot's next; it can still be a move. Next holds for one shot or 30
+   - The rule: the next recipe if it was tapped at or before the pump
+     started, no more than 30 minutes before, and its batch is open; else
+     the default if its batch is open; else nothing. A next that was used
+     is cleared. A tap during or after the shot does not count as the
+     shot's next; it can still be a move. A tap after the pump started
+     stays set and counts for the following shot, within its 30 minutes.
+     Next holds for one shot or 30
      minutes, whichever comes first. Finishing a batch clears the default
      and the next when they belong to it.
    - The version linked is the one current at pump start, for the
@@ -126,6 +128,13 @@ detail.
      (see [deployment.md](../deployment.md)). Brews from before have no
      reported values and no link, show no deviation and can be moved by
      hand.
+   - Known limit: a shot cut by a lost connection becomes two brews, and
+     both are linked: two doses count, and with a next set the first
+     half takes it and the second goes to the default. After a daemon
+     restart mid-shot the first half stays unlinked (a crash closed it)
+     and the second is linked. Joining the halves is a design call for
+     later; until then the barista unlinks one with `medewictl brew move
+     ID --none`.
 
 ## Consequences
 
