@@ -489,6 +489,25 @@ func TestSetBrewWeights(t *testing.T) {
 	if err := s.SetBrewWeights(ctx, 999, nil, nil); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown brew: %v, want ErrNotFound", err)
 	}
+
+	// A truncated brew takes weights; a flush and an open brew do not.
+	lost := closedBrew(t, s, at10(10, 0), brew.TruncatedLost)
+	if err := s.SetBrewWeights(ctx, lost, fp(18), nil); err != nil {
+		t.Errorf("truncated-lost: %v", err)
+	}
+	flush := closedBrew(t, s, at10(15, 0), brew.Flush)
+	open, err := s.BeginBrew(ctx, at10(20, 0), Reported{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range map[string]int64{"flush": flush, "open brew": open} {
+		if err := s.SetBrewWeights(ctx, id, fp(18), fp(40)); !errors.Is(err, ErrConflict) {
+			t.Errorf("%s: %v, want ErrConflict", name, err)
+		}
+		if b := getBrew(t, s, id); b.GramsInG != nil || b.GramsOutG != nil {
+			t.Errorf("%s: weights %v, %v; want none", name, b.GramsInG, b.GramsOutG)
+		}
+	}
 }
 
 func TestDropSuggestion(t *testing.T) {

@@ -244,10 +244,30 @@ func (s *Store) MoveBrew(ctx context.Context, brewID int64, recipeID *int64) err
 }
 
 // SetBrewWeights replaces the brew's grams in and out; nil clears one. An
-// unknown brew gives ErrNotFound. Checking the range is the caller's job.
+// unknown brew gives ErrNotFound; a flush or an open brew gives
+// ErrConflict, as in MoveBrew. Checking the range is the caller's job.
 func (s *Store) SetBrewWeights(ctx context.Context, brewID int64, gramsIn, gramsOut *float64) error {
-	return s.updateBrew(ctx, brewID, `UPDATE brews SET grams_in_g = ?, grams_out_g = ? WHERE id = ?`,
-		gramsIn, gramsOut)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var ended, kind sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT ended_at, kind FROM brews WHERE id = ?`, brewID).Scan(&ended, &kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !ended.Valid || kind.String == string(brew.Flush) {
+		return ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE brews SET grams_in_g = ?, grams_out_g = ? WHERE id = ?`,
+		gramsIn, gramsOut, brewID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // DropSuggestion clears the brew's suggested recipe. An unknown brew gives

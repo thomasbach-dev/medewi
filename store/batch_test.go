@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/thomasbach-dev/medewi/brew"
 )
 
 func addTestCoffee(t *testing.T, s *Store, name string) int64 {
@@ -221,10 +223,20 @@ func TestDosesLeftCountsLinkedShots(t *testing.T) {
 	wantLeft(a, 2, 7)
 	wantLeft(other, 1, 4)
 
+	// A truncated brew and a brew with an open suggestion take a dose too.
+	lost := closedBrew(t, s, portionedAt.Add(10*time.Minute), brew.TruncatedLost)
+	link(t, s, lost, "default")
+	wantLeft(a, 3, 6)
+	suggested := shotAt(t, s, portionedAt.Add(11*time.Minute))
+	link(t, s, suggested, "default")
+	suggest(t, s, suggested, rOther)
+	wantLeft(a, 4, 5)
+	wantLeft(other, 1, 4)
+
 	for i := range 12 {
 		link(t, s, shotAt(t, s, portionedAt.Add(time.Hour+time.Duration(i)*time.Minute)), "default")
 	}
-	wantLeft(a, 14, -5)
+	wantLeft(a, 16, -7)
 }
 
 func TestShotsLinkedBeforePortioning(t *testing.T) {

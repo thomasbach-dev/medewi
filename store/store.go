@@ -260,6 +260,18 @@ func (s *Store) Brews(ctx context.Context, limit int) ([]Brew, error) {
 	return s.BrewsBetween(ctx, nil, nil, limit)
 }
 
+// LastClosedBrew returns the newest closed brew; nil without one.
+func (s *Store) LastClosedBrew(ctx context.Context) (*Brew, error) {
+	b, err := scanBrew(s.db.QueryRowContext(ctx, brewSelect+` WHERE b.ended_at IS NOT NULL ORDER BY b.id DESC LIMIT 1`))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
 // BrewsBetween returns up to limit brews, newest first, that started at or
 // after since and at or before until. A nil bound is open.
 func (s *Store) BrewsBetween(ctx context.Context, since, until *time.Time, limit int) ([]Brew, error) {

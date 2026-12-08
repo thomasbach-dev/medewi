@@ -503,3 +503,38 @@ func TestOpenUpgradesV1ToV3(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Every transaction of the store takes the write lock at BEGIN, so a
+// read-then-write transaction waits for another writer under the busy
+// timeout instead of failing at its first write: another connection
+// cannot write while one is open, and the transaction's own write goes
+// through after another connection wrote between its read and its write.
+func TestTransactionsTakeTheWriteLockAtBegin(t *testing.T) {
+	ctx := context.Background()
+	s, path := openTemp(t)
+	other, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(0)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	other.SetMaxOpenConns(1)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM drinks`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ExecContext(ctx, `INSERT INTO drinks (name) VALUES ('Lungo')`); err == nil {
+		t.Error("another connection wrote while a store transaction was open")
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO drinks (name) VALUES ('Espresso')`); err != nil {
+		t.Fatalf("the store transaction's write: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -181,6 +181,29 @@ func TestBrewsLimitNewestFirst(t *testing.T) {
 	}
 }
 
+// LastClosedBrew skips an open brew; nil without a closed one.
+func TestLastClosedBrew(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	if b, err := s.LastClosedBrew(ctx); err != nil || b != nil {
+		t.Fatalf("empty store = %+v, %v; want nil", b, err)
+	}
+	base := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	if _, err := s.BeginBrew(ctx, base, Reported{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.LastClosedBrew(ctx); err != nil || b != nil {
+		t.Fatalf("only an open brew = %+v, %v; want nil", b, err)
+	}
+	closed := closedBrew(t, s, base.Add(time.Hour), brew.Shot)
+	if _, err := s.BeginBrew(ctx, base.Add(2*time.Hour), Reported{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.LastClosedBrew(ctx); err != nil || b == nil || b.ID != closed {
+		t.Errorf("= %+v, %v; want brew %d", b, err, closed)
+	}
+}
+
 // TestSetNotes: a note is stored, survives a reopen, can be changed and
 // cleared, and leaves the rest of the brew alone.
 func TestSetNotes(t *testing.T) {

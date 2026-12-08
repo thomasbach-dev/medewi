@@ -145,7 +145,10 @@ func Open(path string) (*Store, error) {
 	if err := refuseOld(path); err != nil {
 		return nil, err
 	}
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	// _txlock=immediate: a transaction takes the write lock at BEGIN and
+	// waits for it under the busy timeout. A deferred one that read first
+	// fails at once when another connection wrote in between.
+	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err

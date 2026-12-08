@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -171,6 +172,46 @@ func TestFinishBatchClears(t *testing.T) {
 	got, err = s.FinishBatch(ctx, b1, at)
 	if err != nil || got != (Cleared{}) {
 		t.Errorf("neither = %+v, %v", got, err)
+	}
+}
+
+// A next that ran out before the finish is cleared, but not reported.
+func TestFinishBatchStaleNext(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	cid := addTestCoffee(t, s, "medium roast A")
+	b1, b2 := portioned(t, s, cid), portioned(t, s, cid)
+	r1, r2 := choiceRecipe(t, s, b1), choiceRecipe(t, s, b2)
+	tap := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	rawNext := func() (sql.NullInt64, sql.NullString) {
+		t.Helper()
+		var id sql.NullInt64
+		var at sql.NullString
+		if err := s.db.QueryRow(`SELECT next_recipe_id, next_set_at FROM choice`).Scan(&id, &at); err != nil {
+			t.Fatal(err)
+		}
+		return id, at
+	}
+
+	// Still holding at its last instant.
+	if err := s.SetNext(ctx, &r1, tap); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.FinishBatch(ctx, b1, tap.Add(NextHolds))
+	if err != nil || got != (Cleared{Next: true}) {
+		t.Errorf("holding = %+v, %v; want Next", got, err)
+	}
+
+	// Ran out a second before.
+	if err := s.SetNext(ctx, &r2, tap); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.FinishBatch(ctx, b2, tap.Add(NextHolds+time.Second))
+	if err != nil || got != (Cleared{}) {
+		t.Errorf("ran out = %+v, %v; want nothing", got, err)
+	}
+	if id, at := rawNext(); id.Valid || at.Valid {
+		t.Errorf("stale next left in the row: %v, %v", id, at)
 	}
 }
 

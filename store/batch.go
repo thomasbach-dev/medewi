@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -220,8 +221,9 @@ func (s *Store) PortionBatch(ctx context.Context, id int64, p Portion, at time.T
 }
 
 // FinishBatch marks the batch finished at at, and clears the default and
-// the next recipe where they belong to this batch, in one transaction. A
-// finished batch stays as it is and clears nothing. An unknown batch gives
+// the next recipe where they belong to this batch, in one transaction.
+// Cleared.Next says so only for a next that still held at at. A finished
+// batch stays as it is and clears nothing. An unknown batch gives
 // ErrNotFound.
 func (s *Store) FinishBatch(ctx context.Context, id int64, at time.Time) (Cleared, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -254,15 +256,21 @@ func (s *Store) FinishBatch(ctx context.Context, id int64, at time.Time) (Cleare
 		return Cleared{}, err
 	}
 	cleared.Default = n > 0
-	res, err = tx.ExecContext(ctx, `UPDATE choice SET next_recipe_id = NULL, next_set_at = NULL
-		WHERE next_recipe_id IN `+mine, id)
+	// A next that ran out before at is cleared too, but not reported.
+	var setAt sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT next_set_at FROM choice WHERE next_recipe_id IN `+mine, id).Scan(&setAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Cleared{}, err
+	}
+	tapped, err := parseNullTS(setAt)
 	if err != nil {
 		return Cleared{}, err
 	}
-	if n, err = res.RowsAffected(); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE choice SET next_recipe_id = NULL, next_set_at = NULL
+		WHERE next_recipe_id IN `+mine, id); err != nil {
 		return Cleared{}, err
 	}
-	cleared.Next = n > 0
+	cleared.Next = tapped != nil && !at.After(tapped.Add(NextHolds))
 	return cleared, tx.Commit()
 }
 
