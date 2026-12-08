@@ -205,8 +205,8 @@ func TestExportChain(t *testing.T) {
 		t.Fatalf("shots = %d and %d, want one under each version", len(first.Shots), len(second.Shots))
 	}
 	sh := first.Shots[0]
-	if sh.ID != s1 || !sh.StartedAt.Equal(dec(1, 10, 0)) || sh.Kind != "shot" || sh.DurationS != 30 || *sh.VolumeML != 40 ||
-		sh.PeakPressureBar != 9 || *sh.GramsInG != 18 || *sh.GramsInSource != "batch" || *sh.GramsOutG != 44 ||
+	if sh.ID != s1 || !sh.StartedAt.Equal(dec(1, 10, 0)) || sh.Kind != "shot" || *sh.DurationS != 30 || *sh.VolumeML != 40 ||
+		*sh.PeakPressureBar != 9 || *sh.GramsInG != 18 || *sh.GramsInSource != "batch" || *sh.GramsOutG != 44 ||
 		*sh.RatioOutPerIn != 2.44 || sh.Note != "a bit sour" || sh.Link != "moved" || *sh.Reported.ProfileLabel != "TEST A" {
 		t.Errorf("shot 1 = %s", marshalled(t, sh))
 	}
@@ -242,6 +242,37 @@ func TestExportMissingValues(t *testing.T) {
 	}
 	if n := strings.Count(js, `"ratio_out_per_in":null`); n != 2 {
 		t.Errorf("%d null ratios, want the version's and the shot's: %s", n, js)
+	}
+}
+
+// A brew that a crash left open is closed at the next start without a
+// duration, a peak or a volume. Linked by hand, it must not read as a
+// shot of 0 s and 0 bar.
+func TestExportCrashClosedShot(t *testing.T) {
+	t.Parallel()
+	x := newExportFixture(t)
+	ctx := t.Context()
+	b := x.batch(x.coffee(store.Coffee{Name: "medium roast A"}), true)
+	r := x.recipe(b, "espresso", simple(), dec(1, 8, 0))
+	id, err := x.st.BeginBrew(ctx, dec(1, 10, 0), store.Reported{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := x.st.CloseDangling(ctx); err != nil || n != 1 {
+		t.Fatalf("CloseDangling = %d, %v", n, err)
+	}
+	if err := x.st.MoveBrew(ctx, id, &r); err != nil {
+		t.Fatal(err)
+	}
+	sh := x.export(exportFilter{}).Coffees[0].Batches[0].Recipes[0].Versions[0].Shots[0]
+	if sh.Kind != "truncated-crash" || sh.DurationS != nil || sh.PeakPressureBar != nil || sh.VolumeML != nil {
+		t.Errorf("shot = %s, want duration, peak and volume null", marshalled(t, sh))
+	}
+	js := marshalled(t, sh)
+	for _, want := range []string{`"duration_s":null`, `"peak_pressure_bar":null`, `"volume_ml":null`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("shot lacks %s: %s", want, js)
+		}
 	}
 }
 

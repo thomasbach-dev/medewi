@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -119,9 +120,9 @@ type exportShot struct {
 	ID              int64           `json:"id"`
 	StartedAt       time.Time       `json:"started_at"`
 	Kind            string          `json:"kind"`
-	DurationS       float64         `json:"duration_s"`
+	DurationS       *float64        `json:"duration_s"` // null for a brew a crash closed
 	VolumeML        *float64        `json:"volume_ml"`
-	PeakPressureBar float64         `json:"peak_pressure_bar"`
+	PeakPressureBar *float64        `json:"peak_pressure_bar"`
 	GramsInG        *float64        `json:"grams_in_g"`
 	GramsInSource   *string         `json:"grams_in_source"` // "shot", "batch" or null
 	GramsOutG       *float64        `json:"grams_out_g"`
@@ -411,10 +412,15 @@ func (x *exportBuild) recipe(r store.Recipe, batch store.Batch) (out exportRecip
 func (x *exportBuild) shot(b store.Brew, v store.RecipeVersion, batch store.Batch) (exportShot, error) {
 	d := store.Compare(b.Reported, v)
 	s := exportShot{
-		ID: b.ID, StartedAt: b.StartedAt.UTC(), Kind: b.Kind, DurationS: b.DurationS, VolumeML: b.VolumeML,
-		PeakPressureBar: b.PeakBar, GramsOutG: b.GramsOutG, Note: b.Notes, Link: b.Link,
+		ID: b.ID, StartedAt: b.StartedAt.UTC(), Kind: b.Kind, VolumeML: b.VolumeML,
+		GramsOutG: b.GramsOutG, Note: b.Notes, Link: b.Link,
 		Reported:  exportReported{textOrNull(b.Reported.Label), b.Reported.SetpointC, b.Reported.ProfileID},
 		Deviation: exportDeviation{matchJSON(d.Profile), matchJSON(d.Temperature)},
+	}
+	// A brew that a crash left open was closed without a summary: the
+	// store reads its duration and peak as 0, but they are not known.
+	if b.Kind != string(brew.TruncatedCrash) {
+		s.DurationS, s.PeakPressureBar = &b.DurationS, &b.PeakBar
 	}
 	switch {
 	case b.GramsInG != nil:

@@ -123,7 +123,7 @@ func usage(w io.Writer) {
                              and profiles as one JSON document, for an agent;
                              --since/--until limit the shots
 
-  machine read              read the machine's profiles and doses now
+  machine read               read the machine's profiles and doses now
   machine show               the last read; STALE when the machine has moved on
   machine history [--limit N]
                              one line per read, newest first

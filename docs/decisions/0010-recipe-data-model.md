@@ -150,7 +150,8 @@ detail.
      journal reads from top to bottom.
    - The document explains itself: an `about` text, units in the field
      names, `null` for what is not known. A shot's grams in is its own
-     value or else the batch's, and a field says which.
+     value or else the batch's, and a field says which. A shot that a
+     crash closed has no duration, peak or volume: they are `null`.
    - Without a filter everything is exported, finished batches too.
      One coffee, one batch or one recipe can be picked. A time range
      limits the shots; a recipe stays when it has a shot or a new
