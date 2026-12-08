@@ -187,13 +187,14 @@ type Daemon struct {
 	// (Release, Reclaim, Run's startup read), so the two never diverge.
 	releaseMu sync.Mutex
 
-	// readLabels are the trimmed slot labels of the last machine read;
-	// haveRead says there is one. selected is the last trimmed selected
-	// profile label of the stream ("" if none, masked or empty). All
-	// three are guarded by mu.
-	readLabels []string
-	haveRead   bool
-	selected   string
+	// readLabels are the trimmed slot labels of the last machine read and
+	// readProfiles their profile ids; haveRead says there is one. selected
+	// is the last trimmed selected profile label of the stream ("" if none,
+	// masked or empty). All four are guarded by mu.
+	readLabels   []string
+	readProfiles []*int64
+	haveRead     bool
+	selected     string
 
 	ap applyState // the plan and the apply record
 	// applyHold, under mu, keeps the daemon off port 23 while an apply
@@ -636,12 +637,13 @@ func (d *Daemon) handle(ctx context.Context, raw []byte) {
 
 	smp := brew.SampleFrom(rec, payload, time.Now())
 	res := d.rec.Feed(smp)
+	sel := selectedLabel(rec)
 	// With both set, Closed is the previous brew and Points the new one's.
 	if res.Closed != nil {
 		d.finish(ctx, *res.Closed)
 	}
 	if res.Opened {
-		d.begin(ctx, smp.At)
+		d.begin(ctx, smp.At, d.reported(sel, smp.Setpoint))
 	}
 	if len(res.Points) > 0 && d.brewID != 0 {
 		sctx, cancel := storeCtx(ctx)
@@ -658,7 +660,6 @@ func (d *Daemon) handle(ctx context.Context, raw []byte) {
 		d.met.heaterPercent.Set(*smp.Heat)
 	}
 	ready, open := d.det.Ready() && power == PowerActive, d.rec.Open()
-	sel := selectedLabel(rec)
 	d.update(func(s *Status) {
 		d.selected = sel
 		d.markStale(s)
@@ -670,11 +671,12 @@ func (d *Daemon) handle(ctx context.Context, raw []byte) {
 	})
 }
 
-// begin stores a newly opened brew. On error the brew goes unrecorded.
-func (d *Daemon) begin(ctx context.Context, at time.Time) {
+// begin stores a newly opened brew with what the report that opened it
+// said. On error the brew goes unrecorded.
+func (d *Daemon) begin(ctx context.Context, at time.Time, rep store.Reported) {
 	sctx, cancel := storeCtx(ctx)
 	defer cancel()
-	id, err := d.cfg.Store.BeginBrew(sctx, at, store.Reported{})
+	id, err := d.cfg.Store.BeginBrew(sctx, at, rep)
 	if err != nil {
 		slog.Error("storing new brew; it goes unrecorded", "err", err)
 		id = 0
@@ -684,7 +686,9 @@ func (d *Daemon) begin(ctx context.Context, at time.Time) {
 	d.brewID, d.brewAt = id, at
 }
 
-// finish stores a closed brew's summary and refreshes LastBrew.
+// finish stores a closed brew's summary, links a brew that looked like a
+// shot to a recipe and refreshes LastBrew. A failed link is only logged:
+// the summary is stored by then.
 func (d *Daemon) finish(ctx context.Context, sum brew.Summary) {
 	d.met.brewClosed(sum)
 	id := d.brewID
@@ -700,12 +704,21 @@ func (d *Daemon) finish(ctx context.Context, sum brew.Summary) {
 		slog.Error("storing brew summary", "id", id, "err", err)
 		return
 	}
+	link := ""
+	if sum.Normal == brew.Shot {
+		sctx, cancel := storeCtx(ctx)
+		link, err = d.cfg.Store.LinkBrew(sctx, id, d.tn.now())
+		cancel()
+		if err != nil {
+			slog.Error("linking brew", "id", id, "err", err)
+		}
+	}
 	var vol any = sum.VolumeML
 	if sum.VolumeUnknown {
 		vol = "unknown"
 	}
 	slog.Info("brew closed", "id", id, "kind", sum.Kind, "duration", sum.Duration,
-		"peak_bar", sum.PeakBar, "volume_ml", vol)
+		"peak_bar", sum.PeakBar, "volume_ml", vol, "link", link)
 	d.refreshLastBrew(ctx)
 }
 
