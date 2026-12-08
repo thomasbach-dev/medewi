@@ -41,6 +41,7 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/reclaim", a.reclaim)
 	mux.HandleFunc("POST /api/mark", a.mark)
 	a.brewRoutes(mux)
+	a.exportRoutes(mux)
 	a.choiceRoutes(mux)
 	mux.HandleFunc("GET /api/backup/mcu", func(w http.ResponseWriter, r *http.Request) { a.backup(w, r, d.DumpMCu) })
 	mux.HandleFunc("GET /api/backup/mcm", a.backupMCm)
