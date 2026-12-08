@@ -140,6 +140,30 @@ detail.
      dose. The metrics skip the rest of the run too, so they agree with
      the database.
 
+9. **Slice 4 settled the export** (the plan:
+   [the export](../superpowers/plans/2026-12-08-recipe-export.md)).
+   - `medewictl export` (`GET /api/export`) gives one JSON document,
+     marked `"format": "medewi-export/1"`. It is nested the way the
+     model is: coffee, batch, recipe, version, and under each version
+     the shots linked to it. Profiles are listed once at the end and
+     referred to by id. Versions and shots come oldest first, so the
+     journal reads from top to bottom.
+   - The document explains itself: an `about` text, units in the field
+     names, `null` for what is not known. A shot's grams in is its own
+     value or else the batch's, and a field says which.
+   - Without a filter everything is exported, finished batches too.
+     One coffee, one batch or one recipe can be picked. A time range
+     limits the shots; a recipe stays when it has a shot or a new
+     version in the range, and then with all its versions.
+   - Shots linked to no recipe are not in the document. It counts them
+     (`shots_not_linked`), so that missing links are noticed. Only
+     shots that were examined when they closed are counted, not brews
+     from before schema version 3.
+   - The curve comes only when asked for (`--curve`), as a list of
+     column names and rows. It is not thinned out.
+   - The export reads only. An agent's result comes back as a new
+     recipe version (`medewictl recipe set`).
+
 ## Consequences
 
 - The work comes in five slices, each with its own plan, branch and

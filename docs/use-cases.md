@@ -87,6 +87,16 @@ format, so the barista can discuss improvements with an AI and feed the
 result back as a recipe adjustment. The loop: taste → record → export →
 discuss → apply next time.
 
+Status: `medewictl export` writes one JSON document: coffees, batches,
+recipes with every version and its note, the shots linked to each
+version (with what the machine reported, the deviation, grams in and
+out, the verdict, and with `--curve` the curve) and the profiles they
+refer to. It can be limited to a coffee, a batch, a recipe or a time
+range. The document explains itself, so an agent needs nothing else.
+The result comes back as a new version: `medewictl recipe set ID …
+--note "why"`. A new profile reaches the machine with `medewictl apply`
+and the library with the next machine read.
+
 ## UC7: Monitoring
 
 Machine health lands in a Prometheus/Grafana stack: reachability, power
