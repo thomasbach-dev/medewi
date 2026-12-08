@@ -14,7 +14,10 @@ import (
 // before the brew's start, no more than NextHolds before it, and its batch
 // is open; else to the default if its batch is open; else to nothing. The
 // version is the recipe's version that was current at the brew's start. A
-// next that was used is cleared. It returns how the brew was linked ("" for
+// next that was used is cleared. When the brew's reported profile or setpoint
+// differ from the linked version and exactly one other open recipe fits them
+// (Suggest), that recipe is stored as the brew's suggestion; the brew is not
+// moved. It returns how the brew was linked ("" for
 // not at all).
 //
 // A brew is linked once: LinkBrew stores at, when the link is decided, in
@@ -33,9 +36,13 @@ func (s *Store) LinkBrew(ctx context.Context, brewID int64, at time.Time) (link 
 	defer func() { _ = tx.Rollback() }()
 	var started string
 	var ended, checked sql.NullString
-	var version sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT started_at, ended_at, link, recipe_version_id, link_checked_at
-		FROM brews WHERE id = ?`, brewID).Scan(&started, &ended, &link, &version, &checked)
+	var version, repProfile sql.NullInt64
+	var repSetpoint sql.NullFloat64
+	var rep Reported
+	err = tx.QueryRowContext(ctx, `SELECT started_at, ended_at, link, recipe_version_id, link_checked_at,
+		reported_label, reported_setpoint_c, reported_profile_id
+		FROM brews WHERE id = ?`, brewID).Scan(&started, &ended, &link, &version, &checked,
+		&rep.Label, &repSetpoint, &repProfile)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -52,8 +59,15 @@ func (s *Store) LinkBrew(ctx context.Context, brewID int64, at time.Time) (link 
 	if err != nil {
 		return "", err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE brews SET link = ?, recipe_version_id = ?, link_checked_at = ?
-		WHERE id = ?`, link, chosen, ts(at), brewID); err != nil {
+	rep.SetpointC, rep.ProfileID = nf(repSetpoint), ni(repProfile)
+	var suggested *int64
+	if chosen != nil {
+		if suggested, err = suggestFor(ctx, tx, rep, *chosen); err != nil {
+			return "", err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE brews SET link = ?, recipe_version_id = ?, link_checked_at = ?,
+		suggested_recipe_id = ? WHERE id = ?`, link, chosen, ts(at), suggested, brewID); err != nil {
 		return "", err
 	}
 	if err := tx.Commit(); err != nil {
@@ -104,6 +118,55 @@ func chooseLink(ctx context.Context, tx *sql.Tx, started string) (link string, v
 		}
 	}
 	return "", nil, nil
+}
+
+// suggestFor compares rep with the linked version. When it deviates, it
+// returns the one other recipe of an open batch whose current version fits
+// rep (see Suggest); else nil.
+func suggestFor(ctx context.Context, tx *sql.Tx, rep Reported, versionID int64) (*int64, error) {
+	linked, err := scanVersion(tx.QueryRowContext(ctx, versionSelect+` WHERE v.id = ?`, versionID))
+	if err != nil {
+		return nil, err
+	}
+	if !Compare(rep, linked).Any() {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT r.id, v.id FROM recipe_versions v
+		JOIN recipes r ON r.id = v.recipe_id
+		JOIN batches b ON b.id = r.batch_id
+		WHERE b.finished_at IS NULL
+		AND r.id <> (SELECT recipe_id FROM recipe_versions WHERE id = ?)
+		AND v.seq = (SELECT MAX(seq) FROM recipe_versions WHERE recipe_id = r.id)`, versionID)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []Recipe
+	var current []int64
+	for rows.Next() {
+		var c Recipe
+		var v int64
+		if err := rows.Scan(&c.ID, &v); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		candidates, current = append(candidates, c), append(current, v)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, v := range current {
+		if candidates[i].Current, err = scanVersion(tx.QueryRowContext(ctx, versionSelect+` WHERE v.id = ?`, v)); err != nil {
+			return nil, err
+		}
+	}
+	id, ok := Suggest(rep, candidates)
+	if !ok {
+		return nil, nil
+	}
+	return &id, nil
 }
 
 // openVersionAt returns the recipe's version current at started (stored
