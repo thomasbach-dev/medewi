@@ -71,9 +71,12 @@ type deviationJSON struct {
 
 // saysJSON is what the linked version says.
 type saysJSON struct {
-	ProfileName  string  `json:"profile_name"`
-	ProfileLabel string  `json:"profile_label"`
-	TemperatureC float64 `json:"temperature_c"`
+	ProfileID    *int64   `json:"profile_id"` // null for a version from before profiles
+	ProfileName  string   `json:"profile_name"`
+	ProfileLabel string   `json:"profile_label"`
+	TemperatureC float64  `json:"temperature_c"`
+	Dose         string   `json:"dose"` // "" when not given
+	DoseVolumeML *float64 `json:"dose_volume_ml"`
 }
 
 type suggestionJSON struct {
@@ -132,7 +135,7 @@ func (v *brewView) brew(b store.Brew) (brewJSON, error) {
 		d := store.Compare(b.Reported, ver)
 		out.Deviation = &deviationJSON{
 			matchJSON(d.Profile), matchJSON(d.Temperature),
-			saysJSON{ver.ProfileName, ver.ProfileLabel, ver.TemperatureC},
+			saysJSON{ver.ProfileID, ver.ProfileName, ver.ProfileLabel, ver.TemperatureC, ver.Dose, ver.DoseVolumeML},
 		}
 	}
 	if id := b.SuggestedRecipeID; id != nil {
@@ -322,15 +325,20 @@ func (a *api) moveBrew(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrNotFound) && strings.HasPrefix(err.Error(), "recipe_id:"):
 		writeErr(w, http.StatusNotFound, errors.New("recipe_id: no such recipe"))
 	case errors.Is(err, store.ErrConflict):
-		// MoveBrew refuses an open brew and a flush.
-		msg := "a flush belongs to no recipe"
-		if b, gerr := st.Brew(ctx, id); gerr == nil && b.EndedAt == nil {
-			msg = "the brew is still open"
-		}
-		writeErr(w, http.StatusConflict, errors.New(msg))
+		brewConflict(w, r, st, id)
 	default:
 		storeFail(w, "brew", "", err)
 	}
+}
+
+// brewConflict answers the ErrConflict of MoveBrew and SetBrewWeights,
+// which refuse an open brew and a flush.
+func brewConflict(w http.ResponseWriter, r *http.Request, st *store.Store, id int64) {
+	msg := "a flush belongs to no recipe"
+	if b, err := st.Brew(r.Context(), id); err == nil && b.EndedAt == nil {
+		msg = "the brew is still open"
+	}
+	writeErr(w, http.StatusConflict, errors.New(msg))
 }
 
 // brewWeights replaces a brew's grams in and out; a left-out or null
@@ -355,7 +363,12 @@ func (a *api) brewWeights(w http.ResponseWriter, r *http.Request) {
 		fieldErr(w, "grams_out_g", "want 1 to 200 or null")
 		return
 	}
-	if err := a.d.Store().SetBrewWeights(r.Context(), id, body.GramsInG, body.GramsOutG); err != nil {
+	err := a.d.Store().SetBrewWeights(r.Context(), id, body.GramsInG, body.GramsOutG)
+	if errors.Is(err, store.ErrConflict) {
+		brewConflict(w, r, a.d.Store(), id)
+		return
+	}
+	if err != nil {
 		storeFail(w, "brew", "", err)
 		return
 	}

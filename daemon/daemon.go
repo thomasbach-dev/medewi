@@ -186,6 +186,9 @@ type Daemon struct {
 	// releaseMu serialises each release store access with its state update
 	// (Release, Reclaim, Run's startup read), so the two never diverge.
 	releaseMu sync.Mutex
+	// lastBrewMu serialises refreshLastBrew's read and set, so an older
+	// read never overwrites a newer one.
+	lastBrewMu sync.Mutex
 
 	// readLabels are the trimmed slot labels of the last machine read and
 	// readProfiles their profile ids; haveRead says there is one. selected
@@ -728,16 +731,19 @@ func (d *Daemon) water(w brew.WaterDraw) {
 	slog.Debug("water draw", "volume_ml", w.VolumeML, "duration", w.Duration)
 }
 
+// refreshLastBrew sets the status's last brew to the newest closed brew.
 func (d *Daemon) refreshLastBrew(ctx context.Context) {
+	d.lastBrewMu.Lock()
+	defer d.lastBrewMu.Unlock()
 	sctx, cancel := storeCtx(ctx)
 	defer cancel()
-	bs, err := d.cfg.Store.Brews(sctx, 1)
+	b, err := d.cfg.Store.LastClosedBrew(sctx)
 	if err != nil {
 		slog.Error("loading last brew", "err", err)
 		return
 	}
-	if len(bs) == 1 {
-		d.update(func(s *Status) { s.LastBrew = &bs[0] })
+	if b != nil {
+		d.update(func(s *Status) { s.LastBrew = b })
 	}
 }
 

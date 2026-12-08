@@ -128,6 +128,30 @@ func TestAPIBrewJSON(t *testing.T) {
 	}
 }
 
+// The deviation says the version's profile id, dose and dose volume.
+func TestAPIBrewSaysDoseAndProfileID(t *testing.T) {
+	t.Parallel()
+	e := newBrewEnv(t)
+	wantCode(t, invDo(t, e.h, "PUT", "/api/choice/default", `{"recipe_id":1}`), 200, "")
+	at := brewEnvStart.Add(10 * time.Minute)
+	plain := e.brew(t, at, brew.Shot, store.Reported{})
+	wantCode(t, invDo(t, e.h, "POST", "/api/recipes/1/versions",
+		`{"temperature_c":92,"grind":"2.4","target_out_g":45,"dose":"Dbl Espresso","dose_volume_ml":62,"profile_id":3}`), 200, "")
+	dosed := e.brew(t, at.Add(time.Minute), brew.Shot, store.Reported{})
+
+	says := obj(obj(brewByID(t, e.h, plain)["deviation"])["says"])
+	if says["profile_id"] != float64(1) || says["dose"] != "" || says["dose_volume_ml"] != nil || len(says) != 6 {
+		t.Errorf("without a dose: %v", says)
+	}
+	if _, ok := says["dose_volume_ml"]; !ok {
+		t.Errorf("dose_volume_ml left out: %v", says)
+	}
+	says = obj(obj(brewByID(t, e.h, dosed)["deviation"])["says"])
+	if says["profile_id"] != float64(3) || says["dose"] != "Dbl Espresso" || says["dose_volume_ml"] != float64(62) {
+		t.Errorf("with a dose: %v", says)
+	}
+}
+
 func TestAPIBrewByID(t *testing.T) {
 	t.Parallel()
 	e := newBrewEnv(t)
@@ -197,6 +221,22 @@ func TestAPIStatusLastBrewFollowsChanges(t *testing.T) {
 	wantCode(t, invDo(t, e.h, "POST", path+"/note", `{"text":"sour"}`), 200, "")
 	if l := last(); l["notes"] != "sour" {
 		t.Errorf("after note: %v", l)
+	}
+}
+
+// A change while a brew is open leaves the last brew at the closed one.
+func TestAPIStatusLastBrewSkipsOpenBrew(t *testing.T) {
+	t.Parallel()
+	e := newBrewEnv(t)
+	prev := e.brew(t, brewEnvStart.Add(10*time.Minute), brew.Shot, store.Reported{})
+	e.d.refreshLastBrew(context.Background())
+	if _, err := e.st.BeginBrew(context.Background(), brewEnvStart.Add(20*time.Minute), store.Reported{}); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, invDo(t, e.h, "POST", "/api/brews/"+itoa(prev)+"/note", `{"text":"sour"}`), 200, "")
+	l := obj(decode[map[string]any](t, apiDo(t, e.h, "GET", "/api/status", ""))["last_brew"])
+	if l["id"] != float64(prev) || l["notes"] != "sour" {
+		t.Errorf("last_brew = %v, want brew %d with the note", l, prev)
 	}
 }
 
@@ -335,6 +375,14 @@ func TestAPIBrewWeights(t *testing.T) {
 		wantCode(t, put(body), 400, field)
 	}
 	wantCode(t, invDo(t, e.h, "PUT", "/api/brews/9999/weights", `{"grams_in_g":18}`), 404, "no such brew")
+
+	flush := e.brew(t, brewEnvStart.Add(20*time.Minute), brew.Flush, store.Reported{})
+	open, err := e.st.BeginBrew(context.Background(), brewEnvStart.Add(30*time.Minute), store.Reported{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, invDo(t, e.h, "PUT", "/api/brews/"+itoa(flush)+"/weights", `{"grams_in_g":18}`), 409, "a flush belongs to no recipe")
+	wantCode(t, invDo(t, e.h, "PUT", "/api/brews/"+itoa(open)+"/weights", `{"grams_in_g":18}`), 409, "the brew is still open")
 }
 
 func TestAPIBrewDropSuggestion(t *testing.T) {
