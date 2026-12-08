@@ -255,3 +255,65 @@ func TestLinkErrorKeepsSummary(t *testing.T) {
 		t.Errorf("the link error is not logged:\n%s", out)
 	}
 }
+
+// A shot cut by a lost connection is stored truncated-lost and linked, as
+// it looked like a shot: finish links by the run's normal kind.
+func TestTruncatedShotLinked(t *testing.T) {
+	t.Parallel()
+	st := openStore(t)
+	id := addRecipe(t, st)
+	if err := st.SetDefault(t.Context(), &id); err != nil {
+		t.Fatal(err)
+	}
+	var pump [][]byte
+	for i := range 20 {
+		pump = append(pump, line('*', "PID", 93, 93, 9, 9, 120, float64(i+1)))
+	}
+	s := startSim(t, simConfig(pump))
+	d, _ := runDaemon(t, daemonConfig(s.Addr().String(), st), func(tn *tuning) { tn.now = func() time.Time { return linkClock } })
+	waitFor(t, "brew open", func() bool { return d.Status().BrewOpen })
+	if err := s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	// finish refreshes the last brew after the link.
+	waitFor(t, "truncated brew closed", func() bool { return d.Status().LastBrew != nil })
+	bs := brews(t, st)
+	if len(bs) != 1 {
+		t.Fatalf("brews = %+v, want one", bs)
+	}
+	b := bs[0]
+	if b.Kind != string(brew.TruncatedLost) || b.Link != "default" || b.RecipeID == nil || *b.RecipeID != id {
+		t.Errorf("brew %+v, want truncated-lost linked to recipe %d by default", b, id)
+	}
+}
+
+// maskSetpoint masks the setpoint field of a line of testSpec.
+func maskSetpoint(l []byte) []byte {
+	out := append([]byte(nil), l...)
+	copy(out[15:21], "??????")
+	return out
+}
+
+// A setpoint masked at pump start is stored as unknown, the label still
+// stored; the deviation's temperature is then unknown.
+func TestMaskedSetpointAtPumpStart(t *testing.T) {
+	t.Parallel()
+	st := openStore(t)
+	id := addRecipe(t, st)
+	if err := st.SetDefault(t.Context(), &id); err != nil {
+		t.Fatal(err)
+	}
+	lines := labelledShot("TEST A", 9)
+	for i := 4; i < len(lines); i++ {
+		lines[i] = maskSetpoint(lines[i])
+	}
+	b := runLabelled(t, st, lines)
+	if b.Reported.SetpointC != nil || b.Reported.Label != "TEST A" || b.Link != "default" {
+		t.Fatalf("brew %+v, want TEST A without a setpoint, linked by default", b)
+	}
+	h := NewHandler(New(daemonConfig("127.0.0.1:1", st)), nil)
+	dev := obj(decode[map[string]any](t, apiDo(t, h, "GET", "/api/brews/"+itoa(b.ID), ""))["deviation"])
+	if dev["temperature"] != "unknown" {
+		t.Errorf("deviation = %v, want temperature unknown", dev)
+	}
+}
