@@ -145,6 +145,109 @@ func TestPortionBatch(t *testing.T) {
 	}
 }
 
+func TestDosesLeftCountsLinkedShots(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	cid := addTestCoffee(t, s, "medium roast A")
+	portionedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	newBatch := func(doses, correction int) (batchID, recipeID int64) {
+		t.Helper()
+		id, err := s.AddBatch(ctx, cid, "2026-11-20")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := choiceRecipe(t, s, id) // created at 08:00
+		if err := s.PortionBatch(ctx, id, Portion{18, "18 g", doses, "2026-12-01"}, portionedAt); err != nil {
+			t.Fatal(err)
+		}
+		b, err := s.Batch(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Correction = correction
+		if err := s.UpdateBatch(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		return id, r
+	}
+	a, ra := newBatch(10, -1)
+	other, rOther := newBatch(5, 0)
+	if err := s.SetDefault(ctx, &ra); err != nil {
+		t.Fatal(err)
+	}
+	// wantLeft checks the batch through every path that returns one.
+	wantLeft := func(id int64, linked, left int) {
+		t.Helper()
+		b, err := s.Batch(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.ShotsLinked != linked || b.DosesLeft() == nil || *b.DosesLeft() != left {
+			t.Errorf("Batch(%d): ShotsLinked %d, DosesLeft %v; want %d, %d", id, b.ShotsLinked, b.DosesLeft(), linked, left)
+		}
+		if b.FinishedAt != nil {
+			t.Errorf("Batch(%d) finished", id)
+		}
+		all, err := s.Batches(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range all {
+			if x.ID == id && (x.ShotsLinked != linked || *x.DosesLeft() != left) {
+				t.Errorf("Batches: batch %d ShotsLinked %d, DosesLeft %d; want %d, %d",
+					id, x.ShotsLinked, *x.DosesLeft(), linked, left)
+			}
+		}
+	}
+
+	for _, start := range []time.Time{portionedAt.Add(-30 * time.Minute), portionedAt.Add(-time.Second)} {
+		link(t, s, shotAt(t, s, start), "default")
+	}
+	var after []int64
+	for i := range 3 {
+		id := shotAt(t, s, portionedAt.Add(time.Duration(i)*time.Minute))
+		link(t, s, id, "default")
+		after = append(after, id)
+	}
+	wantLeft(a, 3, 6)
+	wantLeft(other, 0, 5)
+	if r, err := s.Recipe(ctx, ra); err != nil || r.DosesLeft == nil || *r.DosesLeft != 6 {
+		t.Errorf("Recipe DosesLeft = %v, %v; want 6", r.DosesLeft, err)
+	}
+
+	if err := s.MoveBrew(ctx, after[0], &rOther); err != nil {
+		t.Fatal(err)
+	}
+	wantLeft(a, 2, 7)
+	wantLeft(other, 1, 4)
+
+	for i := range 12 {
+		link(t, s, shotAt(t, s, portionedAt.Add(time.Hour+time.Duration(i)*time.Minute)), "default")
+	}
+	wantLeft(a, 14, -5)
+}
+
+func TestShotsLinkedBeforePortioning(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	id, err := s.AddBatch(ctx, addTestCoffee(t, s, "dark roast B"), "2026-11-20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := choiceRecipe(t, s, id)
+	if err := s.SetDefault(ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	link(t, s, shotAt(t, s, time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)), "default")
+	b, err := s.Batch(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.ShotsLinked != 0 || b.DosesLeft() != nil {
+		t.Errorf("ShotsLinked %d, DosesLeft %v; want 0, nil", b.ShotsLinked, b.DosesLeft())
+	}
+}
+
 func TestFinishAndReopen(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTemp(t)

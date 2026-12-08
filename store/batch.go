@@ -21,15 +21,19 @@ type Batch struct {
 	PortionedAt *time.Time
 	Correction  int
 	FinishedAt  *time.Time // read only
+	// ShotsLinked counts the brews linked to a version of a recipe of this
+	// batch that started at or after PortionedAt, whatever their kind; 0
+	// while not portioned. Read only.
+	ShotsLinked int
 }
 
-// DosesLeft is DosesFrozen + Correction; nil until the batch is portioned.
-// (Slice 3 subtracts the shots linked after PortionedAt.)
+// DosesLeft is DosesFrozen - ShotsLinked + Correction; nil until the batch
+// is portioned. It can go below zero.
 func (b Batch) DosesLeft() *int {
 	if b.DosesFrozen == nil {
 		return nil
 	}
-	n := *b.DosesFrozen + b.Correction
+	n := *b.DosesFrozen - b.ShotsLinked + b.Correction
 	return &n
 }
 
@@ -52,8 +56,15 @@ func (s *Store) AddBatch(ctx context.Context, coffeeID int64, openedOn Date) (in
 	return res.LastInsertId()
 }
 
+// batchSelect is the one select of a batch. Both started_at and
+// portioned_at are fixed-width ts() text, so they compare as text; a NULL
+// portioned_at counts nothing.
 const batchSelect = `SELECT b.id, b.coffee_id, c.name, b.opened_on, b.grams_in, b.basket,
-	b.doses_frozen, b.frozen_on, b.portioned_at, b.correction, b.finished_at
+	b.doses_frozen, b.frozen_on, b.portioned_at, b.correction, b.finished_at,
+	(SELECT COUNT(*) FROM brews w
+		JOIN recipe_versions v ON v.id = w.recipe_version_id
+		JOIN recipes r ON r.id = v.recipe_id
+		WHERE r.batch_id = b.id AND w.started_at >= b.portioned_at)
 	FROM batches b JOIN coffees c ON c.id = b.coffee_id`
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -65,7 +76,7 @@ func scanBatch(r rowScanner) (Batch, error) {
 	var doses sql.NullInt64
 	var frozen, portioned, finished sql.NullString
 	if err := r.Scan(&b.ID, &b.CoffeeID, &b.CoffeeName, &opened, &grams, &b.Basket,
-		&doses, &frozen, &portioned, &b.Correction, &finished); err != nil {
+		&doses, &frozen, &portioned, &b.Correction, &finished, &b.ShotsLinked); err != nil {
 		return Batch{}, err
 	}
 	b.OpenedOn = Date(opened)
