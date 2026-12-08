@@ -128,13 +128,17 @@ detail.
      (see [deployment.md](../deployment.md)). Brews from before have no
      reported values and no link, show no deviation and can be moved by
      hand.
-   - Known limit: a shot cut by a lost connection becomes two brews, and
-     both are linked: two doses count, and with a next set the first
-     half takes it and the second goes to the default. After a daemon
-     restart mid-shot the first half stays unlinked (a crash closed it)
-     and the second is linked. Joining the halves is a design call for
-     later; until then the barista unlinks one with `medewictl brew move
-     ID --none`.
+   - A pump run found running at the start of a session is waited out
+     and not recorded (2026-12-08). Before, a shot cut by a lost
+     connection became two brews, both linked: two doses counted, and
+     with a next set the halves could go to different recipes. Now the
+     shot is at most one brew, its first part, with a truncated kind.
+     The cost: that brew's duration and volume are too low; after a
+     daemon restart mid-shot the first part is not linked (a crash or
+     shutdown closed it) and the barista links it by hand; a shot
+     running when medewid starts fresh leaves no brew and counts no
+     dose. The metrics skip the rest of the run too, so they agree with
+     the database.
 
 ## Consequences
 

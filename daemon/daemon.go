@@ -247,6 +247,8 @@ func New(cfg Config) *Daemon {
 	if cfg.Watch == (watch.Config{}) {
 		cfg.Watch = watch.DefaultConfig()
 	}
+	rec := brew.NewRecorder(cfg.Brew)
+	rec.NewSession()
 	return &Daemon{
 		cfg:        cfg,
 		tn:         defaultTuning(),
@@ -255,7 +257,7 @@ func New(cfg Config) *Daemon {
 		wake:       make(chan struct{}, 1),
 		workerDone: make(chan struct{}),
 		det:        watch.NewDetector(cfg.Watch),
-		rec:        brew.NewRecorder(cfg.Brew),
+		rec:        rec,
 		met:        newMetrics(cfg.Registry),
 		down:       outage{every: downReminder},
 	}
@@ -603,6 +605,7 @@ func (d *Daemon) disconnected(ctx context.Context, conn *leva.Conn, cut brew.Kin
 	if sum := d.rec.Abort(cut); sum != nil {
 		d.finish(ctx, *sum)
 	}
+	d.rec.NewSession() // a pump run found running at the next connect is waited out
 	d.det = watch.NewDetector(d.cfg.Watch)
 	d.update(func(s *Status) {
 		*s = Status{
@@ -641,6 +644,11 @@ func (d *Daemon) handle(ctx context.Context, raw []byte) {
 	smp := brew.SampleFrom(rec, payload, time.Now())
 	res := d.rec.Feed(smp)
 	sel := selectedLabel(rec)
+	if res.Waiting {
+		// It began before this session: its first part is a truncated brew
+		// or was never seen. A second brew would count a second dose.
+		slog.Info("the pump is running at the session's start; this run is not recorded")
+	}
 	// With both set, Closed is the previous brew and Points the new one's.
 	if res.Closed != nil {
 		d.finish(ctx, *res.Closed)

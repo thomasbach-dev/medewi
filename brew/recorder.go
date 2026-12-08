@@ -101,10 +101,11 @@ type WaterDraw struct {
 
 // Result is what one Feed call produced.
 type Result struct {
-	Opened bool       // a brew opened on this sample
-	Points []Sample   // pumping samples belonging to a brew
-	Closed *Summary   // a brew closed on this sample
-	Water  *WaterDraw // a wand draw closed on this sample
+	Opened  bool       // a brew opened on this sample
+	Waiting bool       // a pump run found running at a session's start is waited out from this sample on
+	Points  []Sample   // pumping samples belonging to a brew
+	Closed  *Summary   // a brew closed on this sample
+	Water   *WaterDraw // a wand draw closed on this sample
 }
 
 // Recorder is the state machine. It is not safe for concurrent use.
@@ -118,6 +119,9 @@ type Recorder struct {
 	// readable; 0 until then. A machine setting (Impulses/l), so it
 	// survives Abort.
 	mlPerTick float64
+	// fresh is set by NewSession until the first sample; waiting while a
+	// pump run that this first sample found running goes on.
+	fresh, waiting bool
 }
 
 type brewState struct {
@@ -153,14 +157,29 @@ func (r *Recorder) Clone() *Recorder {
 	return &c
 }
 
+// NewSession says that the next sample is the first of a new machine
+// session. A pump run found running there began before the session did:
+// it is waited out, and neither a brew nor a wand draw comes of it. The
+// run after it is recorded as usual.
+func (r *Recorder) NewSession() { r.fresh, r.waiting = true, false }
+
 // Feed advances the state machine by one sample. A masked Volume is
 // derived from Ticks once a ratio is known; Points carry the derived value.
 func (r *Recorder) Feed(s Sample) Result {
 	s = r.fillVolume(s)
 	var res Result
-	if s.Pumping {
+	if r.fresh {
+		r.fresh = false
+		r.waiting, res.Waiting = s.Pumping, s.Pumping
+	}
+	switch {
+	case r.waiting && s.Pumping:
+		// Nothing of the run is kept. The counter is still followed (prev,
+		// below), so the run's coast is measured from its end.
+	case s.Pumping:
 		r.feedPumping(s, &res)
-	} else {
+	default:
+		r.waiting = false
 		r.feedIdle(s, &res)
 	}
 	if s.Volume != nil {
@@ -295,8 +314,10 @@ func (r *Recorder) closeBrew(k Kind) *Summary {
 // Abort ends the episode after a disconnect. A brew still pumping closes as
 // cut (a truncated kind naming the cause), a coasting one with its normal kind; nil if none was open. An
 // open wand draw is dropped and the remembered Volume is forgotten, so water
-// drawn while disconnected never shows up as a draw.
+// drawn while disconnected never shows up as a draw. A wait begun by
+// NewSession ends too.
 func (r *Recorder) Abort(cut Kind) *Summary {
+	r.fresh, r.waiting = false, false
 	r.draw = drawState{}
 	r.prev = nil
 	if !r.brew.open {

@@ -407,3 +407,76 @@ func TestClone(t *testing.T) {
 		t.Errorf("closed = %+v, want one 9 ml brew", h.closed)
 	}
 }
+
+func TestNewSessionWaitsOutRunningPump(t *testing.T) {
+	pump := Sample{Pumping: true, PressureSP: f(9), Pressure: f(9), Volume: f(20)}
+	t.Run("a pump running in the first sample is not recorded", func(t *testing.T) {
+		h := newHarness(t)
+		h.r.NewSession()
+		res := h.r.Feed(Sample{At: h.now, Pumping: true, PressureSP: f(9), Volume: f(20)})
+		if !res.Waiting || res.Opened || len(res.Points) != 0 {
+			t.Fatalf("first sample = %+v, want Waiting only", res)
+		}
+		h.now = h.now.Add(step)
+		h.repeat(10, pump)
+		if h.r.Open() {
+			t.Error("a brew is open during the wait")
+		}
+		// The coast adds 2 ml: no brew, and too little for a draw.
+		h.feed(Sample{Volume: f(21)})
+		h.feed(Sample{Volume: f(22)})
+		h.idle(4*time.Second, f(22))
+		if h.opened != 0 || len(h.points) != 0 || len(h.closed) != 0 {
+			t.Fatalf("opened %d, points %d, closed %d, want nothing", h.opened, len(h.points), len(h.closed))
+		}
+		h.wantNoWater()
+		if s := h.r.Abort(TruncatedLost); s != nil {
+			t.Fatalf("Abort = %+v, want nil", s)
+		}
+	})
+	t.Run("the next run is recorded", func(t *testing.T) {
+		h := newHarness(t)
+		h.r.NewSession()
+		h.repeat(8, pump)
+		h.idle(time.Second, f(20))
+		h.repeat(8, Sample{Pumping: true, PressureSP: f(9), Volume: f(5)})
+		h.idle(4*time.Second, f(5))
+		if h.opened != 1 || len(h.closed) != 1 || h.closed[0].Kind != Shot || len(h.points) != 8 {
+			t.Fatalf("opened %d, closed %+v, points %d, want one shot of 8 points", h.opened, h.closed, len(h.points))
+		}
+	})
+	t.Run("an idle first sample ends the question", func(t *testing.T) {
+		h := newHarness(t)
+		h.r.NewSession()
+		h.feed(Sample{Volume: f(0)})
+		h.repeat(8, pump)
+		if h.opened != 1 || len(h.points) != 8 {
+			t.Fatalf("opened %d, points %d, want 1 and 8", h.opened, len(h.points))
+		}
+	})
+	t.Run("only the first waited sample says so", func(t *testing.T) {
+		r := NewRecorder(DefaultConfig())
+		r.NewSession()
+		r.Feed(Sample{At: t0, Pumping: true})
+		if res := r.Feed(Sample{At: t0.Add(step), Pumping: true}); res.Waiting {
+			t.Error("second sample says Waiting")
+		}
+	})
+	t.Run("without NewSession a first pumping sample opens a brew", func(t *testing.T) {
+		h := newHarness(t)
+		h.feed(pump)
+		if h.opened != 1 {
+			t.Fatalf("opened %d, want 1", h.opened)
+		}
+	})
+	t.Run("Abort ends a wait", func(t *testing.T) {
+		h := newHarness(t)
+		h.r.NewSession()
+		h.repeat(4, pump)
+		h.r.Abort(TruncatedLost)
+		h.repeat(4, pump)
+		if h.opened != 1 {
+			t.Fatalf("opened %d, want 1: only NewSession arms the wait", h.opened)
+		}
+	})
+}

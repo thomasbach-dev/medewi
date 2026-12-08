@@ -20,8 +20,12 @@ func coldLines(n int) [][]byte { return repeat(n, line('-', "CLD", 21.4, 0, 0, -
 // oddLines carry a mode field the daemon does not know.
 func oddLines(n int) [][]byte { return repeat(n, line('-', "XYZ", 93, 93, 0, -1, 0, 0)) }
 
-// pumpLines keeps a brew open: the pump marker is on in every line.
-func pumpLines(n int) [][]byte { return repeat(n, line('*', "PID", 93, 93, 9, 9, 120, 10)) }
+// pumpLines keeps a brew open: one idle line, then n with the pump marker
+// on. Without the idle line the pump would be found running at
+// the session's start and waited out.
+func pumpLines(n int) [][]byte {
+	return append(idleLines(1), repeat(n, line('*', "PID", 93, 93, 9, 9, 120, 10))...)
+}
 
 // powerSim is a sim whose MCe switches to an eco stream and MCa back to an
 // active one.

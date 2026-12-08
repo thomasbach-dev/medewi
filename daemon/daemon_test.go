@@ -212,7 +212,7 @@ func TestReadyDropsInStandby(t *testing.T) {
 
 func TestDisconnectMidShotTruncatedLost(t *testing.T) {
 	t.Parallel()
-	var pump [][]byte
+	pump := idleLines(1) // a pump found running at the start would be waited out
 	for i := range 20 {
 		pump = append(pump, line('*', "PID", 93, 93, 9, 9, 120, float64(i+1)))
 	}
@@ -246,7 +246,7 @@ func TestDisconnectMidShotTruncatedLost(t *testing.T) {
 
 func TestShutdownMidShotTruncatedShutdown(t *testing.T) {
 	t.Parallel()
-	var pump [][]byte
+	pump := idleLines(1) // a pump found running at the start would be waited out
 	for i := range 20 {
 		pump = append(pump, line('*', "PID", 93, 93, 9, 9, 120, float64(i+1)))
 	}
@@ -294,12 +294,34 @@ func TestDanglingClosedAtStartup(t *testing.T) {
 	})
 }
 
+// A pump found running when the session starts began before it: that run
+// is waited out and leaves no brew, so a shot cut by a reconnect is never
+// two brews. The shot after it is recorded as usual.
+func TestPumpRunningAtConnectNotRecorded(t *testing.T) {
+	t.Parallel()
+	// The run already going: 5 bar, to tell it from the shot's 9.
+	lines := repeat(12, line('*', "PID", 93, 93, 5, 5, 120, 50))
+	lines = append(lines, repeat(20, line('-', "PID", 93, 93, 1, -1, 0, 51))...)
+	lines = append(lines, shotLines(9)...)
+	s := startSim(t, simConfig(lines))
+	st := openStore(t)
+	d, _ := runDaemon(t, daemonConfig(s.Addr().String(), st))
+	waitFor(t, "a brew closed", func() bool { return d.Status().LastBrew != nil })
+	bs := brews(t, st)
+	if len(bs) != 1 {
+		t.Fatalf("brews = %+v, want only the shot after the wait", bs)
+	}
+	if b := bs[0]; b.Kind != string(brew.Shot) || b.PeakBar != 9 {
+		t.Errorf("brew %+v, want the 9 bar shot", b)
+	}
+}
+
 // TestStalledStreamReconnects: another client's "MC " stops the global
 // stream while TCP stays healthy. The daemon must notice the silence,
 // store the open brew as truncated and reconnect.
 func TestStalledStreamReconnects(t *testing.T) {
 	t.Parallel()
-	var pump [][]byte
+	pump := idleLines(1) // a pump found running at the start would be waited out
 	for i := range 20 {
 		pump = append(pump, line('*', "PID", 93, 93, 9, 9, 120, float64(i+1)))
 	}
