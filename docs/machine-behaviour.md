@@ -69,6 +69,16 @@ capture that teaches something new, and mark hypotheses as such.
   pulses of the warm-up program. `brew` classifies by it.
 - `Selected profile` names the profile (e.g. `SOAK 1.0b`); the dose buttons
   (`[1] DBL ESPR`, `[2] ESPRESSO` in the menu) do not show in the reports.
+- A long press on the encoder during pre-infusion skips to the shot
+  segment (`SKIP`, manual p. 130; the barista's encoder setup does not
+  apply during a shot). The machine then sends an unsolicited line
+  **`[NEXT]`** in the stream, in report mode too (not a report, not a
+  reply). Seen once, 2026-12-08: the `MC@` frames showed `key=9` (encoder
+  held) 0.3 s before `[NEXT]`, and the next report had `Pressure SP` at
+  the first shot point instead of the pre-infusion value; the pump kept
+  running. None of the 118 other shots in the raw logs since 2026-11-01,
+  whose pre-infusion ended on its own, has a `[NEXT]`: it marks the
+  skip, not every change from pre-infusion to shot.
 
 ## Pressure band
 
