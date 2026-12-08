@@ -39,7 +39,7 @@ flowchart LR
     phones --> ui
     phones --> api
     prom -->|scrape| met
-    db -->|"text export"| llm
+    db -->|"JSON export"| llm
     bq -.-> api
 ```
 
@@ -69,7 +69,10 @@ flowchart LR
   **brewhost**; phones are thin clients.
 - **Database** — SQLite. Shots are events with identity (timestamp, coffee,
   drink, recipe version, curves, optional verdict); recipes carry their
-  edit history. Exports to LLM-friendly text.
+  edit history. `medewictl export` (`GET /api/export`) writes coffees,
+  batches, recipes with every version, the shots linked to them and their
+  profiles as one JSON document for an agent
+  ([decision 0010](decisions/0010-recipe-data-model.md)).
 - **Raw traffic log** — the daemon also keeps the last days of machine
   traffic as gzip JSON-lines files (`rawlog/`), minus license-key replies.
   `levalog events` turns them (and levacap captures) back into readable
@@ -355,7 +358,8 @@ machine.
    recipes and the inventory are stored (slice 1 of
    [decision 0010](decisions/0010-recipe-data-model.md)); profiles and
    machine reads exist (slice 2); shots are linked to recipes (slice 3);
-   the export, the panel for it and recipe execution are still to come.
+   the export exists (slice 4); the panel for recipes and recipe
+   execution are still to come.
 4. Web UI: guided mode and barista mode.
 5. Extensions: hot-water dosing, steam guidance, settings push (write
    paths: [decision 0007](decisions/0007-settings-write-mechanisms.md)),

@@ -24,8 +24,9 @@ and the NixOS module `nix/module.nix`; the store holds the inventory
 reads (`medewictl machine`, `profile`: the library holds what the machine
 held, nothing is written to it) and a profile on each recipe version;
 shots are linked to recipes (the default or the next one;
-`medewictl brews`); the export, the panel for it and recipe execution are
-still to come.
+`medewictl brews`); `medewictl export` writes recipes, versions, shots
+and profiles as one JSON document; the panel for recipes and recipe
+execution are still to come.
 Start with
 [docs/architecture.md](docs/architecture.md); decisions live in
 [docs/decisions/](docs/decisions/), plans in `docs/superpowers/plans/`,

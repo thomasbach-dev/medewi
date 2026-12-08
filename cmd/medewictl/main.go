@@ -117,6 +117,12 @@ func usage(w io.Writer) {
   brew drop-suggestion ID    a shot links once, when it ends; only brew move
                              changes it later
 
+  export [--coffee ID | --batch ID | --recipe ID] [--since T] [--until T]
+         [--curve] [--output FILE]
+                             coffees, recipes with every version, their shots
+                             and profiles as one JSON document, for an agent;
+                             --since/--until limit the shots
+
   machine read               read the machine's profiles and doses now
   machine show               the last read; STALE when the machine has moved on
   machine history [--limit N]
