@@ -258,7 +258,7 @@ func TestAPIBrewUnknownVolume(t *testing.T) {
 	d, h, _ := apiSetup(t, simConfig(idleLines(20)))
 	ctx := context.Background()
 	at := time.Date(2026, 11, 20, 5, 24, 16, 0, time.UTC)
-	id, err := d.Store().BeginBrew(ctx, at)
+	id, err := d.Store().BeginBrew(ctx, at, store.Reported{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func seedBrews(t *testing.T, d *Daemon) {
 	start := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
 	for i := range 2 {
 		at := start.Add(time.Duration(i) * time.Hour)
-		id, err := st.BeginBrew(ctx, at)
+		id, err := st.BeginBrew(ctx, at, store.Reported{})
 		if err != nil {
 			t.Fatal(err)
 		}

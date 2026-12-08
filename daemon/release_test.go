@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/thomasbach-dev/medewi/brew"
+	"github.com/thomasbach-dev/medewi/store"
 )
 
 // acceptCounter listens on a free local port and counts (then closes) every
@@ -212,7 +213,7 @@ func TestReleaseRefusals(t *testing.T) {
 		t.Errorf("Mark while released = %v, want ErrReleased", err)
 	}
 	// A brew note only touches the database: allowed while released.
-	id, err := d.Store().BeginBrew(reqCtx(t), time.Now())
+	id, err := d.Store().BeginBrew(reqCtx(t), time.Now(), store.Reported{})
 	if err != nil {
 		t.Fatal(err)
 	}

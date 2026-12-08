@@ -674,7 +674,7 @@ func (d *Daemon) handle(ctx context.Context, raw []byte) {
 func (d *Daemon) begin(ctx context.Context, at time.Time) {
 	sctx, cancel := storeCtx(ctx)
 	defer cancel()
-	id, err := d.cfg.Store.BeginBrew(sctx, at)
+	id, err := d.cfg.Store.BeginBrew(sctx, at, store.Reported{})
 	if err != nil {
 		slog.Error("storing new brew; it goes unrecorded", "err", err)
 		id = 0

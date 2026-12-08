@@ -22,10 +22,10 @@ func userVersion(t *testing.T, db *sql.DB) int {
 	return v
 }
 
-func TestOpenFreshIsVersion2(t *testing.T) {
+func TestOpenFreshIsVersion3(t *testing.T) {
 	s, path := openTemp(t)
-	if v := userVersion(t, s.db); v != 2 {
-		t.Fatalf("user_version = %d, want 2", v)
+	if v := userVersion(t, s.db); v != 3 {
+		t.Fatalf("user_version = %d, want 3", v)
 	}
 	for _, name := range []string{
 		"brews", "brew_points", "machine_release", "apply",
@@ -49,8 +49,8 @@ func TestOpenFreshIsVersion2(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s2.Close() }()
-	if v := userVersion(t, s2.db); v != 2 {
-		t.Fatalf("user_version after reopen = %d, want 2", v)
+	if v := userVersion(t, s2.db); v != 3 {
+		t.Fatalf("user_version after reopen = %d, want 3", v)
 	}
 }
 
@@ -130,7 +130,7 @@ func TestOpenRefusesUnknownVersion(t *testing.T) {
 		_ = s2.Close()
 		t.Fatal("Open accepted user_version 7")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 7 (want 2)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 7 (want 3)") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -150,7 +150,7 @@ func TestOpenRefusesForeignTables(t *testing.T) {
 		_ = s.Close()
 		t.Fatal("Open accepted a foreign database")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 0 (want 2)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 0 (want 3)") {
 		t.Errorf("err = %v", err)
 	}
 	db, err = sql.Open("sqlite", "file:"+path)
@@ -392,8 +392,8 @@ func TestOpenUpgradesV1(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	if v := userVersion(t, s.db); v != 2 {
-		t.Fatalf("user_version = %d, want 2", v)
+	if v := userVersion(t, s.db); v != 3 {
+		t.Fatalf("user_version = %d, want 3", v)
 	}
 	var grind string
 	var profile sql.NullInt64
@@ -417,16 +417,86 @@ func TestOpenRefusesNewer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 3`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version = 4`); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
 	s, err := Open(path)
 	if err == nil {
 		_ = s.Close()
-		t.Fatal("Open accepted user_version 3")
+		t.Fatal("Open accepted user_version 4")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 3 (want 2)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 4 (want 3)") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// v2File builds a database as version 2 of the schema wrote it, with a
+// brew.
+func v2File(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "v2.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		schema,
+		schemaV2,
+		`PRAGMA user_version = 2`,
+		`INSERT INTO brews (id, started_at, notes) VALUES (1, '2026-01-01T08:00:00.000000000Z', 'old')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestOpenUpgradesV2(t *testing.T) {
+	s, err := Open(v2File(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if v := userVersion(t, s.db); v != 3 {
+		t.Fatalf("user_version = %d, want 3", v)
+	}
+	b, err := s.Brew(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Notes != "old" || b.Link != "" || b.VersionID != nil || b.Reported != (Reported{}) || b.GramsInG != nil {
+		t.Errorf("brew = %+v", b)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM choice WHERE id = 1 AND default_recipe_id IS NULL
+		AND next_recipe_id IS NULL AND next_set_at IS NULL`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("choice rows = %d, %v; want 1", n, err)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM choice`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("choice has %d rows, %v; want 1", n, err)
+	}
+}
+
+func TestOpenUpgradesV1ToV3(t *testing.T) {
+	s, err := Open(v1File(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if v := userVersion(t, s.db); v != 3 {
+		t.Fatalf("user_version = %d, want 3", v)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM choice`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("choice has %d rows, %v; want 1", n, err)
+	}
+	if _, err := s.db.Exec(`SELECT recipe_version_id, link, reported_label, reported_setpoint_c,
+		reported_profile_id, grams_in_g, grams_out_g, suggested_recipe_id FROM brews`); err != nil {
+		t.Error(err)
 	}
 }
