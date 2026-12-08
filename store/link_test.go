@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -44,15 +45,44 @@ func shotAt(t *testing.T, s *Store, start time.Time) int64 {
 	return closedBrew(t, s, start, brew.Shot)
 }
 
-// link links brew id and checks the returned link.
+// linkedAt is when the tests decide links; it plays no part in the rule.
+var linkedAt = time.Date(2026, 12, 1, 23, 0, 0, 0, time.UTC)
+
+// link links brew id at linkedAt and checks the returned link.
 func link(t *testing.T, s *Store, id int64, want string) {
 	t.Helper()
-	got, err := s.LinkBrew(context.Background(), id)
+	linkAt(t, s, id, linkedAt, want)
+}
+
+func linkAt(t *testing.T, s *Store, id int64, at time.Time, want string) {
+	t.Helper()
+	got, err := s.LinkBrew(context.Background(), id, at)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != want {
 		t.Errorf("LinkBrew(%d) = %q, want %q", id, got, want)
+	}
+}
+
+// checkedAt returns the brew's link_checked_at; nil when not set.
+func checkedAt(t *testing.T, s *Store, id int64) *time.Time {
+	t.Helper()
+	var v sql.NullString
+	if err := s.db.QueryRow(`SELECT link_checked_at FROM brews WHERE id = ?`, id).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	at, err := parseNullTS(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+func wantCheckedAt(t *testing.T, s *Store, id int64, want time.Time) {
+	t.Helper()
+	if got := checkedAt(t, s, id); got == nil || !got.Equal(want) {
+		t.Errorf("brew %d link_checked_at = %v, want %v", id, got, want)
 	}
 }
 
@@ -89,8 +119,12 @@ func TestLinkBrewDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := shotAt(t, s, at10(5, 0))
+	if got := checkedAt(t, s, id); got != nil {
+		t.Errorf("link_checked_at before linking = %v", got)
+	}
 	link(t, s, id, "default")
 	wantLinked(t, s, id, "default", r1, 1)
+	wantCheckedAt(t, s, id, linkedAt)
 }
 
 func TestLinkBrewNothing(t *testing.T) {
@@ -98,6 +132,50 @@ func TestLinkBrewNothing(t *testing.T) {
 	id := shotAt(t, s, at10(5, 0))
 	link(t, s, id, "")
 	wantUnlinked(t, s, id, "")
+	wantCheckedAt(t, s, id, linkedAt)
+}
+
+// A brew left unlinked stays unlinked when a default is set later.
+func TestLinkBrewUnlinkedOnce(t *testing.T) {
+	ctx := context.Background()
+	s, _, _, r1, _ := linkSetup(t)
+	id := shotAt(t, s, at10(5, 0))
+	first := at10(6, 0)
+	linkAt(t, s, id, first, "")
+	if err := s.SetDefault(ctx, &r1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNext(ctx, &r1, at10(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	linkAt(t, s, id, at10(7, 0), "")
+	wantUnlinked(t, s, id, "")
+	wantCheckedAt(t, s, id, first)
+	if c, _ := s.Choice(ctx, at10(7, 0)); c.NextRecipeID == nil {
+		t.Error("a link that changed nothing cleared the next")
+	}
+}
+
+// Next and default on the same recipe: the link is next.
+func TestLinkBrewNextIsDefault(t *testing.T) {
+	ctx := context.Background()
+	s, _, _, r1, _ := linkSetup(t)
+	if err := s.SetDefault(ctx, &r1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNext(ctx, &r1, at10(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	id := shotAt(t, s, at10(5, 0))
+	link(t, s, id, "next")
+	wantLinked(t, s, id, "next", r1, 1)
+	c, err := s.Choice(ctx, at10(5, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.NextRecipeID != nil || c.DefaultRecipeID == nil || *c.DefaultRecipeID != r1 {
+		t.Errorf("choice = %+v, want the default only", c)
+	}
 }
 
 func TestLinkBrewDefaultBatchFinished(t *testing.T) {
@@ -268,6 +346,9 @@ func TestLinkBrewOnce(t *testing.T) {
 	}
 	link(t, s, moved, "moved")
 	wantUnlinked(t, s, moved, "moved")
+	if got := checkedAt(t, s, moved); got != nil {
+		t.Errorf("a brew moved before linking got link_checked_at %v", got)
+	}
 
 	// A version without a link is kept as well.
 	bare := shotAt(t, s, at10(6, 30))
@@ -277,17 +358,20 @@ func TestLinkBrewOnce(t *testing.T) {
 	link(t, s, bare, "")
 	wantLinked(t, s, bare, "", r1, 1)
 
-	if _, err := s.LinkBrew(ctx, 999); !errors.Is(err, ErrNotFound) {
+	if _, err := s.LinkBrew(ctx, 999, linkedAt); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown brew: %v, want ErrNotFound", err)
 	}
 	open, err := s.BeginBrew(ctx, at10(7, 0), Reported{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.LinkBrew(ctx, open); !errors.Is(err, ErrConflict) {
+	if _, err := s.LinkBrew(ctx, open, linkedAt); !errors.Is(err, ErrConflict) {
 		t.Errorf("open brew: %v, want ErrConflict", err)
 	}
 	wantUnlinked(t, s, open, "")
+	if got := checkedAt(t, s, open); got != nil {
+		t.Errorf("an open brew got link_checked_at %v", got)
+	}
 }
 
 // suggest sets a brew's suggested recipe; the store has no writer for it yet.
@@ -355,6 +439,12 @@ func TestMoveBrew(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantUnlinked(t, s, id, "moved")
+
+	lost := closedBrew(t, s, at10(35, 0), brew.TruncatedLost)
+	if err := s.MoveBrew(ctx, lost, &r1); err != nil {
+		t.Errorf("truncated-lost: %v, want no error", err)
+	}
+	wantLinked(t, s, lost, "moved", r1, 1)
 
 	flush := closedBrew(t, s, at10(40, 0), brew.Flush)
 	if err := s.MoveBrew(ctx, flush, &r1); !errors.Is(err, ErrConflict) {

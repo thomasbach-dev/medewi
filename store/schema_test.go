@@ -480,6 +480,9 @@ func TestOpenUpgradesV2(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM choice`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("choice has %d rows, %v; want 1", n, err)
 	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM brews WHERE link_checked_at IS NULL`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("brews with no link_checked_at = %d, %v; want 1", n, err)
+	}
 }
 
 func TestOpenUpgradesV1ToV3(t *testing.T) {
@@ -496,7 +499,7 @@ func TestOpenUpgradesV1ToV3(t *testing.T) {
 		t.Errorf("choice has %d rows, %v; want 1", n, err)
 	}
 	if _, err := s.db.Exec(`SELECT recipe_version_id, link, reported_label, reported_setpoint_c,
-		reported_profile_id, grams_in_g, grams_out_g, suggested_recipe_id FROM brews`); err != nil {
+		reported_profile_id, grams_in_g, grams_out_g, suggested_recipe_id, link_checked_at FROM brews`); err != nil {
 		t.Error(err)
 	}
 }

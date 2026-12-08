@@ -15,21 +15,27 @@ import (
 // is open; else to the default if its batch is open; else to nothing. The
 // version is the recipe's version that was current at the brew's start. A
 // next that was used is cleared. It returns how the brew was linked ("" for
-// not at all). Linking a brew that has a link or a version changes nothing.
+// not at all).
+//
+// A brew is linked once: LinkBrew stores at, when the link is decided, in
+// the brew's link_checked_at, linked or not. A brew that has that mark, a
+// link or a version returns its stored link and changes nothing (a brew
+// moved by hand before it was examined gets no mark). at plays no part in
+// the rule: the next's window is measured from the brew's start.
 //
 // An unknown brew gives ErrNotFound, an open one ErrConflict. LinkBrew does
 // not look at the kind: the caller decides which brews to link.
-func (s *Store) LinkBrew(ctx context.Context, brewID int64) (link string, err error) {
+func (s *Store) LinkBrew(ctx context.Context, brewID int64, at time.Time) (link string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
 	var started string
-	var ended sql.NullString
+	var ended, checked sql.NullString
 	var version sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT started_at, ended_at, link, recipe_version_id FROM brews WHERE id = ?`,
-		brewID).Scan(&started, &ended, &link, &version)
+	err = tx.QueryRowContext(ctx, `SELECT started_at, ended_at, link, recipe_version_id, link_checked_at
+		FROM brews WHERE id = ?`, brewID).Scan(&started, &ended, &link, &version, &checked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -39,72 +45,84 @@ func (s *Store) LinkBrew(ctx context.Context, brewID int64) (link string, err er
 	if !ended.Valid {
 		return "", ErrConflict
 	}
-	if link != "" || version.Valid {
+	if checked.Valid || link != "" || version.Valid {
 		return link, nil
 	}
-	start, err := time.Parse(time.RFC3339Nano, started)
+	link, chosen, err := chooseLink(ctx, tx, started)
 	if err != nil {
 		return "", err
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE brews SET link = ?, recipe_version_id = ?, link_checked_at = ?
+		WHERE id = ?`, link, chosen, ts(at), brewID); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return link, nil
+}
 
+// chooseLink applies LinkBrew's rule to a brew that started at started
+// (stored ts() text). It clears a next that it uses and returns the link
+// and the version (nil for none).
+func chooseLink(ctx context.Context, tx *sql.Tx, started string) (link string, version *int64, err error) {
+	start, err := time.Parse(time.RFC3339Nano, started)
+	if err != nil {
+		return "", nil, err
+	}
 	var def, next sql.NullInt64
 	var setAt sql.NullString
 	if err := tx.QueryRowContext(ctx,
 		`SELECT default_recipe_id, next_recipe_id, next_set_at FROM choice WHERE id = 1`,
 	).Scan(&def, &next, &setAt); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	tapped, err := parseNullTS(setAt)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if next.Valid && tapped != nil && !start.Before(*tapped) && !start.After(tapped.Add(NextHolds)) {
-		v, ok, err := openVersionAt(ctx, tx, next.Int64, started)
+		v, err := openVersionAt(ctx, tx, next.Int64, started)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
-		if ok {
+		if v != nil {
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE choice SET next_recipe_id = NULL, next_set_at = NULL WHERE id = 1`); err != nil {
-				return "", err
+				return "", nil, err
 			}
-			return "next", setLink(ctx, tx, brewID, "next", v)
+			return "next", v, nil
 		}
 	}
 	if def.Valid {
-		v, ok, err := openVersionAt(ctx, tx, def.Int64, started)
+		v, err := openVersionAt(ctx, tx, def.Int64, started)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
-		if ok {
-			return "default", setLink(ctx, tx, brewID, "default", v)
+		if v != nil {
+			return "default", v, nil
 		}
 	}
-	return "", nil
+	return "", nil, nil
 }
 
 // openVersionAt returns the recipe's version current at started (stored
-// ts() text): the highest seq not created after it. ok is false when the
+// ts() text): the highest seq not created after it. It is nil when the
 // recipe's batch is finished or the recipe has no such version.
-func openVersionAt(ctx context.Context, tx *sql.Tx, recipeID int64, started string) (id int64, ok bool, err error) {
-	err = tx.QueryRowContext(ctx, `SELECT v.id FROM recipe_versions v
+func openVersionAt(ctx context.Context, tx *sql.Tx, recipeID int64, started string) (*int64, error) {
+	var id int64
+	err := tx.QueryRowContext(ctx, `SELECT v.id FROM recipe_versions v
 		JOIN recipes r ON r.id = v.recipe_id
 		JOIN batches b ON b.id = r.batch_id
 		WHERE v.recipe_id = ? AND b.finished_at IS NULL AND v.created_at <= ?
 		ORDER BY v.seq DESC LIMIT 1`, recipeID, started).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
+		return nil, nil
 	}
-	return id, err == nil, err
-}
-
-// setLink writes the brew's link and version and commits tx.
-func setLink(ctx context.Context, tx *sql.Tx, brewID int64, link string, versionID any) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE brews SET link = ?, recipe_version_id = ? WHERE id = ?`,
-		link, versionID, brewID); err != nil {
-		return err
+	if err != nil {
+		return nil, err
 	}
-	return tx.Commit()
+	return &id, nil
 }
 
 // MoveBrew links the brew to recipeID's version that was current at the
@@ -155,10 +173,11 @@ func (s *Store) MoveBrew(ctx context.Context, brewID int64, recipeID *int64) err
 		}
 		version = id
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE brews SET suggested_recipe_id = NULL WHERE id = ?`, brewID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE brews SET link = 'moved', recipe_version_id = ?,
+		suggested_recipe_id = NULL WHERE id = ?`, version, brewID); err != nil {
 		return err
 	}
-	return setLink(ctx, tx, brewID, "moved", version)
+	return tx.Commit()
 }
 
 // SetBrewWeights replaces the brew's grams in and out; nil clears one. An

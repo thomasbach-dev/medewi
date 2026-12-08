@@ -121,6 +121,7 @@ ALTER TABLE recipe_versions ADD COLUMN profile_id INTEGER REFERENCES profiles(id
 const schemaV3 = `
 ALTER TABLE brews ADD COLUMN recipe_version_id INTEGER REFERENCES recipe_versions(id);
 ALTER TABLE brews ADD COLUMN link TEXT NOT NULL DEFAULT '';
+ALTER TABLE brews ADD COLUMN link_checked_at TEXT;
 ALTER TABLE brews ADD COLUMN reported_label TEXT NOT NULL DEFAULT '';
 ALTER TABLE brews ADD COLUMN reported_setpoint_c REAL;
 ALTER TABLE brews ADD COLUMN reported_profile_id INTEGER REFERENCES profiles(id);
