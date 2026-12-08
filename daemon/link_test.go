@@ -265,7 +265,7 @@ func TestTruncatedShotLinked(t *testing.T) {
 	if err := st.SetDefault(t.Context(), &id); err != nil {
 		t.Fatal(err)
 	}
-	var pump [][]byte
+	pump := idleLines(1) // a pump found running at the start would be waited out
 	for i := range 20 {
 		pump = append(pump, line('*', "PID", 93, 93, 9, 9, 120, float64(i+1)))
 	}

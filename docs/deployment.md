@@ -593,9 +593,13 @@ brew move ID --to RECIPE`. Set a default recipe after the upgrade
 that closed with nothing to link to stays unlinked, also when you set a
 default later; move it by hand.
 
-A shot cut by a lost connection can appear as two linked brews; unlink
-one with `medewictl brew move ID --none`. After a daemon restart
-mid-shot the first half stays unlinked and the second is linked.
+A pump run that is already going when medewid connects is not recorded:
+medewid waits until the pump stops and logs one line. So a shot cut by a
+lost connection is one brew, its first part, with a truncated kind and
+too low a duration and volume. After a restart of medewid mid-shot that
+first part is not linked; link it with `medewictl brew move ID --to
+RECIPE`. A shot that was running when medewid started for the first
+time leaves no brew at all.
 
 Start times, the tap of a next recipe and the link use the host's
 clock. A clock that steps back between a tap and the shot sends the

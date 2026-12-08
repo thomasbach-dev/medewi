@@ -103,7 +103,9 @@ daemon sends nothing, not even at startup or shutdown, and the
 supervision loop does not reconnect. It ends at the stored time or on
 `medewictl reclaim`. A brew open when the connection ends is stored with
 a truncated kind naming the cause (`truncated-lost`, `truncated-released`,
-`truncated-shutdown`, `truncated-crash`). See the
+`truncated-shutdown`, `truncated-crash`). A pump run already going when
+a session starts is waited out and not recorded, so the rest of such a
+brew never becomes a second one. See the
 [design](superpowers/specs/2026-11-08-release-machine-design.md).
 
 ## Changing settings: the apply
