@@ -258,7 +258,7 @@ func TestAPIBrewUnknownVolume(t *testing.T) {
 	d, h, _ := apiSetup(t, simConfig(idleLines(20)))
 	ctx := context.Background()
 	at := time.Date(2026, 11, 20, 5, 24, 16, 0, time.UTC)
-	id, err := d.Store().BeginBrew(ctx, at)
+	id, err := d.Store().BeginBrew(ctx, at, store.Reported{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func seedBrews(t *testing.T, d *Daemon) {
 	start := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
 	for i := range 2 {
 		at := start.Add(time.Duration(i) * time.Hour)
-		id, err := st.BeginBrew(ctx, at)
+		id, err := st.BeginBrew(ctx, at, store.Reported{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +324,7 @@ func TestAPIBrews(t *testing.T) {
 			t.Errorf("brew lacks key %q", k)
 		}
 	}
-	if len(b) != 8 || b["kind"] != "shot" || b["duration_s"] != 28.0 || b["peak_bar"] != 9.1 || b["volume_ml"] != 36.0 {
+	if len(b) != 15 || b["kind"] != "shot" || b["duration_s"] != 28.0 || b["peak_bar"] != 9.1 || b["volume_ml"] != 36.0 {
 		t.Errorf("brew = %v", b)
 	}
 	if ts, err := time.Parse(time.RFC3339, b["started_at"].(string)); err != nil || ts.Hour() != 9 {

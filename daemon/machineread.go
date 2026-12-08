@@ -66,13 +66,39 @@ func selectedLabel(rec leva.Record) string {
 	return l
 }
 
-// setReadLabels keeps the slot labels of r. The caller holds d.mu.
+// setReadLabels keeps the slot labels of r and their profile ids. The
+// caller holds d.mu.
 func (d *Daemon) setReadLabels(r store.MachineRead) {
-	d.readLabels = d.readLabels[:0:0]
+	d.readLabels, d.readProfiles = d.readLabels[:0:0], d.readProfiles[:0:0]
 	for _, sl := range r.Slots {
 		d.readLabels = append(d.readLabels, strings.TrimSpace(sl.Label))
+		d.readProfiles = append(d.readProfiles, sl.ProfileID)
 	}
 	d.haveRead = true
+}
+
+// reported is what a report with the selected label sel and the setpoint
+// sp says: the profile is that of the one slot of the last read that
+// carries sel, and nil when there is no read, sel is empty, or no slot or
+// more than one carries it (a stale read carries it in none).
+func (d *Daemon) reported(sel string, sp *float64) store.Reported {
+	rep := store.Reported{Label: sel, SetpointC: clonef(sp)}
+	if sel == "" {
+		return rep
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	n := 0
+	for i, l := range d.readLabels {
+		if l == sel {
+			n++
+			rep.ProfileID = d.readProfiles[i]
+		}
+	}
+	if n != 1 {
+		rep.ProfileID = nil
+	}
+	return rep
 }
 
 // markStale sets or clears the stale mark of s: stale when a read

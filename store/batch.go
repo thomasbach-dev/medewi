@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -21,15 +22,19 @@ type Batch struct {
 	PortionedAt *time.Time
 	Correction  int
 	FinishedAt  *time.Time // read only
+	// ShotsLinked counts the brews linked to a version of a recipe of this
+	// batch that started at or after PortionedAt, whatever their kind; 0
+	// while not portioned. Read only.
+	ShotsLinked int
 }
 
-// DosesLeft is DosesFrozen + Correction; nil until the batch is portioned.
-// (Slice 3 subtracts the shots linked after PortionedAt.)
+// DosesLeft is DosesFrozen - ShotsLinked + Correction; nil until the batch
+// is portioned. It can go below zero.
 func (b Batch) DosesLeft() *int {
 	if b.DosesFrozen == nil {
 		return nil
 	}
-	n := *b.DosesFrozen + b.Correction
+	n := *b.DosesFrozen - b.ShotsLinked + b.Correction
 	return &n
 }
 
@@ -52,8 +57,15 @@ func (s *Store) AddBatch(ctx context.Context, coffeeID int64, openedOn Date) (in
 	return res.LastInsertId()
 }
 
+// batchSelect is the one select of a batch. Both started_at and
+// portioned_at are fixed-width ts() text, so they compare as text; a NULL
+// portioned_at counts nothing.
 const batchSelect = `SELECT b.id, b.coffee_id, c.name, b.opened_on, b.grams_in, b.basket,
-	b.doses_frozen, b.frozen_on, b.portioned_at, b.correction, b.finished_at
+	b.doses_frozen, b.frozen_on, b.portioned_at, b.correction, b.finished_at,
+	(SELECT COUNT(*) FROM brews w
+		JOIN recipe_versions v ON v.id = w.recipe_version_id
+		JOIN recipes r ON r.id = v.recipe_id
+		WHERE r.batch_id = b.id AND w.started_at >= b.portioned_at)
 	FROM batches b JOIN coffees c ON c.id = b.coffee_id`
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -65,7 +77,7 @@ func scanBatch(r rowScanner) (Batch, error) {
 	var doses sql.NullInt64
 	var frozen, portioned, finished sql.NullString
 	if err := r.Scan(&b.ID, &b.CoffeeID, &b.CoffeeName, &opened, &grams, &b.Basket,
-		&doses, &frozen, &portioned, &b.Correction, &finished); err != nil {
+		&doses, &frozen, &portioned, &b.Correction, &finished, &b.ShotsLinked); err != nil {
 		return Batch{}, err
 	}
 	b.OpenedOn = Date(opened)
@@ -208,10 +220,58 @@ func (s *Store) PortionBatch(ctx context.Context, id int64, p Portion, at time.T
 	return tx.Commit()
 }
 
-// FinishBatch marks the batch finished at at; a finished batch stays as it
-// is. An unknown batch gives ErrNotFound.
-func (s *Store) FinishBatch(ctx context.Context, id int64, at time.Time) error {
-	return s.setFinished(ctx, id, `UPDATE batches SET finished_at = ? WHERE id = ? AND finished_at IS NULL`, ts(at))
+// FinishBatch marks the batch finished at at, and clears the default and
+// the next recipe where they belong to this batch, in one transaction.
+// Cleared.Next says so only for a next that still held at at. A finished
+// batch stays as it is and clears nothing. An unknown batch gives
+// ErrNotFound.
+func (s *Store) FinishBatch(ctx context.Context, id int64, at time.Time) (Cleared, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Cleared{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE batches SET finished_at = ? WHERE id = ? AND finished_at IS NULL`, ts(at), id)
+	if err != nil {
+		return Cleared{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Cleared{}, err
+	}
+	if n == 0 {
+		if err := batchExists(ctx, tx, id); err != nil {
+			return Cleared{}, err
+		}
+		return Cleared{}, tx.Commit()
+	}
+	const mine = `(SELECT id FROM recipes WHERE batch_id = ?)`
+	var cleared Cleared
+	res, err = tx.ExecContext(ctx, `UPDATE choice SET default_recipe_id = NULL
+		WHERE default_recipe_id IN `+mine, id)
+	if err != nil {
+		return Cleared{}, err
+	}
+	if n, err = res.RowsAffected(); err != nil {
+		return Cleared{}, err
+	}
+	cleared.Default = n > 0
+	// A next that ran out before at is cleared too, but not reported.
+	var setAt sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT next_set_at FROM choice WHERE next_recipe_id IN `+mine, id).Scan(&setAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Cleared{}, err
+	}
+	tapped, err := parseNullTS(setAt)
+	if err != nil {
+		return Cleared{}, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE choice SET next_recipe_id = NULL, next_set_at = NULL
+		WHERE next_recipe_id IN `+mine, id); err != nil {
+		return Cleared{}, err
+	}
+	cleared.Next = tapped != nil && !at.After(tapped.Add(NextHolds))
+	return cleared, tx.Commit()
 }
 
 // ReopenBatch clears the finished mark; an open batch stays as it is. An

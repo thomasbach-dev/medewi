@@ -16,6 +16,7 @@ import (
 	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/store"
 )
 
 func TestPowerFromPayload(t *testing.T) {
@@ -277,7 +278,7 @@ func TestEventExecRuns(t *testing.T) {
 func TestDanglingClosedAtStartup(t *testing.T) {
 	t.Parallel()
 	st := openStore(t)
-	id, err := st.BeginBrew(context.Background(), time.Now())
+	id, err := st.BeginBrew(context.Background(), time.Now(), store.Reported{})
 	if err != nil {
 		t.Fatal(err)
 	}

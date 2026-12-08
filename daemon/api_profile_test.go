@@ -88,7 +88,7 @@ func (e profileEnv) recipeWith(t *testing.T, profile int, finished bool) {
 		t.Fatal(err)
 	}
 	if finished {
-		if err := st.FinishBatch(ctx, bid, profileNow.Add(30*time.Minute)); err != nil {
+		if _, err := st.FinishBatch(ctx, bid, profileNow.Add(30*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}

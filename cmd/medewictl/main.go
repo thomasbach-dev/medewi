@@ -105,6 +105,17 @@ func usage(w io.Writer) {
                              adds a version; without --profile it keeps the
                              current version's profile
   recipe show ID             the versions, newest first
+  recipe default ID|none     the recipe a new shot links to
+  recipe next ID|none        the recipe of the next shot, for 30 minutes
+
+  brews [--since T] [--until T] [--limit N]
+                             the newest brews (default 20) with their recipe
+  brew show ID               one brew, with what it reported
+  brew move ID (--to RECIPE | --suggested | --none)
+  brew weigh ID [--in G|none] [--out G|none]
+                             the one not given is kept
+  brew drop-suggestion ID    a shot links once, when it ends; only brew move
+                             changes it later
 
   machine read               read the machine's profiles and doses now
   machine show               the last read; STALE when the machine has moved on
@@ -472,6 +483,7 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 			PeakBar   float64  `json:"peak_bar"`
 			VolumeML  *float64 `json:"volume_ml"`
 			Notes     string   `json:"notes"`
+			Link      string   `json:"link"`
 		} `json:"last_brew"`
 		Apply *struct {
 			ID      string `json:"id"`
@@ -505,6 +517,12 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 	if b := s.LastBrew; b != nil {
 		last = fmt.Sprintf("id=%d kind=%s started=%s duration_s=%g peak_bar=%g volume_ml=%s",
 			b.ID, b.Kind, b.StartedAt, b.DurationS, b.PeakBar, num(b.VolumeML))
+		switch { // a flush belongs to no recipe
+		case b.Link != "":
+			last += " link=" + b.Link
+		case b.Kind != "flush":
+			last += " link=none"
+		}
 		if b.Notes != "" {
 			last += fmt.Sprintf(" notes=%q", b.Notes)
 		}

@@ -62,7 +62,7 @@ type Status struct {
 	Firmware  string // from the id banner, e.g. "3.2"
 	Temp      *float64
 	Setpoint  *float64
-	LastBrew  *store.Brew      // most recent stored brew
+	LastBrew  *store.Brew      // most recent closed brew
 	Display   *DisplaySnapshot // latest sampled LCD; nil without sampling
 	// ReleasedUntil is the end of a release (see Daemon.Release); nil when
 	// not released or the release has run out.

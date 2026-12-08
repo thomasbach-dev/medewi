@@ -40,9 +40,8 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/release", a.release)
 	mux.HandleFunc("POST /api/reclaim", a.reclaim)
 	mux.HandleFunc("POST /api/mark", a.mark)
-	mux.HandleFunc("GET /api/brews", a.brews)
-	mux.HandleFunc("GET /api/brews/{id}/points", a.points)
-	mux.HandleFunc("POST /api/brews/{id}/note", a.note)
+	a.brewRoutes(mux)
+	a.choiceRoutes(mux)
 	mux.HandleFunc("GET /api/backup/mcu", func(w http.ResponseWriter, r *http.Request) { a.backup(w, r, d.DumpMCu) })
 	mux.HandleFunc("GET /api/backup/mcm", a.backupMCm)
 	a.applyRoutes(mux)
@@ -65,21 +64,6 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 
 type api struct{ d *Daemon }
 
-type brewJSON struct {
-	ID        int64      `json:"id"`
-	StartedAt time.Time  `json:"started_at"`
-	EndedAt   *time.Time `json:"ended_at"`
-	Kind      string     `json:"kind"`
-	DurationS float64    `json:"duration_s"`
-	PeakBar   float64    `json:"peak_bar"`
-	VolumeML  *float64   `json:"volume_ml"` // null while open or when unknown
-	Notes     string     `json:"notes"`
-}
-
-func toBrewJSON(b store.Brew) brewJSON {
-	return brewJSON{b.ID, b.StartedAt, b.EndedAt, b.Kind, b.DurationS, b.PeakBar, b.VolumeML, b.Notes}
-}
-
 type pointJSON struct {
 	TMs      int64    `json:"t_ms"`
 	Temp     *float64 `json:"temp"`
@@ -101,11 +85,16 @@ func writeErr(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]any{"ok": false, "error": err.Error()})
 }
 
-func (a *api) status(w http.ResponseWriter, _ *http.Request) {
+func (a *api) status(w http.ResponseWriter, r *http.Request) {
 	s := a.d.Status()
 	var last *brewJSON
 	if s.LastBrew != nil {
-		b := toBrewJSON(*s.LastBrew)
+		// A store error must not hide the machine's state: the last brew
+		// is answered with what could be read.
+		b, err := newBrewView(r.Context(), a.d.Store()).brew(*s.LastBrew)
+		if err != nil {
+			slog.Warn("api: status: last brew", "err", err)
+		}
 		last = &b
 	}
 	var display *displayJSON
@@ -270,29 +259,6 @@ func statusFor(err error) int {
 	return http.StatusInternalServerError
 }
 
-func (a *api) brews(w http.ResponseWriter, r *http.Request) {
-	limit := defaultBrewLimit
-	if v := r.URL.Query().Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > maxBrewLimit {
-			writeErr(w, http.StatusBadRequest, errors.New("limit must be an integer from 1 to 500"))
-			return
-		}
-		limit = n
-	}
-	bs, err := a.d.Store().Brews(r.Context(), limit)
-	if err != nil {
-		slog.Warn("api: list brews", "err", err)
-		writeErr(w, http.StatusInternalServerError, errors.New("store error"))
-		return
-	}
-	out := make([]brewJSON, len(bs))
-	for i, b := range bs {
-		out[i] = toBrewJSON(b)
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 func (a *api) points(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -355,6 +321,7 @@ func (a *api) note(w http.ResponseWriter, r *http.Request) {
 	err = a.d.SetBrewNote(r.Context(), id, *body.Text)
 	switch {
 	case err == nil:
+		a.d.refreshLastBrew(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "notes": *body.Text})
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, errors.New("no such brew"))

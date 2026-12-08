@@ -225,7 +225,7 @@ func TestProfileInUse(t *testing.T) {
 	if r, _, err := s.ProfileInUse(id); err != nil || r != rid {
 		t.Fatalf("recipe = %d, %v, want %d", r, err, rid)
 	}
-	if err := s.FinishBatch(ctx, bid, readAt); err != nil {
+	if _, err := s.FinishBatch(ctx, bid, readAt); err != nil {
 		t.Fatal(err)
 	}
 	if r, _, err := s.ProfileInUse(id); err != nil || r != 0 {

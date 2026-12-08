@@ -24,9 +24,9 @@ const (
 		`"dose":"Dbl Espresso","dose_volume_ml":62,"note":"a bit sour","profile_id":1,"profile_name":"TEST A","profile_label":"TEST A"}]}`
 )
 
-const recipeOneLines = "#1  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4\n" +
-	"    92.0 °C, profile \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
-	"    doses left: 14\n"
+const recipeOneLines = "open     #1  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4\n" +
+	"             92.0 °C, profile \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
+	"             doses left: 14\n"
 
 // local is the text of a UTC time as the test machine's zone shows it.
 func local(t *testing.T, utc string) string {
@@ -39,7 +39,7 @@ func local(t *testing.T, utc string) string {
 }
 
 func TestRecipeAdd(t *testing.T) {
-	srv := newInvServer(t, nil)
+	srv := newInvServer(t, map[string]string{"/api/choice": `{"default_recipe_id":5,"next_recipe_id":null,"next_until":null}`})
 	srv.reply = recipeOne
 	code, out, errs := execAt(t, srv, "recipe", "add", "--batch", "3", "--drink", "1", "--temp", "92",
 		"--grind", "2.4", "--out", "45", "--dose", "Dbl Espresso", "--dose-ml", "62", "--profile", "1")
@@ -151,9 +151,9 @@ func TestRecipeListAndShow(t *testing.T) {
 		"/api/recipes/1": recipeOneShow,
 	})
 	want := recipeOneLines +
-		"#2  dark roast B / espresso  (batch #4, finished)   grind 1.9\n" +
-		"    89.0 °C, 32 g out, Espresso 41 ml\n" +
-		"    doses left: not portioned\n"
+		"finished #2  dark roast B / espresso  (batch #4, finished)   grind 1.9\n" +
+		"             89.0 °C, 32 g out, Espresso 41 ml\n" +
+		"             doses left: not portioned\n" + noDefaultLine
 	for _, args := range [][]string{{"recipe"}, {"recipe", "list"}, {"recipe", "--all"}} {
 		code, out, errs := execAt(t, srv, args...)
 		if code != 0 || out != want {
@@ -176,7 +176,60 @@ func TestRecipeListAndShow(t *testing.T) {
 	}
 
 	empty := newInvServer(t, map[string]string{"/api/recipes": "[]"})
-	if code, out, _ := execAt(t, empty, "recipe"); code != 0 || out != "no recipes\n" {
+	if code, out, _ := execAt(t, empty, "recipe"); code != 0 || out != "no recipes\n"+noDefaultLine {
 		t.Errorf("empty: exit %d, stdout %q", code, out)
+	}
+}
+
+const noDefaultLine = "no default recipe: shots link to nothing; set one with \"medewictl recipe default ID\"\n"
+
+// The list says when no recipe is the default: shots then link to nothing.
+func TestRecipeListSaysNoDefault(t *testing.T) {
+	def := strings.Replace(recipeOne, `"current":`, `"default":true,"current":`, 1)
+	for _, c := range []struct {
+		list string
+		args []string
+		tail string
+	}{
+		{"[" + recipeOne + "]", []string{"recipe"}, noDefaultLine},
+		{"[" + recipeTwo + "," + def + "]", []string{"recipe"}, ""},
+		{"[" + recipeTwo + "]", []string{"recipe", "--all"}, noDefaultLine},
+		{"[" + def + "]", []string{"recipe", "--all"}, ""},
+		// Without --all, recipes of finished batches may exist.
+		{"[]", []string{"recipe"}, noDefaultLine},
+		// With --all, an empty list means there are no recipes.
+		{"[]", []string{"recipe", "--all"}, ""},
+	} {
+		srv := newInvServer(t, map[string]string{"/api/recipes": c.list})
+		code, out, errs := execAt(t, srv, c.args...)
+		if code != 0 || !strings.HasSuffix(out, "\n"+c.tail) || strings.Count(out, "no default recipe") != strings.Count(c.tail, "no default recipe") {
+			t.Errorf("%v %s: exit %d, stderr %q, stdout:\n%s", c.args, c.list, code, errs, out)
+		}
+	}
+}
+
+// recipe add says when there is no default and the new recipe is not it.
+func TestRecipeAddSaysNoDefault(t *testing.T) {
+	args := []string{"recipe", "add", "--batch", "3", "--drink", "1", "--temp", "92", "--grind", "2.4", "--out", "45", "--profile", "1"}
+	for _, c := range []struct{ choice, tail string }{
+		{`{"default_recipe_id":null,"next_recipe_id":null,"next_until":null}`, noDefaultLine},
+		{`{"default_recipe_id":5,"next_recipe_id":null,"next_until":null}`, ""},
+	} {
+		srv := newInvServer(t, map[string]string{"/api/choice": c.choice})
+		srv.reply = recipeOne
+		code, out, errs := execAt(t, srv, args...)
+		if code != 0 || out != recipeOneLines+c.tail || errs != "" {
+			t.Errorf("%s: exit %d, stderr %q, stdout %q", c.choice, code, errs, out)
+		}
+		if r := srv.seen(); len(r) != 2 || r[1].method != "GET" || r[1].path != "/api/choice" {
+			t.Errorf("%s: requests %+v", c.choice, r)
+		}
+	}
+	// The new recipe is the default (the daemon never makes it so today, but
+	// its JSON says): no question to the daemon.
+	srv := newInvServer(t, nil)
+	srv.reply = strings.Replace(recipeOne, `"current":`, `"default":true,"current":`, 1)
+	if code, _, _ := execAt(t, srv, args...); code != 0 || len(srv.seen()) != 1 {
+		t.Errorf("default recipe: exit %d, requests %+v", code, srv.seen())
 	}
 }

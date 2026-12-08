@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -35,6 +37,9 @@ type recipeRec struct {
 	DosesLeft  *int       `json:"doses_left"`
 	Ratio      *float64   `json:"ratio"`
 	Current    versionRec `json:"current"`
+	Default    bool       `json:"default"`
+	Next       bool       `json:"next"`
+	NextUntil  *time.Time `json:"next_until"`
 }
 
 type recipeDetail struct {
@@ -83,6 +88,22 @@ func (v versionRec) settings(withGrind bool, outSuffix string) string {
 	return join(", ", parts...)
 }
 
+// markWidth is the width of the first column of a recipe's lines.
+const markWidth = 9
+
+// mark is the first column: default, next, finished or open.
+func (r recipeRec) mark() string {
+	switch {
+	case r.Default:
+		return "default"
+	case r.Next:
+		return "next"
+	case r.Finished:
+		return "finished"
+	}
+	return "open"
+}
+
 // lines are the three lines of a recipe, as list and show print them.
 func (r recipeRec) lines() string {
 	var in string
@@ -101,9 +122,18 @@ func (r recipeRec) lines() string {
 	if r.Finished {
 		batch += ", finished"
 	}
-	return fmt.Sprintf("#%d  %s / %s  (%s)   %s\n    %s\n    doses left: %s\n",
-		r.ID, r.CoffeeName, r.DrinkName, batch, join("  ", in, "grind "+r.Current.Grind),
-		r.Current.settings(false, ratio), left)
+	var until string
+	if r.Next && r.NextUntil != nil {
+		until = "until " + r.NextUntil.In(time.Local).Format("15:04")
+		if r.Default { // the column says default; the end says it is next too
+			until = "next " + until
+		}
+		until = "  " + until
+	}
+	pad := strings.Repeat(" ", markWidth)
+	return fmt.Sprintf("%-*s#%d  %s / %s  (%s)   %s%s\n%s    %s\n%s    doses left: %s\n",
+		markWidth, r.mark(), r.ID, r.CoffeeName, r.DrinkName, batch, join("  ", in, "grind "+r.Current.Grind), until,
+		pad, r.Current.settings(false, ratio), pad, left)
 }
 
 func (v versionRec) line() string {
@@ -117,6 +147,7 @@ func (v versionRec) line() string {
 func recipeMain(cfg *config, args []string, e env) int {
 	return recordMain("recipe", cfg, args, e, map[string]func(*config, []string, env) int{
 		"": recipeList, "list": recipeList, "add": recipeAdd, "set": recipeSet, "show": recipeShow,
+		"default": recipeDefault, "next": recipeNext,
 	})
 }
 
@@ -143,10 +174,47 @@ func recipeList(cfg *config, args []string, e env) int {
 	if len(rs) == 0 {
 		_, _ = fmt.Fprintln(e.stdout, "no recipes")
 	}
+	hasDefault := false
+	for _, r := range rs {
+		hasDefault = hasDefault || r.Default
+	}
+	// The default first, then the next, then the rest in the daemon's order.
+	rank := func(r recipeRec) int {
+		switch {
+		case r.Default:
+			return 0
+		case r.Next:
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(rs, func(i, j int) bool { return rank(rs[i]) < rank(rs[j]) })
 	for _, r := range rs {
 		_, _ = fmt.Fprint(e.stdout, r.lines())
 	}
+	// With --all, an empty list means there are no recipes to choose from.
+	if !hasDefault && (len(rs) > 0 || !*all) {
+		_, _ = fmt.Fprintln(e.stdout, noDefaultMsg)
+	}
 	return 0
+}
+
+// noDefaultMsg says that shots link to nothing.
+const noDefaultMsg = `no default recipe: shots link to nothing; set one with "medewictl recipe default ID"`
+
+// sayNoDefault prints noDefaultMsg when the daemon has no default. It is a
+// hint only: a failed question prints nothing.
+func (c *recordCmd) sayNoDefault() {
+	resp, raw, err := get(c.client, c.base+"/api/choice")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return
+	}
+	var ch struct {
+		DefaultRecipeID *int64 `json:"default_recipe_id"`
+	}
+	if json.Unmarshal(raw, &ch) == nil && ch.DefaultRecipeID == nil {
+		_, _ = fmt.Fprintln(c.e.stdout, noDefaultMsg)
+	}
 }
 
 func recipeShow(cfg *config, args []string, e env) int {
@@ -219,11 +287,18 @@ func recipeAdd(cfg *config, args []string, e env) int {
 	if code, ok := c.connect(); !ok {
 		return code
 	}
-	var r recipeRec
+	var r struct {
+		recipeRec
+		Warnings []string `json:"warnings"`
+	}
 	if code := apiCall(e, c.client, http.MethodPost, c.base+"/api/recipes", body, &r); code != 0 {
 		return code
 	}
 	_, _ = fmt.Fprint(e.stdout, r.lines())
+	if !r.Default {
+		c.sayNoDefault()
+	}
+	printWarnings(e, r.Warnings)
 	return 0
 }
 
@@ -286,10 +361,75 @@ func recipeSet(cfg *config, args []string, e env) int {
 	if c.fs.Changed("dose-ml") {
 		body.DoseVolumeML = ml
 	}
-	var nv versionRec
+	var nv struct {
+		versionRec
+		Warnings []string `json:"warnings"`
+	}
 	if code := apiCall(e, c.client, http.MethodPost, fmt.Sprintf("%s/api/recipes/%d/versions", c.base, id), body, &nv); code != 0 {
 		return code
 	}
 	_, _ = fmt.Fprintln(e.stdout, nv.line())
+	printWarnings(e, nv.Warnings)
+	return 0
+}
+
+// printWarnings writes what the daemon warns about on stderr; the command
+// still succeeds.
+func printWarnings(e env, ws []string) {
+	for _, w := range ws {
+		_, _ = fmt.Fprintf(e.stderr, "medewictl: warning: %s\n", w)
+	}
+}
+
+func recipeDefault(cfg *config, args []string, e env) int {
+	return recipeChoice(cfg, args, e, "default")
+}
+
+func recipeNext(cfg *config, args []string, e env) int { return recipeChoice(cfg, args, e, "next") }
+
+// recipeChoice sets the default or the next recipe: an id, or none.
+func recipeChoice(cfg *config, args []string, e env, which string) int {
+	c := newAction(cfg, e, "recipe", which, "recipe "+which+" ID|none")
+	if code, done := c.parse(args, 1); done {
+		return code
+	}
+	var body struct {
+		RecipeID *int64 `json:"recipe_id"`
+	}
+	if c.args[0] != "none" {
+		id, err := idArg(c.args[0])
+		if err != nil {
+			return usageErr(e, "%v (or none)", err)
+		}
+		body.RecipeID = &id
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var ch struct {
+		DefaultRecipeID *int64     `json:"default_recipe_id"`
+		NextRecipeID    *int64     `json:"next_recipe_id"`
+		NextUntil       *time.Time `json:"next_until"`
+	}
+	if code := apiCall(e, c.client, http.MethodPut, c.base+"/api/choice/"+which, body, &ch); code != 0 {
+		return code
+	}
+	set := ch.DefaultRecipeID
+	if which == "next" {
+		set = ch.NextRecipeID
+	}
+	if set == nil {
+		_, _ = fmt.Fprintf(e.stdout, "%s: none\n", which)
+		return 0
+	}
+	var r recipeRec
+	if code := c.listAll(fmt.Sprintf("/api/recipes/%d", *set), &r); code != 0 {
+		return code
+	}
+	line := fmt.Sprintf("%s: %s / %s", which, r.CoffeeName, r.DrinkName)
+	if which == "next" && ch.NextUntil != nil {
+		line += " (until " + ch.NextUntil.In(time.Local).Format("15:04") + ")"
+	}
+	_, _ = fmt.Fprintln(e.stdout, line)
 	return 0
 }

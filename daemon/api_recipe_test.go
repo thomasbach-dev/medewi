@@ -192,3 +192,72 @@ func TestAPIRecipeOldVersionWithoutProfile(t *testing.T) {
 		}
 	}
 }
+
+// The recipes say which is the default and which the next.
+func TestAPIRecipeMarks(t *testing.T) {
+	t.Parallel()
+	e := newBrewEnv(t)
+	marks := func(r map[string]any) [3]any { return [3]any{r["default"], r["next"], r["next_until"]} }
+	l := decode[[]map[string]any](t, apiDo(t, e.h, "GET", "/api/recipes", ""))
+	for _, r := range l {
+		if m := marks(r); m != [3]any{false, false, nil} {
+			t.Fatalf("recipe %v marks = %v", r["id"], m)
+		}
+	}
+	wantCode(t, invDo(t, e.h, "PUT", "/api/choice/default", `{"recipe_id":1}`), 200, "")
+	wantCode(t, invDo(t, e.h, "PUT", "/api/choice/next", `{"recipe_id":2}`), 200, "")
+	l = decode[[]map[string]any](t, apiDo(t, e.h, "GET", "/api/recipes", ""))
+	byID := map[any]map[string]any{l[0]["id"]: l[0], l[1]["id"]: l[1]}
+	if m := marks(byID[float64(1)]); m != [3]any{true, false, nil} {
+		t.Fatalf("recipe 1 marks = %v", m)
+	}
+	if m := marks(byID[float64(2)]); m != [3]any{false, true, "2026-12-07T09:30:00Z"} {
+		t.Fatalf("recipe 2 marks = %v", m)
+	}
+	if m := marks(decode[map[string]any](t, apiDo(t, e.h, "GET", "/api/recipes/2", ""))); m != [3]any{false, true, "2026-12-07T09:30:00Z"} {
+		t.Fatalf("GET recipe 2 marks = %v", m)
+	}
+	*e.now = brewEnvStart.Add(31 * time.Minute)
+	if m := marks(decode[map[string]any](t, apiDo(t, e.h, "GET", "/api/recipes/2", ""))); m != [3]any{false, false, nil} {
+		t.Fatalf("recipe 2 after the next ran out = %v", m)
+	}
+}
+
+// A version whose profile sets its own PID 1 setpoint more than the
+// tolerance away from the version's temperature is stored with a warning.
+func TestAPIRecipeTemperatureWarning(t *testing.T) {
+	t.Parallel()
+	h, st := recipeEnv(t)
+	own := shotAt(9)
+	own.PID1C = f64(94)
+	m := backup.Machine{Slots: [4]backup.Slot{{Label: "TEST D", Profile: own}, {Empty: true}, {Empty: true}, {Empty: true}}}
+	if _, _, _, err := st.AddMachineRead(m, "3.2", "medewictl", time.Date(2026, 12, 7, 8, 30, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	rec := invDo(t, h, "POST", "/api/recipes", `{"batch_id":1,"drink_id":1,"version":{"temperature_c":92,"grind":"2","target_out_g":40,"profile_id":4}}`)
+	wantCode(t, rec, 200, "")
+	r := decode[map[string]any](t, rec)
+	if ws, _ := r["warnings"].([]any); len(ws) != 1 || ws[0] != `temperature_c: 92.0 °C, but profile "TEST D" sets 94.0 °C` ||
+		obj(r["current"])["profile_id"] != float64(4) {
+		t.Fatalf("recipe = %v", r)
+	}
+	for _, c := range []struct {
+		temp    string
+		profile int
+		want    string // "" for no warning
+	}{
+		{"94.5", 4, ""}, // exactly the tolerance away
+		{"93.5", 4, ""},
+		{"94.6", 4, `temperature_c: 94.6 °C, but profile "TEST D" sets 94.0 °C`},
+		{"80", 1, ""}, // the profile has no own setpoint
+	} {
+		rec := invDo(t, h, "POST", "/api/recipes/1/versions",
+			`{"temperature_c":`+c.temp+`,"grind":"2","target_out_g":40,"profile_id":`+itoa(int64(c.profile))+`}`)
+		wantCode(t, rec, 200, "")
+		v := decode[map[string]any](t, rec)
+		ws, has := v["warnings"].([]any)
+		if v["temperature_c"] == nil || (c.want == "" && has) || (c.want != "" && (len(ws) != 1 || ws[0] != c.want)) {
+			t.Fatalf("%s °C, profile %d: version = %v", c.temp, c.profile, v)
+		}
+	}
+}

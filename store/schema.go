@@ -20,7 +20,7 @@ var ErrOldSchema = errors.New("store: database of the old schema")
 var ErrConflict = errors.New("store: conflict")
 
 // schemaUserVersion is the PRAGMA user_version this code reads and writes.
-const schemaUserVersion = 2
+const schemaUserVersion = 3
 
 // schema is the version 1 schema, applied to a new, empty database before
 // schemaV2. Dates are YYYY-MM-DD text, times use ts().
@@ -114,6 +114,30 @@ CREATE TABLE machine_reads (
 ALTER TABLE recipe_versions ADD COLUMN profile_id INTEGER REFERENCES profiles(id);
 `
 
+// schemaV3 is the step from version 2 to version 3: the link of a brew to
+// a recipe version, what the machine reported when the brew started, the
+// weights, and the choice of default and next recipe. A new database gets
+// it after schemaV2; an older one gets the steps it lacks.
+const schemaV3 = `
+ALTER TABLE brews ADD COLUMN recipe_version_id INTEGER REFERENCES recipe_versions(id);
+ALTER TABLE brews ADD COLUMN link TEXT NOT NULL DEFAULT '';
+ALTER TABLE brews ADD COLUMN link_checked_at TEXT;
+ALTER TABLE brews ADD COLUMN reported_label TEXT NOT NULL DEFAULT '';
+ALTER TABLE brews ADD COLUMN reported_setpoint_c REAL;
+ALTER TABLE brews ADD COLUMN reported_profile_id INTEGER REFERENCES profiles(id);
+ALTER TABLE brews ADD COLUMN grams_in_g REAL;
+ALTER TABLE brews ADD COLUMN grams_out_g REAL;
+ALTER TABLE brews ADD COLUMN suggested_recipe_id INTEGER REFERENCES recipes(id);
+CREATE INDEX brews_version ON brews (recipe_version_id);
+CREATE TABLE choice (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	default_recipe_id INTEGER REFERENCES recipes(id),
+	next_recipe_id INTEGER REFERENCES recipes(id),
+	next_set_at TEXT
+);
+INSERT INTO choice (id) VALUES (1);
+`
+
 // Open opens the database at path and creates the schema if the file is
 // new. A database of the old schema is refused with ErrOldSchema before
 // anything is written to it.
@@ -121,7 +145,10 @@ func Open(path string) (*Store, error) {
 	if err := refuseOld(path); err != nil {
 		return nil, err
 	}
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	// _txlock=immediate: a transaction takes the write lock at BEGIN and
+	// waits for it under the busy timeout. A deferred one that read first
+	// fails at once when another connection wrote in between.
+	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -189,14 +216,20 @@ func (s *Store) initSchema() error {
 	switch {
 	case version == schemaUserVersion:
 		return nil
-	case version == 0 && tables == 0, version == 1:
-		if version == 0 {
-			if _, err := tx.Exec(schema); err != nil {
+	case version == 0 && tables == 0, version == 1, version == 2:
+		var steps []string
+		switch version {
+		case 0:
+			steps = []string{schema, schemaV2, schemaV3}
+		case 1:
+			steps = []string{schemaV2, schemaV3}
+		default:
+			steps = []string{schemaV3}
+		}
+		for _, q := range steps {
+			if _, err := tx.Exec(q); err != nil {
 				return err
 			}
-		}
-		if _, err := tx.Exec(schemaV2); err != nil {
-			return err
 		}
 		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaUserVersion)); err != nil {
 			return err

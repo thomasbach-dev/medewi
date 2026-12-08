@@ -250,12 +250,22 @@ medewictl machine read                                       # read the profiles
 medewictl profile list                                       # the library: list|show|set|archive|unarchive
 medewictl recipe add --batch 1 --drink 1 --temp 92 --grind 2.4 --out 45 --profile 1   # recipe list|add|set|show; a version names its profile
 medewictl recipe set 1 --grind 2.2 --note "a bit sour"      # adds a version
+medewictl recipe default 1                                  # new shots link to this recipe; none clears it
+medewictl recipe next 2                                     # the next shot only, for 30 minutes
+medewictl brews --limit 5                                   # the newest brews with their recipe
+medewictl brew show 42                                      # one brew, with what it reported
+medewictl brew move 42 --to 2                               # a shot is linked once, when it ends; move it by hand
+medewictl brew weigh 42 --in 18.2 --out 44                  # grams in and out of this shot
 ```
 
 The inventory and the recipes are records: medewi stores them and shows the
-doses left per batch (shots do not count them down yet; that comes with
-linking shots to recipes), but does not load a recipe onto the machine
-([decision 0010](docs/decisions/0010-recipe-data-model.md)).
+doses left per batch, but does not load a recipe onto the machine
+([decision 0010](docs/decisions/0010-recipe-data-model.md)). A shot is
+linked once, when it ends: to the next recipe if you tapped one at or
+before the pump started, else to the default, else to nothing. Each linked shot
+counts one dose of its batch. `brews` shows where a shot ran with
+another profile or temperature than its recipe says, and may suggest the
+one other open recipe that fits. medewi never moves a shot by itself.
 
 `release` makes medewid give up the machine until the given time (it
 returns once the connection is closed, so `medewictl release && levacap …`

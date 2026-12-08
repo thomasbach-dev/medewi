@@ -576,6 +576,31 @@ machine's profiles, and `medewictl profile list` shows their ids.
 Recipe versions made before the upgrade have no profile. `recipe set`
 on such a recipe needs `--profile`.
 
+### Upgrading to schema version 3 (linking shots to recipes)
+
+The release that links shots to recipes upgrades the database from
+schema version 2 (or 1) to 3 at start, in one transaction. It adds
+columns to `brews` and the table `choice`, and changes no existing
+rows. Copy the file first (stop medewid, then `cp` the database
+file), because an older medewid refuses a version 3 file at start
+("store: unsupported schema version 3 (want 2)"). Going back to an
+older medewid needs that copy.
+
+Brews from before the upgrade stay unlinked: they have no reported
+values, so they show no deviation. Move one by hand with `medewictl
+brew move ID --to RECIPE`. Set a default recipe after the upgrade
+(`medewictl recipe default ID`), or new shots stay unlinked. A shot
+that closed with nothing to link to stays unlinked, also when you set a
+default later; move it by hand.
+
+A shot cut by a lost connection can appear as two linked brews; unlink
+one with `medewictl brew move ID --none`. After a daemon restart
+mid-shot the first half stays unlinked and the second is linked.
+
+Start times, the tap of a next recipe and the link use the host's
+clock. A clock that steps back between a tap and the shot sends the
+shot to the default and leaves the tap set.
+
 ## Brew notes
 
 A recorded brew can carry one short note, for example a verdict after

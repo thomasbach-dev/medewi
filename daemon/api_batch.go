@@ -248,11 +248,24 @@ func (a *api) finishBatch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := a.d.Store().FinishBatch(r.Context(), id, a.d.tn.now()); err != nil {
+	cleared, err := a.d.Store().FinishBatch(r.Context(), id, a.d.tn.now())
+	if err != nil {
 		storeFail(w, "batch", "", err)
 		return
 	}
-	a.sendBatch(w, r, id)
+	b, err := a.d.Store().Batch(r.Context(), id)
+	if err != nil {
+		storeFail(w, "batch", "", err)
+		return
+	}
+	type clearedJSON struct {
+		Default bool `json:"default"`
+		Next    bool `json:"next"`
+	}
+	writeJSON(w, http.StatusOK, struct {
+		batchJSON
+		Cleared clearedJSON `json:"cleared"`
+	}{toBatchJSON(b), clearedJSON(cleared)})
 }
 
 func (a *api) reopenBatch(w http.ResponseWriter, r *http.Request) {

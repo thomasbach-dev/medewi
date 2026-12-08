@@ -1,13 +1,16 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -49,18 +52,45 @@ type recipeJSON struct {
 	CreatedAt     time.Time   `json:"created_at"`
 	Ratio         *float64    `json:"ratio"`
 	Current       versionJSON `json:"current"`
+	Default       bool        `json:"default"`
+	Next          bool        `json:"next"`
+	NextUntil     *time.Time  `json:"next_until"` // null unless next
 }
 
-func toRecipeJSON(r store.Recipe) recipeJSON {
+// toRecipeJSON is r with its marks from c.
+func toRecipeJSON(r store.Recipe, c store.Choice) recipeJSON {
 	var ratio *float64
 	if x := r.Ratio(); x != nil {
 		y := math.Round(*x*100) / 100
 		ratio = &y
 	}
-	return recipeJSON{
-		r.ID, r.BatchID, r.DrinkID, r.CoffeeName, r.DrinkName, r.GramsIn, r.DosesLeft,
-		r.BatchFinished, r.CreatedAt, ratio, toVersionJSON(r.Current),
+	out := recipeJSON{
+		ID: r.ID, BatchID: r.BatchID, DrinkID: r.DrinkID, CoffeeName: r.CoffeeName, DrinkName: r.DrinkName,
+		GramsIn: r.GramsIn, DosesLeft: r.DosesLeft, BatchFinished: r.BatchFinished, CreatedAt: r.CreatedAt,
+		Ratio: ratio, Current: toVersionJSON(r.Current),
+		Default: c.DefaultRecipeID != nil && *c.DefaultRecipeID == r.ID,
+		Next:    c.NextRecipeID != nil && *c.NextRecipeID == r.ID,
 	}
+	if out.Next {
+		out.NextUntil = c.NextUntil()
+	}
+	return out
+}
+
+// temperatureWarnings warns when p sets its own PID 1 setpoint more than
+// the tolerance away from tempC; nil when it does not.
+func temperatureWarnings(tempC float64, p store.Profile) []string {
+	var f backup.Profile
+	if err := json.Unmarshal([]byte(p.Fields), &f); err != nil {
+		slog.Warn("api: profile fields", "id", p.ID, "err", err)
+		return nil
+	}
+	// The epsilon keeps a gap of exactly the tolerance from float noise,
+	// as in store.Compare.
+	if f.PID1C == nil || math.Abs(*f.PID1C-tempC) <= store.TemperatureTolerance+1e-9 {
+		return nil
+	}
+	return []string{fmt.Sprintf("temperature_c: %.1f °C, but profile %q sets %.1f °C", tempC, p.Name, *f.PID1C)}
 }
 
 // versionBody is a version as sent; the numbers are pointers to tell a
@@ -120,22 +150,22 @@ func (b versionBody) check(w http.ResponseWriter) (store.RecipeVersion, bool) {
 }
 
 // profileOK answers a 404 for an unknown profile and a 409 for an archived
-// one; a new version may not name either.
-func (a *api) profileOK(w http.ResponseWriter, id int64) bool {
+// one; a new version may not name either. It returns the profile.
+func (a *api) profileOK(w http.ResponseWriter, id int64) (store.Profile, bool) {
 	p, err := a.d.Store().Profile(id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, errors.New("profile_id: no such profile"))
-		return false
+		return p, false
 	}
 	if err != nil {
 		storeFail(w, "profile", "", err)
-		return false
+		return p, false
 	}
 	if p.ArchivedAt != nil {
 		writeErr(w, http.StatusConflict, fmt.Errorf("profile_id: profile #%d is archived", id))
-		return false
+		return p, false
 	}
-	return true
+	return p, true
 }
 
 func (a *api) listRecipes(w http.ResponseWriter, r *http.Request) {
@@ -144,9 +174,13 @@ func (a *api) listRecipes(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "recipe", "", err)
 		return
 	}
+	c, ok := a.choice(w, r)
+	if !ok {
+		return
+	}
 	out := make([]recipeJSON, 0, len(rs))
 	for _, x := range rs {
-		out = append(out, toRecipeJSON(x))
+		out = append(out, toRecipeJSON(x, c))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -167,10 +201,14 @@ func (a *api) getRecipe(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "recipe", "", err)
 		return
 	}
+	c, ok := a.choice(w, r)
+	if !ok {
+		return
+	}
 	out := struct {
 		recipeJSON
 		Versions []versionJSON `json:"versions"`
-	}{toRecipeJSON(rec), make([]versionJSON, 0, len(vs))}
+	}{toRecipeJSON(rec, c), make([]versionJSON, 0, len(vs))}
 	for _, v := range vs {
 		out.Versions = append(out.Versions, toVersionJSON(v))
 	}
@@ -225,7 +263,8 @@ func (a *api) addRecipe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, errors.New("drink_id: no such drink"))
 		return
 	}
-	if !a.profileOK(w, *v.ProfileID) {
+	p, ok := a.profileOK(w, *v.ProfileID)
+	if !ok {
 		return
 	}
 	if b.FinishedAt != nil {
@@ -252,7 +291,14 @@ func (a *api) addRecipe(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "recipe", "", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toRecipeJSON(rec))
+	c, ok := a.choice(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		recipeJSON
+		Warnings []string `json:"warnings,omitempty"`
+	}{toRecipeJSON(rec, c), temperatureWarnings(v.TemperatureC, p)})
 }
 
 func (a *api) addRecipeVersion(w http.ResponseWriter, r *http.Request) {
@@ -273,7 +319,8 @@ func (a *api) addRecipeVersion(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "recipe", "", err)
 		return
 	}
-	if !a.profileOK(w, *v.ProfileID) {
+	p, ok := a.profileOK(w, *v.ProfileID)
+	if !ok {
 		return
 	}
 	nv, err := a.d.Store().AddRecipeVersion(r.Context(), id, v, a.d.tn.now())
@@ -281,5 +328,8 @@ func (a *api) addRecipeVersion(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "recipe", msgBatchFinished, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toVersionJSON(nv))
+	writeJSON(w, http.StatusOK, struct {
+		versionJSON
+		Warnings []string `json:"warnings,omitempty"`
+	}{toVersionJSON(nv), temperatureWarnings(nv.TemperatureC, p)})
 }

@@ -27,7 +27,7 @@ func TestRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTemp(t)
 	start := time.Date(2026, 11, 3, 8, 0, 0, 123456789, time.UTC)
-	id, err := s.BeginBrew(ctx, start)
+	id, err := s.BeginBrew(ctx, start, Reported{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestUnknownVolumeIsNull(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTemp(t)
 	start := time.Date(2026, 11, 20, 5, 24, 16, 0, time.UTC)
-	id, err := s.BeginBrew(ctx, start)
+	id, err := s.BeginBrew(ctx, start, Reported{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestUnknownVolumeIsNull(t *testing.T) {
 func TestReopenKeepsData(t *testing.T) {
 	ctx := context.Background()
 	s, path := openTemp(t)
-	if _, err := s.BeginBrew(ctx, time.Now()); err != nil {
+	if _, err := s.BeginBrew(ctx, time.Now(), Reported{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -131,8 +131,8 @@ func TestCloseDangling(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTemp(t)
 	start := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
-	open, _ := s.BeginBrew(ctx, start)
-	done, _ := s.BeginBrew(ctx, start.Add(time.Hour))
+	open, _ := s.BeginBrew(ctx, start, Reported{})
+	done, _ := s.BeginBrew(ctx, start.Add(time.Hour), Reported{})
 	if err := s.FinishBrew(ctx, done, brew.Summary{
 		StartedAt: start.Add(time.Hour), EndedAt: start.Add(time.Hour + 20*time.Second), Kind: brew.Flush,
 	}); err != nil {
@@ -166,7 +166,7 @@ func TestBrewsLimitNewestFirst(t *testing.T) {
 	base := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
 	var ids []int64
 	for i := range 3 {
-		id, err := s.BeginBrew(ctx, base.Add(time.Duration(i)*time.Hour))
+		id, err := s.BeginBrew(ctx, base.Add(time.Duration(i)*time.Hour), Reported{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -181,13 +181,36 @@ func TestBrewsLimitNewestFirst(t *testing.T) {
 	}
 }
 
+// LastClosedBrew skips an open brew; nil without a closed one.
+func TestLastClosedBrew(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	if b, err := s.LastClosedBrew(ctx); err != nil || b != nil {
+		t.Fatalf("empty store = %+v, %v; want nil", b, err)
+	}
+	base := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	if _, err := s.BeginBrew(ctx, base, Reported{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.LastClosedBrew(ctx); err != nil || b != nil {
+		t.Fatalf("only an open brew = %+v, %v; want nil", b, err)
+	}
+	closed := closedBrew(t, s, base.Add(time.Hour), brew.Shot)
+	if _, err := s.BeginBrew(ctx, base.Add(2*time.Hour), Reported{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.LastClosedBrew(ctx); err != nil || b == nil || b.ID != closed {
+		t.Errorf("= %+v, %v; want brew %d", b, err, closed)
+	}
+}
+
 // TestSetNotes: a note is stored, survives a reopen, can be changed and
 // cleared, and leaves the rest of the brew alone.
 func TestSetNotes(t *testing.T) {
 	ctx := context.Background()
 	s, path := openTemp(t)
 	start := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
-	id, err := s.BeginBrew(ctx, start)
+	id, err := s.BeginBrew(ctx, start, Reported{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,11 +268,11 @@ func TestTimestampsSortAsText(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTemp(t)
 	base := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
-	early, err := s.BeginBrew(ctx, base)
+	early, err := s.BeginBrew(ctx, base, Reported{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	late, err := s.BeginBrew(ctx, base.Add(500*time.Millisecond).In(time.FixedZone("CET", 3600)))
+	late, err := s.BeginBrew(ctx, base.Add(500*time.Millisecond).In(time.FixedZone("CET", 3600)), Reported{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,5 +351,177 @@ func TestReleaseRoundTrip(t *testing.T) {
 		if _, ok, err := s.Release(ctx); err != nil || ok {
 			t.Fatalf("Release after clear = ok %v, %v", ok, err)
 		}
+	}
+}
+
+func TestBeginBrewReported(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	pid := int64(7)
+	if _, err := s.db.Exec(`INSERT INTO profiles (id, fields, label, name, origin, created_at)
+		VALUES (7, 'x', 'TEST A', 'test a', 'machine', '2026-01-01T00:00:00.000000000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	full, err := s.BeginBrew(ctx, start, Reported{Label: "TEST A", SetpointC: f(93.5), ProfileID: &pid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := s.BeginBrew(ctx, start.Add(time.Hour), Reported{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Brew(ctx, full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Reported.Label != "TEST A" || b.Reported.SetpointC == nil || *b.Reported.SetpointC != 93.5 ||
+		b.Reported.ProfileID == nil || *b.Reported.ProfileID != 7 {
+		t.Errorf("reported = %+v", b.Reported)
+	}
+	b, err = s.Brew(ctx, empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Reported.Label != "" || b.Reported.SetpointC != nil || b.Reported.ProfileID != nil {
+		t.Errorf("empty reported = %+v", b.Reported)
+	}
+	if b.Link != "" || b.VersionID != nil || b.RecipeID != nil || b.VersionSeq != 0 ||
+		b.CoffeeName != "" || b.DrinkName != "" || b.GramsInG != nil || b.GramsOutG != nil || b.SuggestedRecipeID != nil {
+		t.Errorf("unlinked brew = %+v", b)
+	}
+}
+
+func TestBrewLinkedNames(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	for _, q := range []string{
+		`INSERT INTO coffees (id, name) VALUES (1, 'medium roast A')`,
+		`INSERT INTO batches (id, coffee_id, opened_on) VALUES (1, 1, '2026-01-01')`,
+		`INSERT INTO drinks (id, name) VALUES (1, 'espresso')`,
+		`INSERT INTO recipes (id, batch_id, drink_id, created_at) VALUES (4, 1, 1, '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO recipe_versions (id, recipe_id, seq, created_at, temperature_c, grind, target_out_g)
+			VALUES (9, 4, 3, '2026-01-01T00:00:00.000000000Z', 93, '12', 36)`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := s.BeginBrew(ctx, time.Now(), Reported{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE brews SET recipe_version_id = 9, link = 'default', grams_in_g = 18,
+		grams_out_g = 36.5, suggested_recipe_id = 4 WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Brew(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Link != "default" || b.VersionID == nil || *b.VersionID != 9 || b.RecipeID == nil || *b.RecipeID != 4 ||
+		b.VersionSeq != 3 || b.CoffeeName != "medium roast A" || b.DrinkName != "espresso" ||
+		b.GramsInG == nil || *b.GramsInG != 18 || b.GramsOutG == nil || *b.GramsOutG != 36.5 ||
+		b.SuggestedRecipeID == nil || *b.SuggestedRecipeID != 4 {
+		t.Errorf("brew = %+v", b)
+	}
+	bs, err := s.Brews(ctx, 10)
+	if err != nil || len(bs) != 1 || bs[0].DrinkName != "espresso" {
+		t.Errorf("Brews = %+v, %v", bs, err)
+	}
+}
+
+func TestBrewsBetween(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	base := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	var ids []int64
+	for i := range 4 {
+		id, err := s.BeginBrew(ctx, base.Add(time.Duration(i)*time.Hour), Reported{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	got := func(since, until *time.Time, limit int) []int64 {
+		t.Helper()
+		bs, err := s.BrewsBetween(ctx, since, until, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []int64
+		for _, b := range bs {
+			out = append(out, b.ID)
+		}
+		return out
+	}
+	eq := func(name string, g []int64, want ...int64) {
+		t.Helper()
+		if len(g) != len(want) {
+			t.Errorf("%s: %v, want %v", name, g, want)
+			return
+		}
+		for i := range g {
+			if g[i] != want[i] {
+				t.Errorf("%s: %v, want %v", name, g, want)
+				return
+			}
+		}
+	}
+	since, until := base.Add(time.Hour), base.Add(2*time.Hour)
+	eq("open", got(nil, nil, 10), ids[3], ids[2], ids[1], ids[0])
+	eq("both inclusive", got(&since, &until, 10), ids[2], ids[1])
+	eq("since only", got(&since, nil, 10), ids[3], ids[2], ids[1])
+	eq("until only", got(nil, &until, 10), ids[2], ids[1], ids[0])
+	eq("limit", got(nil, nil, 2), ids[3], ids[2])
+	eq("limit with bounds", got(&since, &until, 1), ids[2])
+}
+
+func TestBrewBatchGramsIn(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	for _, q := range []string{
+		`INSERT INTO coffees (id, name) VALUES (1, 'medium roast A')`,
+		`INSERT INTO batches (id, coffee_id, opened_on, grams_in) VALUES (1, 1, '2026-01-01', 18.5)`,
+		`INSERT INTO batches (id, coffee_id, opened_on) VALUES (2, 1, '2026-01-02')`,
+		`INSERT INTO drinks (id, name) VALUES (1, 'espresso')`,
+		`INSERT INTO recipes (id, batch_id, drink_id, created_at) VALUES (1, 1, 1, '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO recipes (id, batch_id, drink_id, created_at) VALUES (2, 2, 1, '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO recipe_versions (id, recipe_id, seq, created_at, temperature_c, grind, target_out_g)
+			VALUES (1, 1, 1, '2026-01-01T00:00:00.000000000Z', 93, '12', 36)`,
+		`INSERT INTO recipe_versions (id, recipe_id, seq, created_at, temperature_c, grind, target_out_g)
+			VALUES (2, 2, 1, '2026-01-01T00:00:00.000000000Z', 93, '12', 36)`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids [3]int64
+	for i, version := range []any{1, 2, nil} {
+		id, err := s.BeginBrew(ctx, time.Now(), Reported{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE brews SET recipe_version_id = ? WHERE id = ?`, version, id); err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = id
+	}
+	// Linked to a batch with grams in, linked to one without, unlinked.
+	for i, want := range []*float64{fp(18.5), nil, nil} {
+		b, err := s.Brew(ctx, ids[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (b.BatchGramsInG == nil) != (want == nil) || want != nil && *b.BatchGramsInG != *want {
+			t.Errorf("brew %d: BatchGramsInG = %v, want %v", ids[i], b.BatchGramsInG, want)
+		}
+	}
+}
+
+func TestBrewNotFound(t *testing.T) {
+	s, _ := openTemp(t)
+	if _, err := s.Brew(context.Background(), 99); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }
