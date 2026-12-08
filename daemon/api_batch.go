@@ -248,7 +248,7 @@ func (a *api) finishBatch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := a.d.Store().FinishBatch(r.Context(), id, a.d.tn.now()); err != nil {
+	if _, err := a.d.Store().FinishBatch(r.Context(), id, a.d.tn.now()); err != nil {
 		storeFail(w, "batch", "", err)
 		return
 	}

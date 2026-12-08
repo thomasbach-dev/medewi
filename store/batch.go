@@ -208,10 +208,51 @@ func (s *Store) PortionBatch(ctx context.Context, id int64, p Portion, at time.T
 	return tx.Commit()
 }
 
-// FinishBatch marks the batch finished at at; a finished batch stays as it
-// is. An unknown batch gives ErrNotFound.
-func (s *Store) FinishBatch(ctx context.Context, id int64, at time.Time) error {
-	return s.setFinished(ctx, id, `UPDATE batches SET finished_at = ? WHERE id = ? AND finished_at IS NULL`, ts(at))
+// FinishBatch marks the batch finished at at, and clears the default and
+// the next recipe where they belong to this batch, in one transaction. A
+// finished batch stays as it is and clears nothing. An unknown batch gives
+// ErrNotFound.
+func (s *Store) FinishBatch(ctx context.Context, id int64, at time.Time) (Cleared, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Cleared{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE batches SET finished_at = ? WHERE id = ? AND finished_at IS NULL`, ts(at), id)
+	if err != nil {
+		return Cleared{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Cleared{}, err
+	}
+	if n == 0 {
+		if err := batchExists(ctx, tx, id); err != nil {
+			return Cleared{}, err
+		}
+		return Cleared{}, tx.Commit()
+	}
+	const mine = `(SELECT id FROM recipes WHERE batch_id = ?)`
+	var cleared Cleared
+	res, err = tx.ExecContext(ctx, `UPDATE choice SET default_recipe_id = NULL
+		WHERE default_recipe_id IN `+mine, id)
+	if err != nil {
+		return Cleared{}, err
+	}
+	if n, err = res.RowsAffected(); err != nil {
+		return Cleared{}, err
+	}
+	cleared.Default = n > 0
+	res, err = tx.ExecContext(ctx, `UPDATE choice SET next_recipe_id = NULL, next_set_at = NULL
+		WHERE next_recipe_id IN `+mine, id)
+	if err != nil {
+		return Cleared{}, err
+	}
+	if n, err = res.RowsAffected(); err != nil {
+		return Cleared{}, err
+	}
+	cleared.Next = n > 0
+	return cleared, tx.Commit()
 }
 
 // ReopenBatch clears the finished mark; an open batch stays as it is. An

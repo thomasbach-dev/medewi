@@ -148,7 +148,7 @@ func TestRecipesOfFinishedBatches(t *testing.T) {
 	if _, err := s.AddRecipe(ctx, b2, d, v, at); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishBatch(ctx, b1, at); err != nil {
+	if _, err := s.FinishBatch(ctx, b1, at); err != nil {
 		t.Fatal(err)
 	}
 	open, err := s.Recipes(ctx, false)

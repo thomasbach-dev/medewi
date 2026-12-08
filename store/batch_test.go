@@ -155,7 +155,7 @@ func TestFinishAndReopen(t *testing.T) {
 		t.Fatalf("Batches(false) = %+v, %v", open, err)
 	}
 	at := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
-	if err := s.FinishBatch(ctx, id, at); err != nil {
+	if _, err := s.FinishBatch(ctx, id, at); err != nil {
 		t.Fatal(err)
 	}
 	open, err = s.Batches(ctx, false)
@@ -166,7 +166,7 @@ func TestFinishAndReopen(t *testing.T) {
 	if err != nil || len(all) != 1 || all[0].FinishedAt == nil || !all[0].FinishedAt.Equal(at) {
 		t.Fatalf("Batches(true) = %+v, %v", all, err)
 	}
-	if err := s.FinishBatch(ctx, id, at.Add(time.Hour)); err != nil {
+	if _, err := s.FinishBatch(ctx, id, at.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	all, _ = s.Batches(ctx, true)
@@ -186,7 +186,7 @@ func TestFinishAndReopen(t *testing.T) {
 	if err := s.ReopenBatch(ctx, id); err != nil {
 		t.Errorf("reopen open batch: %v", err)
 	}
-	if err := s.FinishBatch(ctx, 99, at); !errors.Is(err, ErrNotFound) {
+	if _, err := s.FinishBatch(ctx, 99, at); !errors.Is(err, ErrNotFound) {
 		t.Errorf("finish unknown: %v, want ErrNotFound", err)
 	}
 	if err := s.ReopenBatch(ctx, 99); !errors.Is(err, ErrNotFound) {
