@@ -278,11 +278,42 @@ func batchCorrect(cfg *config, args []string, e env) int {
 	return c.putBatch(id, func(b *batchBody) { b.Correction += *by })
 }
 
-func batchFinish(cfg *config, args []string, e env) int { return batchAction(cfg, args, e, "finish") }
+// batchFinish finishes the batch and tells what that cleared.
+func batchFinish(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "batch", "finish", "batch finish ID")
+	if code, done := c.parse(args, 1); done {
+		return code
+	}
+	id, err := idArg(c.args[0])
+	if err != nil {
+		return usageErr(e, "%v", err)
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var r struct {
+		batchRec
+		Cleared struct {
+			Default bool `json:"default"`
+			Next    bool `json:"next"`
+		} `json:"cleared"`
+	}
+	if code := apiCall(e, c.client, http.MethodPost, fmt.Sprintf("%s/api/batches/%d/finish", c.base, id), nil, &r); code != 0 {
+		return code
+	}
+	_, _ = fmt.Fprintln(e.stdout, r.line())
+	if r.Cleared.Default {
+		_, _ = fmt.Fprintln(e.stdout, "the default recipe is cleared; shots link to nothing until you set one")
+	}
+	if r.Cleared.Next {
+		_, _ = fmt.Fprintln(e.stdout, "the next recipe is cleared")
+	}
+	return 0
+}
 
 func batchReopen(cfg *config, args []string, e env) int { return batchAction(cfg, args, e, "reopen") }
 
-// batchAction is finish and reopen: one POST on the batch, no body.
+// batchAction is reopen: one POST on the batch, no body.
 func batchAction(cfg *config, args []string, e env, action string) int {
 	c := newAction(cfg, e, "batch", action, "batch "+action+" ID")
 	if code, done := c.parse(args, 1); done {

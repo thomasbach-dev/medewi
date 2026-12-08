@@ -24,9 +24,9 @@ const (
 		`"dose":"Dbl Espresso","dose_volume_ml":62,"note":"a bit sour","profile_id":1,"profile_name":"TEST A","profile_label":"TEST A"}]}`
 )
 
-const recipeOneLines = "#1  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4\n" +
-	"    92.0 °C, profile \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
-	"    doses left: 14\n"
+const recipeOneLines = "open     #1  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4\n" +
+	"             92.0 °C, profile \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
+	"             doses left: 14\n"
 
 // local is the text of a UTC time as the test machine's zone shows it.
 func local(t *testing.T, utc string) string {
@@ -151,9 +151,9 @@ func TestRecipeListAndShow(t *testing.T) {
 		"/api/recipes/1": recipeOneShow,
 	})
 	want := recipeOneLines +
-		"#2  dark roast B / espresso  (batch #4, finished)   grind 1.9\n" +
-		"    89.0 °C, 32 g out, Espresso 41 ml\n" +
-		"    doses left: not portioned\n"
+		"finished #2  dark roast B / espresso  (batch #4, finished)   grind 1.9\n" +
+		"             89.0 °C, 32 g out, Espresso 41 ml\n" +
+		"             doses left: not portioned\n"
 	for _, args := range [][]string{{"recipe"}, {"recipe", "list"}, {"recipe", "--all"}} {
 		code, out, errs := execAt(t, srv, args...)
 		if code != 0 || out != want {

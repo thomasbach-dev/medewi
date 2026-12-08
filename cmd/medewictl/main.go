@@ -105,6 +105,17 @@ func usage(w io.Writer) {
                              adds a version; without --profile it keeps the
                              current version's profile
   recipe show ID             the versions, newest first
+  recipe default ID|none     the recipe a new shot links to
+  recipe next ID|none        the recipe of the next shot, for 30 minutes
+
+  brews [--since T] [--until T] [--limit N]
+                             the newest brews (default 20) with their recipe
+  brew show ID               one brew, with what it reported
+  brew move ID (--to RECIPE | --suggested | --none)
+  brew weigh ID [--in G|none] [--out G|none]
+                             the one not given is kept
+  brew drop-suggestion ID    a shot links once, when it ends; only brew move
+                             changes it later
 
   machine read               read the machine's profiles and doses now
   machine show               the last read; STALE when the machine has moved on

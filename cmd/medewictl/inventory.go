@@ -28,7 +28,7 @@ func init() {
 
 // apiCall runs one request and decodes a 200 body into out (nil: ignore). For
 // any other status it prints "medewictl: <the body's error text>" and returns
-// 1; a transport error is 1 too. body nil sends none (GET).
+// 1; a transport error is 1 too. body nil sends none (GET, DELETE).
 func apiCall(e env, client *http.Client, method, url string, body, out any) int {
 	var (
 		resp *http.Response
@@ -40,6 +40,11 @@ func apiCall(e env, client *http.Client, method, url string, body, out any) int 
 		resp, raw, err = get(client, url)
 	case http.MethodPut:
 		resp, raw, err = putJSON(client, url, body)
+	case http.MethodDelete:
+		var req *http.Request
+		if req, err = http.NewRequest(http.MethodDelete, url, nil); err == nil {
+			resp, raw, err = do(client, req)
+		}
 	default:
 		resp, raw, err = postJSON(client, url, body)
 	}
