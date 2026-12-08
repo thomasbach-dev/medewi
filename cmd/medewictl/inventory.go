@@ -52,6 +52,12 @@ func apiCall(e env, client *http.Client, method, url string, body, out any) int 
 		_, _ = fmt.Fprintf(e.stderr, "medewictl: %v\n", err)
 		return 1
 	}
+	return decodeReply(e, resp, raw, out)
+}
+
+// decodeReply decodes a 200 body into out (nil: ignore). For any other
+// status it prints "medewictl: <the body's error text>" and returns 1.
+func decodeReply(e env, resp *http.Response, raw []byte, out any) int {
 	if resp.StatusCode != http.StatusOK {
 		var r struct {
 			Error string `json:"error"`

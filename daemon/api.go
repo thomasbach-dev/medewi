@@ -321,6 +321,7 @@ func (a *api) note(w http.ResponseWriter, r *http.Request) {
 	err = a.d.SetBrewNote(r.Context(), id, *body.Text)
 	switch {
 	case err == nil:
+		a.d.refreshLastBrew(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "notes": *body.Text})
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, errors.New("no such brew"))

@@ -15,8 +15,7 @@ func init() {
 	recordCommands["brew"] = brewMain
 }
 
-// maxBrews is the most brews the daemon lists in one answer; brew show and
-// brew weigh look for the brew in such a list, as there is no route for one.
+// maxBrews is the most brews the daemon lists in one answer.
 const maxBrews = 500
 
 type brewRecipeRec struct {
@@ -24,6 +23,8 @@ type brewRecipeRec struct {
 	VersionSeq int    `json:"version_seq"`
 	CoffeeName string `json:"coffee_name"`
 	DrinkName  string `json:"drink_name"`
+	// BatchGramsInG is the grams in of the recipe's batch; nil without.
+	BatchGramsInG *float64 `json:"batch_grams_in_g"`
 }
 
 type reportedRec struct {
@@ -65,7 +66,8 @@ type brewRec struct {
 }
 
 // weights is "18.2 g in  44 g out (1:2.4)", or only the weight that is set.
-// The ratio needs the brew's own grams in.
+// The ratio is grams out per gram in: the brew's own grams in, else the
+// batch's. Without grams out there is none.
 func (b brewRec) weights() string {
 	var in, out, ratio string
 	if b.GramsInG != nil {
@@ -74,8 +76,12 @@ func (b brewRec) weights() string {
 	if b.GramsOutG != nil {
 		out = num(*b.GramsOutG) + " g out"
 	}
-	if b.GramsInG != nil && b.GramsOutG != nil {
-		ratio = fmt.Sprintf(" (1:%.1f)", *b.GramsOutG / *b.GramsInG)
+	base := b.GramsInG
+	if base == nil && b.Recipe != nil {
+		base = b.Recipe.BatchGramsInG
+	}
+	if base != nil && b.GramsOutG != nil {
+		ratio = fmt.Sprintf(" (1:%.1f)", *b.GramsOutG / *base)
 	}
 	return join("  ", in, out) + ratio
 }
@@ -228,18 +234,21 @@ func brewsList(cfg *config, args []string, e env) int {
 	return 0
 }
 
-// findBrew looks the brew up in the daemon's newest brews: there is no route
-// for one brew.
+// findBrew reads one brew; an unknown id is "no brew N".
 func (c *recordCmd) findBrew(id int64) (*brewRec, int) {
-	var bs []brewRec
-	if code := c.listAll(fmt.Sprintf("/api/brews?limit=%d", maxBrews), &bs); code != 0 {
-		return nil, code
+	resp, raw, err := get(c.client, fmt.Sprintf("%s/api/brews/%d", c.base, id))
+	if err != nil {
+		_, _ = fmt.Fprintf(c.e.stderr, "medewictl: %v\n", err)
+		return nil, 1
 	}
-	b := findByID(bs, id, func(b brewRec) int64 { return b.ID })
-	if b == nil {
+	if resp.StatusCode == http.StatusNotFound {
 		return nil, noRecord(c.e, "brew", id)
 	}
-	return b, 0
+	var b brewRec
+	if code := decodeReply(c.e, resp, raw, &b); code != 0 {
+		return nil, code
+	}
+	return &b, 0
 }
 
 func brewShow(cfg *config, args []string, e env) int {

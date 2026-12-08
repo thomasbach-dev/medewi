@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 // TEST A at 92 °C) and recipe 2 (Lungo, TEST B at 94 °C), made at 09:00.
 type brewEnv struct {
 	h   http.Handler
+	d   *Daemon
 	st  *store.Store
 	now *time.Time // the daemon's clock; tests may move it
 }
@@ -30,7 +32,7 @@ func newBrewEnv(t *testing.T) *brewEnv {
 	*e.now = brewEnvStart
 	d := New(daemonConfig("127.0.0.1:1", st))
 	d.tn.now = func() time.Time { return *e.now }
-	e.h = NewHandler(d, nil)
+	e.d, e.h = d, NewHandler(d, nil)
 	wantCode(t, invDo(t, e.h, "POST", "/api/coffees", `{"name":"medium roast A"}`), 200, "")
 	wantCode(t, invDo(t, e.h, "POST", "/api/drinks", `{"name":"Espresso"}`), 200, "")
 	wantCode(t, invDo(t, e.h, "POST", "/api/drinks", `{"name":"Lungo"}`), 200, "")
@@ -101,7 +103,8 @@ func TestAPIBrewJSON(t *testing.T) {
 	says := obj(dev["says"])
 	if b["link"] != "default" || b["suggestion"] != nil ||
 		r["recipe_id"] != float64(1) || r["version_id"] != float64(1) || r["version_seq"] != float64(1) ||
-		r["coffee_name"] != "medium roast A" || r["drink_name"] != "Espresso" || len(r) != 5 ||
+		r["coffee_name"] != "medium roast A" || r["drink_name"] != "Espresso" ||
+		r["batch_grams_in_g"] != nil || len(r) != 6 ||
 		dev["profile"] != "same" || dev["temperature"] != "same" || len(dev) != 3 ||
 		says["profile_name"] != "TEST A" || says["profile_label"] != "TEST A" || says["temperature_c"] != float64(92) ||
 		rep["label"] != "TEST A" || rep["setpoint_c"] != 92.2 || rep["profile_id"] != float64(1) || rep["profile_name"] != "TEST A" {
@@ -122,6 +125,78 @@ func TestAPIBrewJSON(t *testing.T) {
 	dev = obj(decode[map[string]any](t, rec)["deviation"])
 	if dev["profile"] != "unknown" || dev["temperature"] != "unknown" {
 		t.Fatalf("unknown = %v", dev)
+	}
+}
+
+func TestAPIBrewByID(t *testing.T) {
+	t.Parallel()
+	e := newBrewEnv(t)
+	wantCode(t, invDo(t, e.h, "PUT", "/api/choice/default", `{"recipe_id":1}`), 200, "")
+	at := brewEnvStart.Add(10 * time.Minute)
+	linked := e.brew(t, at, brew.Shot, store.Reported{Label: "TEST B", SetpointC: f64(94), ProfileID: i64(2)})
+	unlinked := e.brew(t, at.Add(time.Minute), brew.Flush, store.Reported{})
+	for _, id := range []int64{linked, unlinked} {
+		rec := apiDo(t, e.h, "GET", "/api/brews/"+itoa(id), "")
+		wantCode(t, rec, 200, "")
+		if got, want := decode[map[string]any](t, rec), brewByID(t, e.h, id); !reflect.DeepEqual(got, want) {
+			t.Errorf("brew %d: %v, want the list's %v", id, got, want)
+		}
+	}
+	for _, p := range []string{"999", "0", "-1", "x"} {
+		wantCode(t, apiDo(t, e.h, "GET", "/api/brews/"+p, ""), 404, "no such brew")
+	}
+}
+
+// A linked brew carries the grams in of its batch; null without any.
+func TestAPIBrewBatchGramsIn(t *testing.T) {
+	t.Parallel()
+	e := newBrewEnv(t)
+	wantCode(t, invDo(t, e.h, "PUT", "/api/choice/default", `{"recipe_id":1}`), 200, "")
+	id := e.brew(t, brewEnvStart.Add(10*time.Minute), brew.Shot, store.Reported{})
+	if g, ok := obj(brewByID(t, e.h, id)["recipe"])["batch_grams_in_g"]; !ok || g != nil {
+		t.Errorf("batch without grams in: %v, %v", g, ok)
+	}
+	wantCode(t, invDo(t, e.h, "POST", "/api/batches/1/portion", `{"grams_in":18.5,"doses":16,"frozen_on":"2026-12-02"}`), 200, "")
+	if g := obj(brewByID(t, e.h, id)["recipe"])["batch_grams_in_g"]; g != 18.5 {
+		t.Errorf("portioned batch: %v, want 18.5", g)
+	}
+	rec := apiDo(t, e.h, "GET", "/api/brews/"+itoa(id), "")
+	if g := obj(decode[map[string]any](t, rec)["recipe"])["batch_grams_in_g"]; g != 18.5 {
+		t.Errorf("by id: %v, want 18.5", g)
+	}
+}
+
+// A change to the last brew shows in the status.
+func TestAPIStatusLastBrewFollowsChanges(t *testing.T) {
+	t.Parallel()
+	e := newBrewEnv(t)
+	wantCode(t, invDo(t, e.h, "PUT", "/api/choice/default", `{"recipe_id":1}`), 200, "")
+	id := e.brew(t, brewEnvStart.Add(10*time.Minute), brew.Shot, store.Reported{Label: "TEST B", SetpointC: f64(94), ProfileID: i64(2)})
+	e.d.refreshLastBrew(context.Background())
+	last := func() map[string]any {
+		t.Helper()
+		return obj(decode[map[string]any](t, apiDo(t, e.h, "GET", "/api/status", ""))["last_brew"])
+	}
+	if l := last(); l["link"] != "default" || l["suggestion"] == nil {
+		t.Fatalf("before: %v", l)
+	}
+	path := "/api/brews/" + itoa(id)
+
+	wantCode(t, invDo(t, e.h, "POST", path+"/move", `{"recipe_id":2}`), 200, "")
+	if l := last(); l["link"] != "moved" || obj(l["recipe"])["recipe_id"] != float64(2) {
+		t.Errorf("after move: %v", l)
+	}
+	wantCode(t, invDo(t, e.h, "PUT", path+"/weights", `{"grams_in_g":18,"grams_out_g":44}`), 200, "")
+	if l := last(); l["grams_in_g"] != float64(18) || l["grams_out_g"] != float64(44) {
+		t.Errorf("after weights: %v", l)
+	}
+	wantCode(t, apiDo(t, e.h, "DELETE", path+"/suggestion", ""), 200, "")
+	if l := last(); l["suggestion"] != nil {
+		t.Errorf("after dropping the suggestion: %v", l)
+	}
+	wantCode(t, invDo(t, e.h, "POST", path+"/note", `{"text":"sour"}`), 200, "")
+	if l := last(); l["notes"] != "sour" {
+		t.Errorf("after note: %v", l)
 	}
 }
 

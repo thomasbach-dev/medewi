@@ -454,6 +454,48 @@ func TestBrewsBetween(t *testing.T) {
 	eq("limit with bounds", got(&since, &until, 1), ids[2])
 }
 
+func TestBrewBatchGramsIn(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	for _, q := range []string{
+		`INSERT INTO coffees (id, name) VALUES (1, 'medium roast A')`,
+		`INSERT INTO batches (id, coffee_id, opened_on, grams_in) VALUES (1, 1, '2026-01-01', 18.5)`,
+		`INSERT INTO batches (id, coffee_id, opened_on) VALUES (2, 1, '2026-01-02')`,
+		`INSERT INTO drinks (id, name) VALUES (1, 'espresso')`,
+		`INSERT INTO recipes (id, batch_id, drink_id, created_at) VALUES (1, 1, 1, '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO recipes (id, batch_id, drink_id, created_at) VALUES (2, 2, 1, '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO recipe_versions (id, recipe_id, seq, created_at, temperature_c, grind, target_out_g)
+			VALUES (1, 1, 1, '2026-01-01T00:00:00.000000000Z', 93, '12', 36)`,
+		`INSERT INTO recipe_versions (id, recipe_id, seq, created_at, temperature_c, grind, target_out_g)
+			VALUES (2, 2, 1, '2026-01-01T00:00:00.000000000Z', 93, '12', 36)`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids [3]int64
+	for i, version := range []any{1, 2, nil} {
+		id, err := s.BeginBrew(ctx, time.Now(), Reported{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE brews SET recipe_version_id = ? WHERE id = ?`, version, id); err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = id
+	}
+	// Linked to a batch with grams in, linked to one without, unlinked.
+	for i, want := range []*float64{fp(18.5), nil, nil} {
+		b, err := s.Brew(ctx, ids[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (b.BatchGramsInG == nil) != (want == nil) || want != nil && *b.BatchGramsInG != *want {
+			t.Errorf("brew %d: BatchGramsInG = %v, want %v", ids[i], b.BatchGramsInG, want)
+		}
+	}
+}
+
 func TestBrewNotFound(t *testing.T) {
 	s, _ := openTemp(t)
 	if _, err := s.Brew(context.Background(), 99); !errors.Is(err, ErrNotFound) {

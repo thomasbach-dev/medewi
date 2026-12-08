@@ -44,6 +44,9 @@ type Brew struct {
 
 	GramsInG, GramsOutG *float64
 	SuggestedRecipeID   *int64
+	// BatchGramsInG is the grams in of the linked version's batch; nil when
+	// unlinked or when the batch has none. Read-only.
+	BatchGramsInG *float64
 }
 
 // Reported is what the machine said when a brew's pump started.
@@ -196,7 +199,7 @@ const brewSelect = `SELECT b.id, b.started_at, b.ended_at, b.kind,
 	b.duration_s, b.peak_bar, b.volume_ml, b.notes,
 	b.reported_label, b.reported_setpoint_c, b.reported_profile_id,
 	b.link, b.recipe_version_id, r.id, v.seq, c.name, d.name,
-	b.grams_in_g, b.grams_out_g, b.suggested_recipe_id
+	b.grams_in_g, b.grams_out_g, b.suggested_recipe_id, ba.grams_in
 	FROM brews b
 	LEFT JOIN recipe_versions v ON v.id = b.recipe_version_id
 	LEFT JOIN recipes r ON r.id = v.recipe_id
@@ -210,14 +213,14 @@ func scanBrew(row rowScanner) (Brew, error) {
 		started                           string
 		ended, kind, coffee, drink        sql.NullString
 		dur, peak, volume, setpoint       sql.NullFloat64
-		gin, gout                         sql.NullFloat64
+		gin, gout, bgin                   sql.NullFloat64
 		profile, version, recipe, suggest sql.NullInt64
 		seq                               sql.NullInt64
 	)
 	if err := row.Scan(&b.ID, &started, &ended, &kind, &dur, &peak, &volume, &b.Notes,
 		&b.Reported.Label, &setpoint, &profile,
 		&b.Link, &version, &recipe, &seq, &coffee, &drink,
-		&gin, &gout, &suggest); err != nil {
+		&gin, &gout, &suggest, &bgin); err != nil {
 		return Brew{}, err
 	}
 	var err error
@@ -239,6 +242,7 @@ func scanBrew(row rowScanner) (Brew, error) {
 	b.VersionSeq, b.CoffeeName, b.DrinkName = int(seq.Int64), coffee.String, drink.String
 	b.GramsInG, b.GramsOutG = nf(gin), nf(gout)
 	b.SuggestedRecipeID = ni(suggest)
+	b.BatchGramsInG = nf(bgin)
 	return b, nil
 }
 

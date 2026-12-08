@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -30,6 +31,26 @@ const (
 func brewJSON(id int, h, m int, kind, dur, vol, rest string) string {
 	return fmt.Sprintf(`{"id":%d,"started_at":"%s","ended_at":"%s","kind":"%s","duration_s":%s,"peak_bar":9,"volume_ml":%s,"notes":""%s}`,
 		id, stamp(h, m), stamp(h, m+1), kind, dur, vol, rest)
+}
+
+// brewOne is brew id of brewList, as GET /api/brews/ID answers it.
+func brewOne(t *testing.T, id int) string {
+	t.Helper()
+	var all []json.RawMessage
+	if err := json.Unmarshal([]byte(brewList(t)), &all); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range all {
+		var h struct{ ID int }
+		if err := json.Unmarshal(b, &h); err != nil {
+			t.Fatal(err)
+		}
+		if h.ID == id {
+			return string(b)
+		}
+	}
+	t.Fatalf("no brew %d in the list", id)
+	return ""
 }
 
 func brewList(t *testing.T) string {
@@ -132,7 +153,9 @@ func TestBrewLineDetails(t *testing.T) {
 }
 
 func TestBrewShow(t *testing.T) {
-	srv := newInvServer(t, map[string]string{"/api/brews": brewList(t)})
+	srv := newInvServer(t, map[string]string{"/api/brews/413": brewOne(t, 413)})
+	srv.getCodes = map[string]int{"/api/brews/999": http.StatusNotFound}
+	srv.lists["/api/brews/999"] = `{"ok":false,"error":"no such brew"}`
 	code, out, errs := execAt(t, srv, "brew", "show", "413")
 	want := "#413 16:02  shot  27.8 s  40 ml  medium roast A / cappuccino v2  (default)\n" +
 		"     ran with TEST B at 89.0 °C; the recipe says \"soak\" at 92.0 °C\n" +
@@ -141,8 +164,8 @@ func TestBrewShow(t *testing.T) {
 	if code != 0 || out != want {
 		t.Errorf("exit %d, %s, stdout:\n%s", code, errs, out)
 	}
-	if r := srv.seen(); r[0].path != "/api/brews?limit=500" {
-		t.Errorf("requested %q", r[0].path)
+	if r := srv.seen(); len(r) != 1 || r[0].method != "GET" || r[0].path != "/api/brews/413" {
+		t.Errorf("requested %+v", r)
 	}
 	code, _, errs = execAt(t, srv, "brew", "show", "999")
 	if code != 1 || errs != "medewictl: no brew 999\n" {
@@ -150,6 +173,34 @@ func TestBrewShow(t *testing.T) {
 	}
 	if code, _, _ := execAt(t, srv, "brew", "show", "x"); code != 2 {
 		t.Errorf("bad id: exit %d", code)
+	}
+}
+
+// The ratio uses the brew's grams in, else the batch's; none without grams out.
+func TestBrewRatioFromBatchGramsIn(t *testing.T) {
+	recipe := func(batch string) string {
+		return `{"recipe_id":1,"version_id":2,"version_seq":2,"coffee_name":"medium roast A","drink_name":"cappuccino","batch_grams_in_g":` + batch + `}`
+	}
+	one := func(in, out, batch string) string {
+		return brewJSON(414, 16, 40, "shot", "29", "44", `,"link":"default","recipe":`+recipe(batch)+
+			`,"reported":`+noReported+`,"grams_in_g":`+in+`,"grams_out_g":`+out+`,"deviation":null,"suggestion":null`)
+	}
+	const tail = "  medium roast A / cappuccino v2  (default)\n"
+	for _, c := range []struct{ in, out, batch, want string }{
+		{"null", "44", "18.5", "44 g out (1:2.4)"},
+		{"20", "44", "18.5", "20.0 g in  44 g out (1:2.2)"},
+		{"null", "null", "18.5", ""},
+		{"null", "44", "null", "44 g out"},
+	} {
+		srv := newInvServer(t, map[string]string{"/api/brews/414": one(c.in, c.out, c.batch)})
+		code, out, errs := execAt(t, srv, "brew", "show", "414")
+		want := "#414 16:40  shot  29.0 s  44 ml  " + c.want + tail
+		if c.want == "" {
+			want = "#414 16:40  shot  29.0 s  44 ml" + tail
+		}
+		if code != 0 || !strings.HasPrefix(out, want) {
+			t.Errorf("%+v: exit %d, %q, %s", c, code, out, errs)
+		}
 	}
 }
 
@@ -195,7 +246,9 @@ func TestBrewMove(t *testing.T) {
 func TestBrewWeigh(t *testing.T) {
 	cur := brewJSON(414, 16, 40, "shot", "29", "44", `,"link":"moved","recipe":`+recipeJSONFmt+
 		`,"reported":`+noReported+`,"grams_in_g":18,"grams_out_g":40,"deviation":null,"suggestion":null`)
-	srv := newInvServer(t, map[string]string{"/api/brews": "[" + cur + "]"})
+	srv := newInvServer(t, map[string]string{"/api/brews/414": cur})
+	srv.getCodes = map[string]int{"/api/brews/999": http.StatusNotFound}
+	srv.lists["/api/brews/999"] = `{"ok":false,"error":"no such brew"}`
 	srv.reply = brewJSON(414, 16, 40, "shot", "29", "44", `,"link":"moved","recipe":`+recipeJSONFmt+
 		`,"reported":`+noReported+`,"grams_in_g":18.2,"grams_out_g":44,"deviation":null,"suggestion":null`)
 
@@ -212,7 +265,7 @@ func TestBrewWeigh(t *testing.T) {
 	if code, _, errs = execAt(t, srv, "brew", "weigh", "414", "--out", "42"); code != 0 {
 		t.Fatalf("exit %d, %s", code, errs)
 	}
-	if r := srv.seen(); r[len(r)-2].path != "/api/brews?limit=500" || r[len(r)-1].body != `{"grams_in_g":18,"grams_out_g":42}` {
+	if r := srv.seen(); r[len(r)-2].method != "GET" || r[len(r)-2].path != "/api/brews/414" || r[len(r)-1].body != `{"grams_in_g":18,"grams_out_g":42}` {
 		t.Errorf("carry-over sent %+v", r[len(r)-2:])
 	}
 	if code, _, errs = execAt(t, srv, "brew", "weigh", "414", "--in", "none"); code != 0 {

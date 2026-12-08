@@ -20,6 +20,7 @@ const (
 
 func (a *api) brewRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/brews", a.brews)
+	mux.HandleFunc("GET /api/brews/{id}", a.brewByID)
 	mux.HandleFunc("GET /api/brews/{id}/points", a.points)
 	mux.HandleFunc("POST /api/brews/{id}/note", a.note)
 	mux.HandleFunc("POST /api/brews/{id}/move", a.moveBrew)
@@ -51,6 +52,8 @@ type brewRecipeJSON struct {
 	VersionSeq int    `json:"version_seq"`
 	CoffeeName string `json:"coffee_name"`
 	DrinkName  string `json:"drink_name"`
+	// BatchGramsInG is the grams in of the recipe's batch; null without.
+	BatchGramsInG *float64 `json:"batch_grams_in_g"`
 }
 
 type reportedJSON struct {
@@ -121,7 +124,7 @@ func (v *brewView) brew(b store.Brew) (brewJSON, error) {
 		out.Reported.ProfileName = name
 	}
 	if b.VersionID != nil && b.RecipeID != nil {
-		out.Recipe = &brewRecipeJSON{*b.RecipeID, *b.VersionID, b.VersionSeq, b.CoffeeName, b.DrinkName}
+		out.Recipe = &brewRecipeJSON{*b.RecipeID, *b.VersionID, b.VersionSeq, b.CoffeeName, b.DrinkName, b.BatchGramsInG}
 		ver, err := v.version(*b.RecipeID, *b.VersionID)
 		if err != nil {
 			return out, err
@@ -243,6 +246,20 @@ func brewPathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
+// brewByID answers one brew.
+func (a *api) brewByID(w http.ResponseWriter, r *http.Request) {
+	if id, ok := brewPathID(w, r); ok {
+		a.sendBrew(w, r, id)
+	}
+}
+
+// changed answers a brew the barista has just changed. If it is the last
+// brew, the status follows the change.
+func (a *api) changed(w http.ResponseWriter, r *http.Request, id int64) {
+	a.d.refreshLastBrew(r.Context())
+	a.sendBrew(w, r, id)
+}
+
 // sendBrew answers with the stored brew id.
 func (a *api) sendBrew(w http.ResponseWriter, r *http.Request, id int64) {
 	b, err := a.d.Store().Brew(r.Context(), id)
@@ -301,7 +318,7 @@ func (a *api) moveBrew(w http.ResponseWriter, r *http.Request) {
 	err := st.MoveBrew(ctx, id, target)
 	switch {
 	case err == nil:
-		a.sendBrew(w, r, id)
+		a.changed(w, r, id)
 	case errors.Is(err, store.ErrNotFound) && strings.HasPrefix(err.Error(), "recipe_id:"):
 		writeErr(w, http.StatusNotFound, errors.New("recipe_id: no such recipe"))
 	case errors.Is(err, store.ErrConflict):
@@ -342,7 +359,7 @@ func (a *api) brewWeights(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "brew", "", err)
 		return
 	}
-	a.sendBrew(w, r, id)
+	a.changed(w, r, id)
 }
 
 // dropSuggestion clears a brew's suggestion; a brew without one is fine.
@@ -355,5 +372,5 @@ func (a *api) dropSuggestion(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "brew", "", err)
 		return
 	}
-	a.sendBrew(w, r, id)
+	a.changed(w, r, id)
 }
