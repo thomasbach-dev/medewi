@@ -368,18 +368,41 @@ func TestStatusOutput(t *testing.T) {
 // The last brew's notes show in status, quoted; empty notes are left out.
 func TestStatusLastBrewNotes(t *testing.T) {
 	for notes, want := range map[string]string{
-		"sour – grind finer": "id=7 kind=shot started=2026-11-05T10:00:00Z duration_s=28 peak_bar=9.1 volume_ml=36 notes=\"sour – grind finer\"\n",
-		"":                   "id=7 kind=shot started=2026-11-05T10:00:00Z duration_s=28 peak_bar=9.1 volume_ml=36\n",
+		"sour – grind finer": "id=7 kind=shot started=2026-11-05T10:00:00Z duration_s=28 peak_bar=9.1 volume_ml=36 link=default notes=\"sour – grind finer\"\n",
+		"":                   "id=7 kind=shot started=2026-11-05T10:00:00Z duration_s=28 peak_bar=9.1 volume_ml=36 link=default\n",
 	} {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			n, _ := json.Marshal(notes)
 			_, _ = w.Write([]byte(`{"connected":true,"power":"active","last_brew":{"id":7,"started_at":"2026-11-05T10:00:00Z",` +
-				`"kind":"shot","duration_s":28,"peak_bar":9.1,"volume_ml":36,"notes":` + string(n) + `}}`))
+				`"kind":"shot","duration_s":28,"peak_bar":9.1,"volume_ml":36,"link":"default","notes":` + string(n) + `}}`))
 		}))
 		code, stdout, stderr := exec(t, srv, "status")
 		srv.Close()
 		if code != 0 || !strings.Contains(stdout, "last_brew: "+want) {
 			t.Errorf("notes %q: exit %d, stderr %q, stdout:\n%s", notes, code, stderr, stdout)
+		}
+	}
+}
+
+// The last brew's link shows in status: none for an unlinked shot, nothing
+// for a flush.
+func TestStatusLastBrewLink(t *testing.T) {
+	for _, c := range []struct{ kind, link, want string }{
+		{"shot", "default", " link=default\n"},
+		{"shot", "moved", " link=moved\n"},
+		{"shot", "", " link=none\n"},
+		{"truncated-crash", "", " link=none\n"},
+		{"flush", "", "\n"},
+	} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"connected":true,"power":"active","last_brew":{"id":7,"started_at":"2026-11-05T10:00:00Z",` +
+				`"kind":"` + c.kind + `","duration_s":28,"peak_bar":9.1,"volume_ml":36,"notes":"","link":"` + c.link + `"}}`))
+		}))
+		code, stdout, stderr := exec(t, srv, "status")
+		srv.Close()
+		want := "last_brew: id=7 kind=" + c.kind + " started=2026-11-05T10:00:00Z duration_s=28 peak_bar=9.1 volume_ml=36" + c.want
+		if code != 0 || !strings.Contains(stdout, want) {
+			t.Errorf("%s %q: exit %d, stderr %q, stdout:\n%s\nwant %q", c.kind, c.link, code, stderr, stdout, want)
 		}
 	}
 }

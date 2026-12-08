@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -38,8 +39,12 @@ type deviationRec struct {
 	Profile     string `json:"profile"`
 	Temperature string `json:"temperature"`
 	Says        struct {
-		ProfileName  string  `json:"profile_name"`
-		TemperatureC float64 `json:"temperature_c"`
+		ProfileID    *int64   `json:"profile_id"`
+		ProfileName  string   `json:"profile_name"`
+		ProfileLabel string   `json:"profile_label"`
+		TemperatureC float64  `json:"temperature_c"`
+		Dose         string   `json:"dose"`
+		DoseVolumeML *float64 `json:"dose_volume_ml"`
 	} `json:"says"`
 }
 
@@ -104,6 +109,15 @@ func (b brewRec) ranWith() string {
 	if label == "" {
 		label = "no profile"
 	}
+	// The same label on both sides: the profile ids tell them apart.
+	if prof && b.Reported.Label != "" && b.Reported.Label == d.Says.ProfileLabel {
+		if id := b.Reported.ProfileID; id != nil {
+			label += fmt.Sprintf(" (profile #%d)", *id)
+		}
+		if id := d.Says.ProfileID; id != nil {
+			recipeProfile += fmt.Sprintf(" (profile #%d)", *id)
+		}
+	}
 	switch {
 	case prof && temp:
 		return fmt.Sprintf("ran with %s at %.1f °C; the recipe says %s at %.1f °C", label, *b.Reported.SetpointC, recipeProfile, d.Says.TemperatureC)
@@ -111,6 +125,23 @@ func (b brewRec) ranWith() string {
 		return fmt.Sprintf("ran with %s; the recipe says %s", label, recipeProfile)
 	case temp:
 		return fmt.Sprintf("ran at %.1f °C; the recipe says %.1f °C", *b.Reported.SetpointC, d.Says.TemperatureC)
+	}
+	return ""
+}
+
+// doseLine is the linked version's dose and dose volume, shown next to the
+// brew's volume; "" when it has neither.
+func (b brewRec) doseLine() string {
+	d := b.Deviation
+	if d == nil {
+		return ""
+	}
+	var vol string
+	if v := d.Says.DoseVolumeML; v != nil {
+		vol = num(*v) + " ml"
+	}
+	if s := join(" ", d.Says.Dose, vol); s != "" {
+		return "dose: " + s
 	}
 	return ""
 }
@@ -163,7 +194,7 @@ func (b brewRec) lines(today time.Time) string {
 		if b.Link != "" {
 			link = "(" + b.Link + ")"
 		}
-	case b.Kind == "shot":
+	case b.Kind != "flush":
 		recipe = "(not linked)"
 	}
 	first := fmt.Sprintf("#%d %s  %s  %.1f s  %s", b.ID, at, b.Kind, b.DurationS, vol)
@@ -199,7 +230,7 @@ func timeOpt(flag, s string, now time.Time) (string, error) {
 func brewsList(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "brews", "", "brews [--since T] [--until T] [--limit N]")
 	since := c.fs.StringP("since", "s", "", "only brews from this time on (inclusive)")
-	until := c.fs.StringP("until", "u", "", "only brews before this time")
+	until := c.fs.StringP("until", "u", "", "only brews up to and including this time")
 	limit := c.fs.Int("limit", 20, "the most brews to list")
 	if code, done := c.parse(args, 0); done {
 		return code
@@ -268,6 +299,9 @@ func brewShow(cfg *config, args []string, e env) int {
 		return code
 	}
 	_, _ = fmt.Fprint(e.stdout, b.lines(e.now()))
+	if dl := b.doseLine(); dl != "" {
+		_, _ = fmt.Fprintln(e.stdout, "     "+dl)
+	}
 	_, _ = fmt.Fprintln(e.stdout, "     "+b.reportedLine())
 	return 0
 }
@@ -326,7 +360,7 @@ func weightArg(flag, s string) (*float64, error) {
 		return nil, nil
 	}
 	x, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(x) || math.IsInf(x, 0) {
 		return nil, fmt.Errorf("--%s: bad number %q (or none)", flag, s)
 	}
 	return &x, nil

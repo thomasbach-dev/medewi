@@ -483,6 +483,7 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 			PeakBar   float64  `json:"peak_bar"`
 			VolumeML  *float64 `json:"volume_ml"`
 			Notes     string   `json:"notes"`
+			Link      string   `json:"link"`
 		} `json:"last_brew"`
 		Apply *struct {
 			ID      string `json:"id"`
@@ -516,6 +517,12 @@ func cmdStatus(client *http.Client, base string, stdout, stderr io.Writer) int {
 	if b := s.LastBrew; b != nil {
 		last = fmt.Sprintf("id=%d kind=%s started=%s duration_s=%g peak_bar=%g volume_ml=%s",
 			b.ID, b.Kind, b.StartedAt, b.DurationS, b.PeakBar, num(b.VolumeML))
+		switch { // a flush belongs to no recipe
+		case b.Link != "":
+			last += " link=" + b.Link
+		case b.Kind != "flush":
+			last += " link=none"
+		}
 		if b.Notes != "" {
 			last += fmt.Sprintf(" notes=%q", b.Notes)
 		}

@@ -56,16 +56,19 @@ func brewOne(t *testing.T, id int) string {
 func brewList(t *testing.T) string {
 	t.Helper()
 	b412 := brewJSON(412, 7, 14, "shot", "31.2", "61.2", `,"link":"default","recipe":`+recipeJSONFmt+
-		`,"reported":`+noReported+`,"grams_in_g":null,"grams_out_g":null,"deviation":{"profile":"same","temperature":"same","says":{"profile_name":"soak","profile_label":"TEST A","temperature_c":92}},"suggestion":null`)
+		`,"reported":`+noReported+`,"grams_in_g":null,"grams_out_g":null,"deviation":{"profile":"same","temperature":"same","says":`+
+		`{"profile_id":1,"profile_name":"soak","profile_label":"TEST A","temperature_c":92,"dose":"Dbl Espresso","dose_volume_ml":62}},"suggestion":null`)
 	b413 := brewJSON(413, 16, 2, "shot", "27.8", "40", `,"link":"default","recipe":`+recipeJSONFmt+
 		`,"reported":{"label":"TEST B","setpoint_c":89,"profile_id":2,"profile_name":"dark"},"grams_in_g":null,"grams_out_g":null,`+
 		`"deviation":{"profile":"differs","temperature":"differs","says":{"profile_name":"soak","profile_label":"TEST A","temperature_c":92}},`+
 		`"suggestion":{"recipe_id":3,"coffee_name":"dark roast B","drink_name":"espresso"}`)
 	b414 := brewJSON(414, 16, 40, "shot", "29", "44", `,"link":"","recipe":null,"reported":`+noReported+
 		`,"grams_in_g":null,"grams_out_g":null,"deviation":null,"suggestion":null`)
+	b416 := brewJSON(416, 16, 50, "truncated-crash", "12", "null", `,"link":"","recipe":null,"reported":`+noReported+
+		`,"grams_in_g":null,"grams_out_g":null,"deviation":null,"suggestion":null`)
 	b415 := brewJSON(415, 16, 55, "flush", "4.1", "30", `,"link":"","recipe":null,"reported":`+noReported+
 		`,"grams_in_g":null,"grams_out_g":null,"deviation":null,"suggestion":null`)
-	return "[" + b412 + "," + b413 + "," + b414 + "," + b415 + "]"
+	return "[" + b412 + "," + b413 + "," + b414 + "," + b416 + "," + b415 + "]"
 }
 
 const brewLines = "#412 07:14  shot  31.2 s  61 ml  medium roast A / cappuccino v2  (default)\n" +
@@ -73,6 +76,7 @@ const brewLines = "#412 07:14  shot  31.2 s  61 ml  medium roast A / cappuccino 
 	"     ran with TEST B at 89.0 °C; the recipe says \"soak\" at 92.0 °C\n" +
 	"     fits: dark roast B / espresso   →  medewictl brew move 413 --suggested\n" +
 	"#414 16:40  shot  29.0 s  44 ml  (not linked)\n" +
+	"#416 16:50  truncated-crash  12.0 s  ? ml  (not linked)\n" +
 	"#415 16:55  flush  4.1 s  30 ml\n"
 
 func TestBrewsList(t *testing.T) {
@@ -135,6 +139,24 @@ func TestBrewLineDetails(t *testing.T) {
 	if got := b.ranWith(); got != "ran at 89.0 °C; the recipe says 92.0 °C" {
 		t.Errorf("temperature only: %q", got)
 	}
+	// The same label on both sides: the profile ids tell them apart.
+	sameLabel := func(says string) brewRec {
+		return mk(base + `"reported":{"label":"TEST A","setpoint_c":89,"profile_id":3,"profile_name":"TEST A"},` +
+			`"deviation":{"profile":"differs","temperature":"same","says":` + says + `}`)
+	}
+	b = sameLabel(`{"profile_id":1,"profile_name":"TEST A","profile_label":"TEST A","temperature_c":92}`)
+	if got := b.ranWith(); got != `ran with TEST A (profile #3); the recipe says "TEST A" (profile #1)` {
+		t.Errorf("same label: %q", got)
+	}
+	b = sameLabel(`{"profile_id":null,"profile_name":"TEST A","profile_label":"TEST A","temperature_c":92}`)
+	if got := b.ranWith(); got != `ran with TEST A (profile #3); the recipe says "TEST A"` {
+		t.Errorf("same label, recipe id unknown: %q", got)
+	}
+	b = mk(base + `"reported":{"label":"TEST A","setpoint_c":89,"profile_id":null,"profile_name":""},` +
+		`"deviation":{"profile":"differs","temperature":"differs","says":{"profile_id":1,"profile_name":"TEST A","profile_label":"TEST A","temperature_c":92}}`)
+	if got := b.ranWith(); got != `ran with TEST A at 89.0 °C; the recipe says "TEST A" (profile #1) at 92.0 °C` {
+		t.Errorf("same label, reported id unknown: %q", got)
+	}
 	b = mk(base + `"reported":` + rep + `,"deviation":` + dev("unknown", "unknown"))
 	if got := b.ranWith(); got != "" {
 		t.Errorf("unknown fields: %q", got)
@@ -173,6 +195,33 @@ func TestBrewShow(t *testing.T) {
 	}
 	if code, _, _ := execAt(t, srv, "brew", "show", "x"); code != 2 {
 		t.Errorf("bad id: exit %d", code)
+	}
+}
+
+// brew show gives the version's dose and dose volume on a line of their own.
+func TestBrewShowDose(t *testing.T) {
+	one := func(dev string) string {
+		return brewJSON(414, 16, 40, "shot", "29", "44", `,"link":"default","recipe":`+recipeJSONFmt+
+			`,"reported":`+noReported+`,"grams_in_g":null,"grams_out_g":null,"deviation":`+dev+`,"suggestion":null`)
+	}
+	says := func(dose, vol string) string {
+		return `{"profile":"unknown","temperature":"unknown","says":{"profile_id":1,"profile_name":"soak","profile_label":"TEST A",` +
+			`"temperature_c":92,"dose":"` + dose + `","dose_volume_ml":` + vol + `}}`
+	}
+	const first = "#414 16:40  shot  29.0 s  44 ml  medium roast A / cappuccino v2  (default)\n"
+	const rep = "     reported: nothing\n"
+	for _, c := range []struct{ dev, want string }{
+		{says("Dbl Espresso", "62"), "     dose: Dbl Espresso 62 ml\n"},
+		{says("Dbl Espresso", "null"), "     dose: Dbl Espresso\n"},
+		{says("", "62.5"), "     dose: 62.5 ml\n"},
+		{says("", "null"), ""},
+		{"null", ""},
+	} {
+		srv := newInvServer(t, map[string]string{"/api/brews/414": one(c.dev)})
+		code, out, errs := execAt(t, srv, "brew", "show", "414")
+		if want := first + c.want + rep; code != 0 || out != want {
+			t.Errorf("%s: exit %d, %s, stdout:\n%s\nwant:\n%s", c.dev, code, errs, out, want)
+		}
 	}
 }
 
@@ -282,7 +331,13 @@ func TestBrewWeigh(t *testing.T) {
 	}
 
 	n := len(srv.seen())
-	for _, args := range [][]string{{"brew", "weigh", "414"}, {"brew", "weigh", "414", "--in", "lots"}} {
+	for _, args := range [][]string{
+		{"brew", "weigh", "414"},
+		{"brew", "weigh", "414", "--in", "lots"},
+		{"brew", "weigh", "414", "--in", "NaN"},
+		{"brew", "weigh", "414", "--out", "Inf"},
+		{"brew", "weigh", "414", "--out", "-inf"},
+	} {
 		if code, _, _ := execAt(t, srv, args...); code != 2 || len(srv.seen()) != n {
 			t.Errorf("%v: exit %d, requests %d->%d", args, code, n, len(srv.seen()))
 		}
@@ -353,7 +408,7 @@ func TestRecipeListMarksAndOrder(t *testing.T) {
 		mark(recipeOne, `"default":true,"next":true,"next_until":"`+stamp(10, 30)+`",`) + "]"})
 	code, out, errs := execAt(t, srv, "recipe", "--all")
 	pad := strings.Repeat(" ", markWidth)
-	want := "default  #1  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4  until 10:30\n" +
+	want := "default  #1  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4  next until 10:30\n" +
 		pad + "    92.0 °C, profile \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
 		pad + "    doses left: 14\n" +
 		"open     #3  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4\n" +
@@ -406,5 +461,14 @@ func TestBatchFinishSaysWhatItCleared(t *testing.T) {
 		if code != 0 || out != line+c.extra {
 			t.Errorf("%s: exit %d, %q, %s", c.cleared, code, out, errs)
 		}
+	}
+}
+
+// --until is inclusive, as the daemon's until is.
+func TestBrewsUntilHelpSaysInclusive(t *testing.T) {
+	srv := newInvServer(t, nil)
+	code, out, errs := execAt(t, srv, "brews", "--help")
+	if code != 0 || !strings.Contains(out+errs, "only brews up to and including this time") {
+		t.Errorf("exit %d, help:\n%s%s", code, out, errs)
 	}
 }

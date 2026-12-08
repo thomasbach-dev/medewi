@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -123,7 +124,11 @@ func (r recipeRec) lines() string {
 	}
 	var until string
 	if r.Next && r.NextUntil != nil {
-		until = "  until " + r.NextUntil.In(time.Local).Format("15:04")
+		until = "until " + r.NextUntil.In(time.Local).Format("15:04")
+		if r.Default { // the column says default; the end says it is next too
+			until = "next " + until
+		}
+		until = "  " + until
 	}
 	pad := strings.Repeat(" ", markWidth)
 	return fmt.Sprintf("%-*s#%d  %s / %s  (%s)   %s%s\n%s    %s\n%s    doses left: %s\n",
@@ -169,6 +174,10 @@ func recipeList(cfg *config, args []string, e env) int {
 	if len(rs) == 0 {
 		_, _ = fmt.Fprintln(e.stdout, "no recipes")
 	}
+	hasDefault := false
+	for _, r := range rs {
+		hasDefault = hasDefault || r.Default
+	}
 	// The default first, then the next, then the rest in the daemon's order.
 	rank := func(r recipeRec) int {
 		switch {
@@ -183,7 +192,29 @@ func recipeList(cfg *config, args []string, e env) int {
 	for _, r := range rs {
 		_, _ = fmt.Fprint(e.stdout, r.lines())
 	}
+	// With --all, an empty list means there are no recipes to choose from.
+	if !hasDefault && (len(rs) > 0 || !*all) {
+		_, _ = fmt.Fprintln(e.stdout, noDefaultMsg)
+	}
 	return 0
+}
+
+// noDefaultMsg says that shots link to nothing.
+const noDefaultMsg = `no default recipe: shots link to nothing; set one with "medewictl recipe default ID"`
+
+// sayNoDefault prints noDefaultMsg when the daemon has no default. It is a
+// hint only: a failed question prints nothing.
+func (c *recordCmd) sayNoDefault() {
+	resp, raw, err := get(c.client, c.base+"/api/choice")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return
+	}
+	var ch struct {
+		DefaultRecipeID *int64 `json:"default_recipe_id"`
+	}
+	if json.Unmarshal(raw, &ch) == nil && ch.DefaultRecipeID == nil {
+		_, _ = fmt.Fprintln(c.e.stdout, noDefaultMsg)
+	}
 }
 
 func recipeShow(cfg *config, args []string, e env) int {
@@ -264,6 +295,9 @@ func recipeAdd(cfg *config, args []string, e env) int {
 		return code
 	}
 	_, _ = fmt.Fprint(e.stdout, r.lines())
+	if !r.Default {
+		c.sayNoDefault()
+	}
 	printWarnings(e, r.Warnings)
 	return 0
 }
