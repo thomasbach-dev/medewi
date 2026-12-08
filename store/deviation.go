@@ -41,9 +41,8 @@ func Compare(rep Reported, v RecipeVersion) Deviation {
 		d.Profile = matchIf(label == strings.TrimSpace(v.ProfileLabel))
 	}
 	if rep.SetpointC != nil {
-		// Tenths of a degree, so that 92.0 against 92.5 is not lost to float noise.
-		gap := math.Abs(math.Round(*rep.SetpointC*10) - math.Round(v.TemperatureC*10))
-		d.Temperature = matchIf(gap <= TemperatureTolerance*10)
+		// The epsilon keeps a gap of exactly the tolerance from float noise.
+		d.Temperature = matchIf(math.Abs(*rep.SetpointC-v.TemperatureC) <= TemperatureTolerance+1e-9)
 	}
 	return d
 }

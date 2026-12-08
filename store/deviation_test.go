@@ -34,6 +34,8 @@ func TestCompare(t *testing.T) {
 		{"92.5 against 92.0", Reported{SetpointC: f64(92.5)}, ver(nil, "", 92), Deviation{Unknown, Same}},
 		{"92.6 against 92.0", Reported{SetpointC: f64(92.6)}, ver(nil, "", 92), Deviation{Unknown, Differs}},
 		{"92.0 against 92.6", Reported{SetpointC: f64(92)}, ver(nil, "", 92.6), Deviation{Unknown, Differs}},
+		{"92.0 against 92.54", Reported{SetpointC: f64(92)}, ver(nil, "", 92.54), Deviation{Unknown, Differs}},
+		{"92.55 against 92.05", Reported{SetpointC: f64(92.55)}, ver(nil, "", 92.05), Deviation{Unknown, Same}},
 		{"91.4 against 92.0", Reported{SetpointC: f64(91.4)}, ver(nil, "", 92), Deviation{Unknown, Differs}},
 	}
 	for _, tt := range tests {
@@ -67,6 +69,12 @@ func TestSuggest(t *testing.T) {
 	rep := Reported{Label: "TEST A", ProfileID: &a, SetpointC: f64(92)}
 	t.Run("one match", func(t *testing.T) {
 		got, ok := Suggest(rep, []Recipe{rec(10, &b, "TEST B", 92), rec(11, &a, "TEST A", 92.3), rec(12, &a, "TEST A", 80)})
+		if !ok || got != 11 {
+			t.Errorf("Suggest = %d, %v; want 11, true", got, ok)
+		}
+	})
+	t.Run("match by label only", func(t *testing.T) {
+		got, ok := Suggest(Reported{Label: "TEST B", SetpointC: f64(92)}, []Recipe{rec(10, &a, "TEST A", 92), rec(11, &b, "TEST B", 92)})
 		if !ok || got != 11 {
 			t.Errorf("Suggest = %d, %v; want 11, true", got, ok)
 		}
@@ -173,6 +181,41 @@ func TestLinkBrewSuggestion(t *testing.T) {
 		}
 		if b := reportedShot(t, s, Reported{Label: "TEST B", ProfileID: &pB, SetpointC: f64(89)}); b.SuggestedRecipeID != nil {
 			t.Errorf("suggestion = %d, want none", *b.SuggestedRecipeID)
+		}
+	})
+	t.Run("linked recipe is excluded", func(t *testing.T) {
+		s, rA, _, bB, _, pB := suggestionSetup(t)
+		ctx := context.Background()
+		if _, err := s.FinishBatch(ctx, bB, at10(0, 0)); err != nil {
+			t.Fatal(err)
+		}
+		rep := Reported{Label: "TEST B", ProfileID: &pB, SetpointC: f64(89)}
+		start := at10(5, 0)
+		id, err := s.BeginBrew(ctx, start, rep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AddRecipeVersion(ctx, rA, RecipeVersion{TemperatureC: 89, Grind: "2.4", TargetOutG: 36, ProfileID: &pB}, at10(6, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishBrew(ctx, id, brew.Summary{
+			StartedAt: start, EndedAt: start.Add(25 * time.Second), Kind: brew.Shot,
+			Duration: 25 * time.Second, PeakBar: 9, VolumeML: 40,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		link(t, s, id, "default")
+		wantLinked(t, s, id, "default", rA, 1)
+		if b := getBrew(t, s, id); b.SuggestedRecipeID != nil {
+			t.Errorf("suggestion = %d, want none", *b.SuggestedRecipeID)
+		}
+	})
+	t.Run("second link keeps the suggestion", func(t *testing.T) {
+		s, _, rB, _, _, pB := suggestionSetup(t)
+		b := reportedShot(t, s, Reported{Label: "TEST B", ProfileID: &pB, SetpointC: f64(89)})
+		link(t, s, b.ID, "default")
+		if got := getBrew(t, s, b.ID); got.SuggestedRecipeID == nil || *got.SuggestedRecipeID != rB {
+			t.Errorf("suggestion = %v, want %d", got.SuggestedRecipeID, rB)
 		}
 	})
 	t.Run("unlinked brew", func(t *testing.T) {
