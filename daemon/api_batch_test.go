@@ -5,7 +5,35 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/thomasbach-dev/medewi/brew"
+	"github.com/thomasbach-dev/medewi/store"
 )
+
+// Finishing a batch says whether it cleared the default and the next; a
+// batch's doses left count its linked shots.
+func TestAPIBatchFinishCleared(t *testing.T) {
+	t.Parallel()
+	e := newBrewEnv(t)
+	wantCode(t, invDo(t, e.h, "POST", "/api/batches/1/portion", `{"grams_in":18,"doses":16,"frozen_on":"2026-12-02"}`), 200, "")
+	wantCode(t, invDo(t, e.h, "PUT", "/api/choice/default", `{"recipe_id":1}`), 200, "")
+	e.brew(t, brewEnvStart.Add(10*time.Minute), brew.Shot, store.Reported{})
+	if b := decode[[]map[string]any](t, apiDo(t, e.h, "GET", "/api/batches", ""))[0]; b["doses_left"] != float64(15) {
+		t.Fatalf("batch = %v", b)
+	}
+	wantCode(t, invDo(t, e.h, "PUT", "/api/choice/next", `{"recipe_id":2}`), 200, "")
+	rec := apiDo(t, e.h, "POST", "/api/batches/1/finish", "")
+	wantCode(t, rec, 200, "")
+	b := decode[map[string]any](t, rec)
+	if c := obj(b["cleared"]); c["default"] != true || c["next"] != true || len(c) != 2 || b["finished_at"] == nil || b["id"] != float64(1) {
+		t.Fatalf("finished = %v", b)
+	}
+	rec = apiDo(t, e.h, "POST", "/api/batches/1/finish", "")
+	wantCode(t, rec, 200, "")
+	if c := obj(decode[map[string]any](t, rec)["cleared"]); c["default"] != false || c["next"] != false {
+		t.Fatalf("finished again = %v", c)
+	}
+}
 
 // batchHandler is inventoryHandler with a fixed clock and one coffee.
 func batchHandler(t *testing.T, now time.Time) http.Handler {

@@ -324,7 +324,7 @@ func TestAPIBrews(t *testing.T) {
 			t.Errorf("brew lacks key %q", k)
 		}
 	}
-	if len(b) != 8 || b["kind"] != "shot" || b["duration_s"] != 28.0 || b["peak_bar"] != 9.1 || b["volume_ml"] != 36.0 {
+	if len(b) != 15 || b["kind"] != "shot" || b["duration_s"] != 28.0 || b["peak_bar"] != 9.1 || b["volume_ml"] != 36.0 {
 		t.Errorf("brew = %v", b)
 	}
 	if ts, err := time.Parse(time.RFC3339, b["started_at"].(string)); err != nil || ts.Hour() != 9 {
