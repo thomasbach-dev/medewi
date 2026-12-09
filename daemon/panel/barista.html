@@ -1,5 +1,5 @@
 {{define "barista"}}<main>
-<section id="shots"></section>
+{{template "shots" .Shots}}
 {{template "recipes" .Recipes}}
 {{template "machine" .Machine}}
 </main>{{end}}

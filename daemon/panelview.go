@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -198,6 +199,42 @@ func recipeCards(recipes []store.Recipe, c store.Choice, rep store.Reported, now
 		)
 	})
 	return out
+}
+
+// ranWith says how a shot deviated from its recipe, as one sentence; ""
+// when it did not, or when nothing could be compared. The machine's side
+// is the reported profile's name (its label without one), the recipe's
+// side its profile's name (or label).
+func ranWith(b brewJSON) string {
+	d := b.Deviation
+	if d == nil {
+		return ""
+	}
+	machine := cmp.Or(b.Reported.ProfileName, strings.TrimSpace(b.Reported.Label))
+	recipe := cmp.Or(d.Says.ProfileName, strings.TrimSpace(d.Says.ProfileLabel))
+	profile := d.Profile == matchJSON(store.Differs)
+	temp := d.Temperature == matchJSON(store.Differs) && b.Reported.SetpointC != nil
+	switch {
+	case profile && temp:
+		return fmt.Sprintf("ran with %s at %.1f °C; the recipe says %s at %.1f °C",
+			machine, *b.Reported.SetpointC, recipe, d.Says.TemperatureC)
+	case profile:
+		return fmt.Sprintf("ran with %s; the recipe says %s", machine, recipe)
+	case temp:
+		return fmt.Sprintf("ran at %.1f °C; the recipe says %.1f °C", *b.Reported.SetpointC, d.Says.TemperatureC)
+	}
+	return ""
+}
+
+// lastShot is the newest closed brew of brews (newest first) that is not a
+// flush; nil without one.
+func lastShot(brews []store.Brew) *store.Brew {
+	for i := range brews {
+		if brews[i].EndedAt != nil && brews[i].Kind != string(brew.Flush) {
+			return &brews[i]
+		}
+	}
+	return nil
 }
 
 // profileWarning says whether the profile the machine has selected (rep)

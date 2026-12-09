@@ -1,4 +1,4 @@
-{{define "page"}}<!doctype html>
+{{define "head"}}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -8,12 +8,16 @@
 <script src="/panel/static/htmx.min.js"></script>
 <script src="/panel/static/panel.js"></script>
 </head>
-<body class="{{.View}}">
+<body class="{{.}}">{{end}}
+
+{{define "foot"}}</body>
+</html>
+{{end}}
+
+{{define "page"}}{{template "head" .View}}
 {{template "top" .Top}}
 {{if eq .View "barista"}}{{template "barista" .}}{{else}}{{template "regular" .Regular}}{{end}}
 <form class="switch" method="post" action="/panel/view">
   <button name="view" value="{{.Other}}">{{.Other}} view</button>
 </form>
-</body>
-</html>
-{{end}}
+{{template "foot"}}{{end}}

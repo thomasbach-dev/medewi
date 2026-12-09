@@ -1,0 +1,94 @@
+{{define "shots"}}<section id="shots" hx-get="/panel/shots" hx-trigger="every 2s [panelIdle(this)]" hx-swap="outerHTML">
+  <h2>Last shot</h2>
+  {{- if .BrewOpen}}
+  <p class="said">A shot is running.</p>
+  {{- end}}
+  {{- if .Last}}{{template "shot" .Last}}{{else}}
+  <p class="meta">No shot yet.</p>
+  {{- end}}
+  {{- if .Earlier}}
+  <h2>Earlier today</h2>
+  <ul class="list">
+    {{- range .Earlier}}
+    <li>
+      {{- if .Flush}}{{clock .At}} · flush · {{f1 .DurationS}} s
+      {{- else}}<a href="/panel/shots/{{.ID}}">{{clock .At}} ·
+        {{- if .Drink}} {{.Drink}}, {{.Coffee}}{{else}} not linked{{end}} · {{f1 .DurationS}} s</a>
+      {{- end}}</li>
+    {{- end}}
+  </ul>
+  {{- end}}
+</section>{{end}}
+
+{{define "shot"}}<div class="card shot" id="shot-{{.ID}}">
+  {{- with .Recipe}}
+  <div class="name">{{.DrinkName}}<span class="coffee">{{.CoffeeName}}</span></div>
+  {{- else}}
+  <div class="name">Shot<span class="coffee">not linked</span></div>
+  {{- end}}
+  <div class="meta">{{clock .At}}{{if .Link}} · {{.Link}}{{end}}{{if ne .Kind "shot"}} · {{.Kind}}{{end}} · {{f1 .DurationS}} s
+    {{- with .VolumeML}} · {{num .}} ml{{end}} · peak {{f1 .PeakBar}} bar</div>
+  {{- if or .Deviation .Suggestion}}
+  <div class="warn">
+    {{- if .Deviation}}<div>{{.Deviation}}</div>{{end}}
+    {{- with .Suggestion}}
+    <div>Fits: <b>{{.DrinkName}}, {{.CoffeeName}}</b></div>
+    <div class="row">
+      <form hx-post="/panel/shots/{{$.ID}}/move" hx-target="#shot-{{$.ID}}" hx-swap="outerHTML">
+        <input type="hidden" name="suggested" value="1">
+        <button class="act">Move it there</button>
+      </form>
+      <form hx-post="/panel/shots/{{$.ID}}/leave" hx-target="#shot-{{$.ID}}" hx-swap="outerHTML">
+        <button>Leave it</button>
+      </form>
+    </div>
+    {{- end}}
+  </div>
+  {{- end}}
+  <form hx-post="/panel/shots/{{.ID}}" hx-target="#shot-{{.ID}}" hx-swap="outerHTML">
+    <label class="line"><span>grams out</span>
+      <span><input class="num" name="grams_out_g" value="{{with .GramsOutG}}{{num .}}{{end}}" inputmode="decimal" autocomplete="off"> g</span></label>
+    <div class="line"><span>grams in</span>
+      <span>
+        {{- if .GramsInG}}{{f1 .GramsInG}} g
+        {{- else if and .Recipe .Recipe.BatchGramsInG}}{{f1 .Recipe.BatchGramsInG}} g (batch)
+        {{- else}}not known{{end}}
+        <details>
+          <summary>change</summary>
+          <input class="num" name="grams_in_g" value="{{with .GramsInG}}{{num .}}{{end}}" inputmode="decimal" autocomplete="off"> g
+        </details>
+      </span></div>
+    <div class="row">
+      <input name="note" value="{{.Notes}}" maxlength="200" placeholder="note on this shot" autocomplete="off">
+      <button>Save</button>
+    </div>
+  </form>
+  {{- if .Said}}
+  <p class="said" role="status">{{.Said}}</p>
+  {{- end}}
+  {{- if .Msg}}
+  <p class="msg" role="alert">{{.Msg}}</p>
+  {{- end}}
+  <div class="row">
+    <details>
+      <summary>Move to…</summary>
+      <form class="row" hx-post="/panel/shots/{{.ID}}/move" hx-target="#shot-{{.ID}}" hx-swap="outerHTML">
+        {{- range .Targets}}
+        <button name="recipe_id" value="{{.ID}}">{{.Drink}}, {{.Coffee}}</button>
+        {{- end}}
+        <button name="recipe_id" value="none">no recipe</button>
+      </form>
+    </details>
+    {{- if .CanAdjust}}
+    <a class="button act" href="/panel/recipes/{{.Recipe.RecipeID}}/adjust?shot={{.ID}}">Adjust the recipe</a>
+    {{- end}}
+  </div>
+</div>{{end}}
+
+{{define "shotpage"}}{{template "head" "barista"}}
+{{template "top" .Top}}
+<main>
+<p><a class="back" href="/">‹ back</a></p>
+{{template "shot" .Shot}}
+</main>
+{{template "foot"}}{{end}}

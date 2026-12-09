@@ -1,0 +1,299 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/thomasbach-dev/medewi/brew"
+	"github.com/thomasbach-dev/medewi/store"
+)
+
+func (a *api) panelShotRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /panel/shots", a.panelShots)
+	mux.HandleFunc("GET /panel/shots/{id}", a.panelShotPage)
+	mux.HandleFunc("POST /panel/shots/{id}", a.panelShotSave)
+	mux.HandleFunc("POST /panel/shots/{id}/move", a.panelShotMove)
+	mux.HandleFunc("POST /panel/shots/{id}/leave", a.panelShotLeave)
+}
+
+// shotCard is one shot with everything the barista can do to it. Said is
+// what the last action did, Msg why it was refused.
+type shotCard struct {
+	brewJSON
+	At        time.Time // the start, in the daemon's zone
+	Deviation string    // see ranWith
+	// CanAdjust: the shot is linked to a recipe of an open batch, so a new
+	// version can be added from here.
+	CanAdjust bool
+	Targets   []moveTarget // the open recipes the shot can be moved to
+	Said, Msg string
+}
+
+// moveTarget is an open recipe in a shot's "Move to…" list.
+type moveTarget struct {
+	ID            int64
+	Drink, Coffee string
+}
+
+// shotLine is one brew in "Earlier today".
+type shotLine struct {
+	ID            int64
+	At            time.Time
+	Kind          string
+	Drink, Coffee string // "" when not linked
+	DurationS     float64
+	Flush         bool // a flush cannot be opened
+}
+
+// shotsData is the barista's shots part: the last shot and today's others.
+type shotsData struct {
+	BrewOpen bool
+	Last     *shotCard
+	Earlier  []shotLine
+}
+
+// shotView builds shot cards for one request.
+type shotView struct {
+	a       *api
+	ctx     context.Context
+	brews   *brewView
+	targets []moveTarget
+	loc     *time.Location
+}
+
+func (a *api) newShotView(ctx context.Context) (*shotView, error) {
+	open, err := a.d.Store().Recipes(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	v := &shotView{a: a, ctx: ctx, brews: newBrewView(ctx, a.d.Store()), loc: a.d.tn.now().Location()}
+	for _, r := range open {
+		v.targets = append(v.targets, moveTarget{r.ID, r.DrinkName, r.CoffeeName})
+	}
+	return v, nil
+}
+
+func (v *shotView) card(b store.Brew, said, msg string) (shotCard, error) {
+	j, err := v.brews.brew(b)
+	if err != nil {
+		return shotCard{}, err
+	}
+	c := shotCard{
+		brewJSON: j, At: b.StartedAt.In(v.loc), Deviation: ranWith(j),
+		Targets: v.targets, Said: said, Msg: msg,
+	}
+	if j.Recipe != nil {
+		r, err := v.brews.recipe(j.Recipe.RecipeID)
+		if err != nil {
+			return shotCard{}, err
+		}
+		c.CanAdjust = !r.BatchFinished
+	}
+	return c, nil
+}
+
+func (a *api) shotsPart(ctx context.Context) (shotsData, error) {
+	st, now := a.d.Store(), a.d.tn.now()
+	out := shotsData{BrewOpen: a.d.Status().BrewOpen}
+	v, err := a.newShotView(ctx)
+	if err != nil {
+		return out, err
+	}
+	recent, err := st.Brews(ctx, maxBrewLimit)
+	if err != nil {
+		return out, err
+	}
+	last := lastShot(recent)
+	if last != nil {
+		c, err := v.card(*last, "", "")
+		if err != nil {
+			return out, err
+		}
+		out.Last = &c
+	}
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	today, err := st.BrewsBetween(ctx, &midnight, nil, maxBrewLimit)
+	if err != nil {
+		return out, err
+	}
+	for _, b := range today {
+		if b.EndedAt == nil || (last != nil && b.ID == last.ID) {
+			continue // the running brew has its own line; the last shot its card
+		}
+		out.Earlier = append(out.Earlier, shotLine{
+			ID: b.ID, At: b.StartedAt.In(v.loc), Kind: b.Kind, Drink: b.DrinkName, Coffee: b.CoffeeName,
+			DurationS: b.DurationS, Flush: b.Kind == string(brew.Flush),
+		})
+	}
+	return out, nil
+}
+
+func (a *api) panelShots(w http.ResponseWriter, r *http.Request) {
+	p, err := a.shotsPart(r.Context())
+	if err != nil {
+		panelFail(w, err)
+		return
+	}
+	a.render(w, "shots", p)
+}
+
+// shotID reads the path's brew id; a 400 is answered for a bad one.
+func shotID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, ok := formID(r.PathValue("id"))
+	if !ok {
+		http.Error(w, "want a shot's id", http.StatusBadRequest)
+	}
+	return id, ok
+}
+
+// shotCardOf builds the card of brew id.
+func (a *api) shotCardOf(ctx context.Context, id int64, said, msg string) (shotCard, error) {
+	b, err := a.d.Store().Brew(ctx, id)
+	if err != nil {
+		return shotCard{}, err
+	}
+	v, err := a.newShotView(ctx)
+	if err != nil {
+		return shotCard{}, err
+	}
+	return v.card(b, said, msg)
+}
+
+// renderShot answers an action on a shot with its card.
+func (a *api) renderShot(w http.ResponseWriter, r *http.Request, id int64, said, msg string) {
+	c, err := a.shotCardOf(r.Context(), id, said, msg)
+	if err != nil {
+		panelFail(w, err)
+		return
+	}
+	a.render(w, "shot", c)
+}
+
+// panelShotPage is a shot of "Earlier today", opened: a page with its card.
+func (a *api) panelShotPage(w http.ResponseWriter, r *http.Request) {
+	id, ok := shotID(w, r)
+	if !ok {
+		return
+	}
+	c, err := a.shotCardOf(r.Context(), id, "", "")
+	if err != nil {
+		panelFail(w, err)
+		return
+	}
+	a.render(w, "shotpage", struct {
+		Top  topData
+		Shot shotCard
+	}{a.top(panelView(r), a.d.Status()), c})
+}
+
+// conflictMsg says why MoveBrew or SetBrewWeights refused brew id.
+func (a *api) conflictMsg(ctx context.Context, id int64) string {
+	if b, err := a.d.Store().Brew(ctx, id); err == nil && b.EndedAt == nil {
+		return "Not saved: the brew is still open."
+	}
+	return "Not saved: a flush belongs to no recipe."
+}
+
+// panelShotSave stores a shot's grams out, grams in (empty: the batch's
+// again) and note. All three are checked before one is stored.
+func (a *api) panelShotSave(w http.ResponseWriter, r *http.Request) {
+	id, ok := shotID(w, r)
+	if !ok || !panelForm(w, r) {
+		return
+	}
+	ctx := r.Context()
+	weight := func(field, name string, lo, hi float64) (*float64, string) {
+		v, given, err := formNumber(r.PostForm.Get(field))
+		switch {
+		case !given:
+			return nil, ""
+		case err != nil || !inRange(v, lo, hi):
+			return nil, "Not saved: " + name + " must be a number of grams in the usual range."
+		}
+		return &v, ""
+	}
+	out, msg := weight("grams_out_g", "grams out", minGramsOut, maxGramsOut)
+	in, msgIn := weight("grams_in_g", "grams in", minGrams, maxGrams)
+	note := strings.TrimSpace(r.PostForm.Get("note"))
+	switch {
+	case msg != "":
+	case msgIn != "":
+		msg = msgIn
+	case !validNote(note):
+		msg = "Not saved: the note is one line of at most 200 characters."
+	}
+	if msg != "" {
+		a.renderShot(w, r, id, "", msg)
+		return
+	}
+	st := a.d.Store()
+	switch err := st.SetBrewWeights(ctx, id, in, out); {
+	case errors.Is(err, store.ErrConflict):
+		a.renderShot(w, r, id, "", a.conflictMsg(ctx, id))
+		return
+	case err != nil:
+		panelFail(w, err)
+		return
+	}
+	if err := a.d.SetBrewNote(ctx, id, note); err != nil {
+		panelFail(w, err)
+		return
+	}
+	a.renderShot(w, r, id, "Saved.", "")
+}
+
+// panelShotMove links a shot to another recipe (form recipe_id: an id, or
+// "none" to unlink) or to its suggestion (form suggested=1).
+func (a *api) panelShotMove(w http.ResponseWriter, r *http.Request) {
+	id, ok := shotID(w, r)
+	if !ok || !panelForm(w, r) {
+		return
+	}
+	ctx, st := r.Context(), a.d.Store()
+	var target *int64
+	switch raw := r.PostForm.Get("recipe_id"); {
+	case r.PostForm.Get("suggested") == "1":
+		b, err := st.Brew(ctx, id)
+		if err != nil {
+			panelFail(w, err)
+			return
+		}
+		if b.SuggestedRecipeID == nil {
+			a.renderShot(w, r, id, "", "This shot has no suggestion.")
+			return
+		}
+		target = b.SuggestedRecipeID
+	case raw == "none":
+	default:
+		rid, ok := formID(raw)
+		if !ok {
+			http.Error(w, "recipe_id: want a recipe's id or none", http.StatusBadRequest)
+			return
+		}
+		target = &rid
+	}
+	switch err := st.MoveBrew(ctx, id, target); {
+	case errors.Is(err, store.ErrConflict):
+		a.renderShot(w, r, id, "", a.conflictMsg(ctx, id))
+	case err != nil:
+		panelFail(w, err)
+	default:
+		a.renderShot(w, r, id, "", "")
+	}
+}
+
+// panelShotLeave drops a shot's suggestion: it stays where it is.
+func (a *api) panelShotLeave(w http.ResponseWriter, r *http.Request) {
+	id, ok := shotID(w, r)
+	if !ok {
+		return
+	}
+	if err := a.d.Store().DropSuggestion(r.Context(), id); err != nil {
+		panelFail(w, err)
+		return
+	}
+	a.renderShot(w, r, id, "", "")
+}
