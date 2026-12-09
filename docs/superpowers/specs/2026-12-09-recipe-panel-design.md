@@ -318,11 +318,13 @@ Decided:
 
 - **Templates in Go** (`html/template`), embedded in `medewid`. The
   daemon renders whole pages and the parts of them that change.
-- **htmx**, one pinned version, as a file in the repository, embedded
-  and served by `medewid`. Next to it a note with its origin, version,
-  licence and checksum. The panel loads nothing from another host; the
-  test that guards this stays, applied to what medewid's own templates
-  and styles say (the vendored script may contain namespace URLs).
+- **htmx**, one pinned version, embedded in and served by `medewid`.
+  The file is not in the repository: nixpkgs has no package of it, so
+  the flake fetches it by address and hash, adds it to the source of
+  every build and check, and the dev shell puts it into the working
+  tree. The panel loads nothing from another host; the test that
+  guards this stays, applied to what medewid's own templates and
+  styles say (the htmx script may contain namespace URLs).
 - **No change to the JSON API** under `/api`, beyond the description.
   The panel's handlers call the same store and daemon functions the API
   handlers call; they do not go through HTTP. `medewictl` is not
