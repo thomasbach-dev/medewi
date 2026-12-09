@@ -62,6 +62,30 @@ capture that teaches something new, and mark hypotheses as such.
   The daemon does not need the rule: it takes READY from `[READY]`. The
   hypothesis matters for predicting READY (e.g. "ready in about 3 min").
 
+## A profile's own setpoint
+
+A profile slot can carry its own PID 1 setpoint (slot offset 0x67, see
+the profile table under "Settings dumps"). On 2026-12-08 an apply gave
+the profile in use (Profiles/Use) a PID 1 setpoint 2 °C below the
+machine-wide one.
+
+- **The report follows the profile.** Its setpoint field shows the
+  profile's value, and the boiler holds it.
+- **The menu blanks the machine-wide setpoint.** In the `MCu` dump read
+  back after the apply, `PID 1/Setpoint` showed only the unit (`°`), with
+  no number; before the apply it showed the value. The value was not
+  changed: the `MCm` image read back was identical to the image sent.
+  The menu hides the value that the profile overrides.
+- **No `[READY]` since then.** The raw logs hold 124 `[READY]` notices
+  from 2026-11-01 up to the last one, an hour before the apply: two to
+  four a day in the two weeks before. From the apply until 2026-12-09
+  13:40 there is none, although the machine heated up several times:
+  after the apply's restart, from cold the next morning, and out of eco.
+- Hypothesis (not tested): READY compares the temperature with the
+  machine-wide setpoint, which the boiler never reaches while the
+  profile holds it lower. A test: clear the profile's setpoint (`-`), and
+  READY should come back.
+
 ## Shots and flushes
 
 - `Pressure SP` is set during a profiled shot (1.0 bar pre-infusion, 9.0,
