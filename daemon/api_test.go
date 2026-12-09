@@ -631,28 +631,12 @@ func TestAPIMiscRoutes(t *testing.T) {
 	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("/ = %d %v", rec.Code, rec.Header())
 	}
-	body := rec.Body.String()
-	for _, want := range []string{"/api/power", "/api/status", "/api/mark", "machine_ready", "viewport", "2000", `"Content-Type": "application/json"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("panel lacks %q", want)
-		}
-	}
-	if strings.Contains(body, "http://") || strings.Contains(body, "https://") {
-		t.Error("panel references an external resource")
-	}
-}
-
-func TestPanelHasReclaim(t *testing.T) {
-	t.Parallel()
-	_, h, _ := apiSetup(t, powerSim(idleLines(20)))
-	body := apiDo(t, h, "GET", "/", "").Body.String()
-	for _, want := range []string{`id="reclaim"`, "/api/reclaim", "released_until", `"Machine released until "`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("panel lacks %q", want)
-		}
-	}
-	if strings.Contains(body, "/api/release\"") {
-		t.Error("panel must not offer a release button")
+	// The panel itself is tested in panel_test.go; here only that both
+	// views are whole pages that load nothing from another host.
+	for _, view := range []string{"", "barista"} {
+		body := panelGet(t, h, "/", view).Body.String()
+		wantHTML(t, body, "<!doctype html>", "viewport", "/panel/static/htmx.min.js")
+		lacksHTML(t, body, "http://", "https://")
 	}
 }
 

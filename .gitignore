@@ -5,4 +5,6 @@ captures/
 .claude/settings.local.json
 .envrc
 /private/
+# Fetched and pinned by the flake; the dev shell puts it here (flake.nix).
+/daemon/panel/static/htmx.min.js
 CLAUDE.local.md

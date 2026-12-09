@@ -1,0 +1,35 @@
+{{define "machine"}}<section id="machine" hx-get="/panel/machine" hx-trigger="every 2s [panelIdle(this)]" hx-swap="outerHTML">
+  <h2>Machine</h2>
+  <div>Mode: <strong>{{.Power}}</strong>
+    <span class="badge{{if .Ready}} on{{end}}" title="boiler at temperature">hot</span>
+    <span class="badge{{if .MachineReady}} on{{end}}" title="the machine's own READY">READY</span></div>
+  <div class="big">{{deg .Temp}} / {{deg .Setpoint}} °C</div>
+  {{- if .Released}}
+  <div>Machine released until {{.Released}}</div>
+  <form hx-post="/panel/reclaim" hx-target="#machine" hx-swap="outerHTML"><button>Reclaim</button></form>
+  {{- else}}
+  <div>{{.Conn}}</div>
+  {{- end}}
+  {{- with .Apply}}
+  <div id="apply" class="{{.State}}">
+    {{- if eq .State "open"}}Apply {{.ID}} is open: {{.Message}}. See: medewictl apply --status
+    {{- else}}Apply {{.ID}} is running: {{.Message}}{{end -}}
+  </div>
+  {{- end}}
+  {{- with .Display}}
+  <pre id="lcd">{{range .Rows}}{{.}}
+{{end}}</pre>
+  {{- end}}
+  <form class="row" hx-post="/panel/power" hx-target="#machine" hx-swap="outerHTML">
+    <button name="state" value="active">Wake</button>
+    <button name="state" value="eco">Eco</button>
+    <button name="state" value="standby">Standby</button>
+  </form>
+  <form class="row" hx-post="/panel/mark" hx-target="#machine" hx-swap="outerHTML">
+    <input name="text" placeholder="what just happened?" autocomplete="off">
+    <button>Mark</button>
+  </form>
+  {{- if .Msg}}
+  <p class="msg" role="alert">{{.Msg}}</p>
+  {{- end}}
+</section>{{end}}

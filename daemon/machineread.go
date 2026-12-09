@@ -101,6 +101,16 @@ func (d *Daemon) reported(sel string, sp *float64) store.Reported {
 	return rep
 }
 
+// SelectedReported is what the report stream says now: the selected
+// profile's label with its profile from the last read, and the setpoint.
+// It is what a shot starting now would record as reported.
+func (d *Daemon) SelectedReported() store.Reported {
+	d.mu.RLock()
+	sel, sp := d.selected, clonef(d.st.Setpoint)
+	d.mu.RUnlock()
+	return d.reported(sel, sp)
+}
+
 // markStale sets or clears the stale mark of s: stale when a read
 // exists, the stream names a label and no slot of the read has it. The
 // caller holds d.mu.
