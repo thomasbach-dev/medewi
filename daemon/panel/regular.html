@@ -1,4 +1,4 @@
-{{define "regular"}}<main id="regular" hx-get="/panel/regular" hx-trigger="every 2s" hx-swap="outerHTML">
+{{define "regular"}}<main id="regular" hx-get="/panel/regular" hx-trigger="every 2s [panelIdle(this)]" hx-swap="outerHTML">
 {{- if .Msg}}
 <p class="msg" role="alert">{{.Msg}}</p>
 {{- end}}

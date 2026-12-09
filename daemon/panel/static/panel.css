@@ -20,6 +20,8 @@ input.num { width: 5.5rem; text-align: right; }
 .badge { display: inline-block; padding: .15rem .6rem; border-radius: .75rem; background: #bbb; color: #fff; font-size: .8rem; }
 .badge.on { background: var(--ok); }
 
+.back { margin-bottom: .6rem; }
+.card .taste { font-size: 1.05rem; color: #7a3d00; }
 .card { border: 1px solid var(--line); border-radius: .6rem; padding: .7rem; margin-bottom: .6rem; background: var(--card); }
 /* The drink and the coffee: two lines of the same weight. */
 .name { font-size: 1.2rem; font-weight: bold; line-height: 1.25; }

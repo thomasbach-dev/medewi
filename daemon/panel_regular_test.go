@@ -159,7 +159,7 @@ func TestPanelRegularPick(t *testing.T) {
 	t.Parallel()
 	e := newPanelEnv(t)
 	empty := e.get("/panel/regular", "")
-	wantHTML(t, empty, `<main id="regular"`, `hx-get="/panel/regular"`, `hx-trigger="every 2s"`, "No coffee is open.")
+	wantHTML(t, empty, `<main id="regular"`, `hx-get="/panel/regular"`, `hx-trigger="every 2s [panelIdle(this)]"`, "No coffee is open.")
 	lacksHTML(t, empty, "<button", "What are you making?")
 
 	cappuccino, espresso := e.twoRecipes()

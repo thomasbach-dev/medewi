@@ -102,7 +102,7 @@ func TestPanelRegularWake(t *testing.T) {
 	asleep := New(daemonConfig("127.0.0.1:1", openStore(t)))
 	asleep.update(func(s *Status) { s.Connected, s.Power, s.Temp = true, PowerEco, f64(79) })
 	top := panelGet(t, NewHandler(asleep, nil), "/panel/top", "").Body.String()
-	wantHTML(t, top, `id="top"`, `hx-get="/panel/top"`, `hx-trigger="every 2s"`, "asleep", "Wake up",
+	wantHTML(t, top, `id="top"`, `hx-get="/panel/top"`, `hx-trigger="every 2s [panelIdle(this)]"`, "asleep", "Wake up",
 		`hx-post="/panel/power"`, `name="state" value="active"`, `name="from" value="top"`)
 	lacksHTML(t, top, "eco", "Standby", "<html")
 

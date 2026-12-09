@@ -1,4 +1,4 @@
-{{define "top"}}<header id="top" hx-get="/panel/top" hx-trigger="every 2s" hx-swap="outerHTML">
+{{define "top"}}<header id="top" hx-get="/panel/top" hx-trigger="every 2s [panelIdle(this)]" hx-swap="outerHTML">
   {{- if eq .View "barista"}}
   <span>medewi · {{.Power}}</span>
   <span><span class="badge{{if .Ready}} on{{end}}">hot</span> {{deg .Temp}} / {{deg .Setpoint}} °C</span>
