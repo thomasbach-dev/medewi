@@ -1,0 +1,57 @@
+{{define "adjustpage"}}{{template "head" "barista"}}
+{{template "top" .Top}}
+<main>
+{{- with .Adjust}}
+<p><a class="back" href="{{if .ShotID}}/panel/shots/{{.ShotID}}{{else}}/{{end}}">‹ back</a></p>
+<div class="name">Adjust: {{.Recipe.DrinkName}}<span class="coffee">{{.Recipe.CoffeeName}}</span></div>
+{{- if .Finished}}
+<p class="msg" role="alert">{{.Msg}}</p>
+{{- else}}
+<div class="meta">saves as version {{.NewSeq}}</div>
+{{template "adjust" .}}
+{{- end}}
+{{- end}}
+</main>
+{{template "foot"}}{{end}}
+
+{{define "adjust"}}
+{{- if .Saved}}<div id="adjust">
+  <p class="said" role="status">{{.Saved}}</p>
+  <p><a class="button" href="{{if .ShotID}}/panel/shots/{{.ShotID}}{{else}}/{{end}}">back</a></p>
+</div>
+{{- else}}<form id="adjust" hx-post="/panel/recipes/{{.Recipe.ID}}/adjust" hx-target="#adjust" hx-swap="outerHTML">
+  <input type="hidden" name="base_seq" value="{{.BaseSeq}}">
+  <input type="hidden" name="shot" value="{{.ShotID}}">
+  <label class="line"><span>grinder <span class="was">was {{.Recipe.Current.Grind}}</span></span>
+    <input class="num" name="grind" value="{{.Grind}}" autocomplete="off"
+      hx-post="/panel/recipes/{{.Recipe.ID}}/adjust/preview" hx-trigger="input changed delay:300ms" hx-target="#adjust-summary" hx-swap="outerHTML"></label>
+  <label class="line"><span>target out <span class="was">was {{num .Recipe.Current.TargetOutG}} g</span></span>
+    <span><input class="num" name="target_out_g" value="{{.TargetOut}}" inputmode="decimal" autocomplete="off"
+      hx-post="/panel/recipes/{{.Recipe.ID}}/adjust/preview" hx-trigger="input changed delay:300ms" hx-target="#adjust-summary" hx-swap="outerHTML"> g</span></label>
+  <div class="row">
+    <input name="note" value="{{.Note}}" maxlength="200" placeholder="why? (the version's note)" autocomplete="off">
+  </div>
+  <h2>Stays as it is</h2>
+  <p class="meta">
+    {{- with .Recipe.Current}}
+    {{- if .ProfileID}}profile {{or .ProfileName .ProfileLabel}} · {{end}}{{f1 .TemperatureC}} °C
+    {{- if .Dose}} · {{.Dose}}{{end}}{{with .DoseVolumeML}} {{num .}} ml{{end}}
+    {{- end}}<br>Change these with medewictl recipe set.</p>
+  {{template "adjust-summary" .}}
+</form>
+{{- end}}
+{{end}}
+
+{{define "adjust-summary"}}<div id="adjust-summary">
+  {{- if .Msg}}
+  <p class="msg" role="alert">{{.Msg}}</p>
+  {{- else if .CanSave}}
+  <p class="warn">{{.Summary}} A version cannot be changed or deleted later.</p>
+  {{- else if .Typed}}
+  <p class="meta">Nothing changed.</p>
+  {{- end}}
+  <div class="row">
+    <a class="button" href="{{if .ShotID}}/panel/shots/{{.ShotID}}{{else}}/{{end}}">Cancel</a>
+    <button class="act"{{if not .CanSave}} disabled{{end}}>Save version {{.NewSeq}}</button>
+  </div>
+</div>{{end}}

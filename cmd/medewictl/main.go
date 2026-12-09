@@ -107,6 +107,8 @@ func usage(w io.Writer) {
   recipe show ID             the versions, newest first
   recipe default ID|none     the recipe a new shot links to
   recipe next ID|none        the recipe of the next shot, for 30 minutes
+  recipe describe ID TEXT    one line on how the drink tastes, for the
+                             panel; "" clears it
 
   brews [--since T] [--until T] [--limit N]
                              the newest brews (default 20) with their recipe

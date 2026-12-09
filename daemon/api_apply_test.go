@@ -440,19 +440,24 @@ func TestAPIStatusApply(t *testing.T) {
 
 func TestPanelShowsApply(t *testing.T) {
 	t.Parallel()
-	html := string(panelHTML)
+	e, h, _ := applyAPI(t)
+	machine := func() string { return panelGet(t, h, "/panel/machine", "barista").Body.String() }
+	lacksHTML(t, machine(), `id="apply"`)
 	// Prominent: a line that says an apply is open, with its id and where
 	// to look, on a coloured box of its own.
-	for _, want := range []string{
-		`id="apply"`, `s.apply`, `"open"`, `"running"`,
-		`"Apply " + ap.id + " is open: " + ap.message + ". See: medewictl apply --status"`,
-		`"Apply " + ap.id + " is running: " + ap.message`,
-		`$("apply").className = ap.state`, `#apply.open {`, `#apply.running {`,
-	} {
-		if !strings.Contains(html, want) {
-			t.Errorf("the panel lacks %s", want)
-		}
+	e.d.showApply(Apply{ID: "k3f9x2", State: ApplyOpen, Message: "partly written: the transfer was cut"})
+	wantHTML(t, machine(), `<div id="apply" class="open">`,
+		"Apply k3f9x2 is open: partly written: the transfer was cut. See: medewictl apply --status")
+	e.d.showApply(Apply{ID: "k3f9x2", State: ApplyRunning, Message: "sending the image"})
+	wantHTML(t, machine(), `<div id="apply" class="running">`, "Apply k3f9x2 is running: sending the image")
+	e.d.showApply(Apply{ID: "k3f9x2", State: ApplyClosed, Message: "done"})
+	lacksHTML(t, machine(), `id="apply"`)
+
+	css, err := panelFS.ReadFile("panel/static/panel.css")
+	if err != nil {
+		t.Fatal(err)
 	}
+	wantHTML(t, string(css), "#apply.open", "#apply.running")
 }
 
 func TestEditOrder(t *testing.T) {

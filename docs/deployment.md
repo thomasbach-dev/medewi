@@ -605,6 +605,31 @@ Start times, the tap of a next recipe and the link use the host's
 clock. A clock that steps back between a tap and the shot sends the
 shot to the default and leaves the tap set.
 
+### Upgrading to schema version 4 (the recipe panel)
+
+The release with the recipe panel upgrades the database from schema
+version 3 (or older) to 4 at start, in one transaction. It adds one
+column, a recipe's description, and changes no existing rows. Copy the
+file first (stop medewid, then `cp` the database file): an older
+medewid refuses a version 4 file at start ("store: unsupported schema
+version 4 (want 3)"), so going back needs that copy.
+
+After the upgrade:
+
+- **Every phone opens the regular's view.** The link "barista view" at
+  the bottom switches; the choice is kept in a cookie on that phone for
+  a year. Do this once on the barista's phone.
+- **Describe the drinks,** on the barista's recipe card ("edit") or with
+  `medewictl recipe describe ID "spicy, dark chocolate"`. A recipe
+  without a description shows the coffee's name on the regular's
+  button.
+- **"ready" on the regular's top line is the machine's own READY.** It
+  comes once after heating. After a restart of medewid with a hot
+  machine it does not come again, and the line says "heating" until the
+  machine has slept once.
+- The panel's times and its "today" are in the time zone of the host
+  medewid runs on.
+
 ## Brew notes
 
 A recorded brew can carry one short note, for example a verdict after

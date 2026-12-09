@@ -24,8 +24,8 @@ func userVersion(t *testing.T, db *sql.DB) int {
 
 func TestOpenFreshIsVersion3(t *testing.T) {
 	s, path := openTemp(t)
-	if v := userVersion(t, s.db); v != 3 {
-		t.Fatalf("user_version = %d, want 3", v)
+	if v := userVersion(t, s.db); v != schemaUserVersion {
+		t.Fatalf("user_version = %d, want %d", v, schemaUserVersion)
 	}
 	for _, name := range []string{
 		"brews", "brew_points", "machine_release", "apply",
@@ -49,7 +49,7 @@ func TestOpenFreshIsVersion3(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s2.Close() }()
-	if v := userVersion(t, s2.db); v != 3 {
+	if v := userVersion(t, s2.db); v != schemaUserVersion {
 		t.Fatalf("user_version after reopen = %d, want 3", v)
 	}
 }
@@ -130,7 +130,7 @@ func TestOpenRefusesUnknownVersion(t *testing.T) {
 		_ = s2.Close()
 		t.Fatal("Open accepted user_version 7")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 7 (want 3)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 7 (want 4)") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -150,7 +150,7 @@ func TestOpenRefusesForeignTables(t *testing.T) {
 		_ = s.Close()
 		t.Fatal("Open accepted a foreign database")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 0 (want 3)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 0 (want 4)") {
 		t.Errorf("err = %v", err)
 	}
 	db, err = sql.Open("sqlite", "file:"+path)
@@ -392,8 +392,8 @@ func TestOpenUpgradesV1(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	if v := userVersion(t, s.db); v != 3 {
-		t.Fatalf("user_version = %d, want 3", v)
+	if v := userVersion(t, s.db); v != schemaUserVersion {
+		t.Fatalf("user_version = %d, want %d", v, schemaUserVersion)
 	}
 	var grind string
 	var profile sql.NullInt64
@@ -417,16 +417,16 @@ func TestOpenRefusesNewer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 4`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version = 5`); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
 	s, err := Open(path)
 	if err == nil {
 		_ = s.Close()
-		t.Fatal("Open accepted user_version 4")
+		t.Fatal("Open accepted user_version 5")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 4 (want 3)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 5 (want 4)") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -462,8 +462,8 @@ func TestOpenUpgradesV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	if v := userVersion(t, s.db); v != 3 {
-		t.Fatalf("user_version = %d, want 3", v)
+	if v := userVersion(t, s.db); v != schemaUserVersion {
+		t.Fatalf("user_version = %d, want %d", v, schemaUserVersion)
 	}
 	b, err := s.Brew(context.Background(), 1)
 	if err != nil {
@@ -491,8 +491,8 @@ func TestOpenUpgradesV1ToV3(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	if v := userVersion(t, s.db); v != 3 {
-		t.Fatalf("user_version = %d, want 3", v)
+	if v := userVersion(t, s.db); v != schemaUserVersion {
+		t.Fatalf("user_version = %d, want %d", v, schemaUserVersion)
 	}
 	var n int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM choice`).Scan(&n); err != nil || n != 1 {

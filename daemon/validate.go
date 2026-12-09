@@ -13,6 +13,8 @@ import (
 const (
 	maxName = 100
 	maxText = 200
+	// maxDescription bounds a recipe's description: one line on a phone.
+	maxDescription = 80
 )
 
 // validText reports whether s may be stored as free text: at most max

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	_ "embed"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -15,9 +14,6 @@ import (
 
 	"github.com/thomasbach-dev/medewi/store"
 )
-
-//go:embed panel.html
-var panelHTML []byte
 
 const (
 	defaultBrewLimit = 20
@@ -56,10 +52,7 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(panelHTML)
-	})
+	a.panelRoutes(mux)
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 

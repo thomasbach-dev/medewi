@@ -179,8 +179,8 @@ session. See the
 - `rawlog/` — raw traffic log: gzip'd per-session JSON lines, allowlist
   that keeps license-key replies out, retention, marks as notes, the
   session's XML name as an `xml:` note in every file.
-- `daemon/` — connection supervision, HTTP API, metrics, ops panel
-  (`panel.html`, embedded), power control, machine READY (`[READY]`),
+- `daemon/` — connection supervision, HTTP API, metrics, the panel
+  (see "The panel" below), power control, machine READY (`[READY]`),
   display sampling, marks and the apply (see "Changing settings" above),
   and the machine read: it decodes the `MCm` dump on request, after an
   apply's read-back and with a backup, and marks the last read stale
@@ -350,6 +350,41 @@ list|show|set|archive|unarchive` use these routes, and `recipe add` and
 The library holds what the machine held; nothing is written to the
 machine.
 
+## The panel
+
+medewid renders the panel itself
+([design](superpowers/specs/2026-12-09-recipe-panel-design.md)):
+
+- **Pages and parts.** `daemon/panel/*.html` are Go templates
+  (`html/template`), embedded in the binary. A page is made of parts:
+  elements with an id that ask for themselves again every 2 s
+  (`GET /panel/…`). A form in a part posts to a `/panel/` route and gets
+  the part back. [htmx](https://htmx.org) does the swapping; it is the
+  one script the panel does not write itself, fetched and pinned by the
+  flake (`htmx` in `flake.nix`) and not in the repository.
+- **The rules are Go.** What a screen shows is built in
+  `daemon/panelview.go` from store values and the daemon's status, with
+  tests that read the HTML. The panel's handlers (`daemon/panel_*.go`)
+  call the same store and daemon functions the JSON API calls; the JSON
+  API is unchanged and `medewictl` does not use the panel's routes.
+- **Two views.** Every phone gets the regular's view first: pick a
+  drink, see the steps. A cookie (`medewi_view`) keeps the barista's
+  view: the last shot, the recipes, today's shots, the machine controls.
+  The cookie is no permission; both views are open to every client that
+  reaches medewid.
+- **`panel.js`** keeps what the user did. A part is not replaced while
+  the user is in one of its fields, has typed something unsaved, has a
+  fold-out open, waits for a form's answer, or for 8 s after a message
+  appeared in it. An action in a part with unsaved typing in another
+  form is not sent; the part says "Save what you typed first". When
+  medewid does not answer, a line at the top says so. The script has no
+  automated test; it was checked in a browser.
+- **No outside resource, no cross-site post.** The pages load nothing
+  from another host, and every route sits under the handler's
+  `http.CrossOriginProtection`.
+- The panel sets no temperature and sends the machine nothing beyond
+  the power commands and the reclaim it always had.
+
 ## Build order
 
 1. Capture session against the real machine → protocol fixtures.
@@ -358,9 +393,11 @@ machine.
    recipes and the inventory are stored (slice 1 of
    [decision 0010](decisions/0010-recipe-data-model.md)); profiles and
    machine reads exist (slice 2); shots are linked to recipes (slice 3);
-   the export exists (slice 4); the panel for recipes and recipe
-   execution are still to come.
-4. Web UI: guided mode and barista mode.
+   the export exists (slice 4); the panel shows recipes and shots
+   (slice 5). Recipe execution is still to come.
+4. Web UI: the panel has a regular's and a barista's view (see "The
+   panel"); guided mode beyond the steps, tasting tags and the inventory
+   on the panel are still to come.
 5. Extensions: hot-water dosing, steam guidance, settings push (write
    paths: [decision 0007](decisions/0007-settings-write-mechanisms.md)),
    V60 program, optional Beanconqueror/Visualizer clients.

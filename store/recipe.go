@@ -32,7 +32,10 @@ type Recipe struct {
 	DosesLeft             *int     // the batch's
 	BatchFinished         bool
 	CreatedAt             time.Time
-	Current               RecipeVersion
+	// Description is one line in the barista's words; "" when not given.
+	// It is not part of a version: see SetRecipeDescription.
+	Description string
+	Current     RecipeVersion
 }
 
 // Ratio is Current.TargetOutG / GramsIn; nil without grams in.
@@ -76,6 +79,24 @@ func (s *Store) AddRecipe(ctx context.Context, batchID, drinkID int64, v RecipeV
 // stored. ID, Seq and CreatedAt of v are ignored. A finished batch is
 // ErrConflict; an unknown recipe or profile is ErrNotFound.
 func (s *Store) AddRecipeVersion(ctx context.Context, recipeID int64, v RecipeVersion, at time.Time) (RecipeVersion, error) {
+	return s.addVersion(ctx, recipeID, nil, v, at)
+}
+
+// AddRecipeVersionIf is AddRecipeVersion on top of version baseSeq: when
+// the recipe's newest version has another number, nothing is stored and
+// the error is ErrStale. A finished batch is ErrConflict whatever baseSeq.
+func (s *Store) AddRecipeVersionIf(ctx context.Context, recipeID int64, baseSeq int, v RecipeVersion, at time.Time) (RecipeVersion, error) {
+	return s.addVersion(ctx, recipeID, &baseSeq, v, at)
+}
+
+// SetRecipeDescription replaces the recipe's description; "" clears it. It
+// works on a recipe of a finished batch too. An unknown recipe is
+// ErrNotFound.
+func (s *Store) SetRecipeDescription(ctx context.Context, recipeID int64, text string) error {
+	return s.updateOne(ctx, `UPDATE recipes SET description = ? WHERE id = ?`, text, recipeID)
+}
+
+func (s *Store) addVersion(ctx context.Context, recipeID int64, baseSeq *int, v RecipeVersion, at time.Time) (RecipeVersion, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RecipeVersion{}, err
@@ -91,6 +112,16 @@ func (s *Store) AddRecipeVersion(ctx context.Context, recipeID int64, v RecipeVe
 	}
 	if err := batchOpen(ctx, tx, batchID); err != nil {
 		return RecipeVersion{}, err
+	}
+	if baseSeq != nil {
+		var newest int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(seq), 0) FROM recipe_versions WHERE recipe_id = ?`, recipeID).Scan(&newest); err != nil {
+			return RecipeVersion{}, err
+		}
+		if newest != *baseSeq {
+			return RecipeVersion{}, ErrStale
+		}
 	}
 	out, err := insertVersion(ctx, tx, recipeID, v, at)
 	if err != nil {
@@ -175,9 +206,9 @@ func scanVersion(r rowScanner) (RecipeVersion, error) {
 func (s *Store) Recipe(ctx context.Context, id int64) (Recipe, error) {
 	var r Recipe
 	var created string
-	err := s.db.QueryRowContext(ctx, `SELECT r.id, r.batch_id, r.drink_id, d.name, r.created_at
+	err := s.db.QueryRowContext(ctx, `SELECT r.id, r.batch_id, r.drink_id, d.name, r.created_at, r.description
 		FROM recipes r JOIN drinks d ON d.id = r.drink_id WHERE r.id = ?`, id).
-		Scan(&r.ID, &r.BatchID, &r.DrinkID, &r.DrinkName, &created)
+		Scan(&r.ID, &r.BatchID, &r.DrinkID, &r.DrinkName, &created, &r.Description)
 	if err == sql.ErrNoRows {
 		return Recipe{}, ErrNotFound
 	}

@@ -20,7 +20,15 @@ var ErrOldSchema = errors.New("store: database of the old schema")
 var ErrConflict = errors.New("store: conflict")
 
 // schemaUserVersion is the PRAGMA user_version this code reads and writes.
-const schemaUserVersion = 3
+const schemaUserVersion = 4
+
+// ErrStale is returned when a write was made on top of a state that is no
+// longer the newest.
+var ErrStale = errors.New("store: a newer version exists")
+
+// schemaV4 adds a recipe's description: one line in the barista's words,
+// not part of a version.
+const schemaV4 = `ALTER TABLE recipes ADD COLUMN description TEXT NOT NULL DEFAULT '';`
 
 // schema is the version 1 schema, applied to a new, empty database before
 // schemaV2. Dates are YYYY-MM-DD text, times use ts().
@@ -216,17 +224,10 @@ func (s *Store) initSchema() error {
 	switch {
 	case version == schemaUserVersion:
 		return nil
-	case version == 0 && tables == 0, version == 1, version == 2:
-		var steps []string
-		switch version {
-		case 0:
-			steps = []string{schema, schemaV2, schemaV3}
-		case 1:
-			steps = []string{schemaV2, schemaV3}
-		default:
-			steps = []string{schemaV3}
-		}
-		for _, q := range steps {
+	case version == 0 && tables == 0, version >= 1 && version < schemaUserVersion:
+		// steps[i] takes a database from version i to i+1.
+		steps := []string{schema, schemaV2, schemaV3, schemaV4}
+		for _, q := range steps[version:] {
 			if _, err := tx.Exec(q); err != nil {
 				return err
 			}

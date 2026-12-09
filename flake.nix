@@ -12,20 +12,37 @@
 
       # Only what the build, lint and tests read: a docs-only change keeps
       # every check cached.
-      goSrc = lib.fileset.toSource {
+      goFiles = lib.fileset.toSource {
         root = ./.;
         fileset = lib.fileset.unions [
           ./go.mod
           ./go.sum
           ./.golangci.yml
           ./testdata
-          ./daemon/panel.html # //go:embed
+          ./daemon/panel # //go:embed: templates, styles, script
           # A cmd/medewid test checks its queries against the exported
           # metrics; the medewid build runs that test too.
           ./nix/grafana/medewi.json
           (lib.fileset.fileFilter (f: f.hasExt "go") ./.)
         ];
       };
+
+      # htmx 4.0.2 (https://htmx.org, licence 0BSD): the one script the
+      # panel does not write itself. nixpkgs has no package of it, so it is
+      # fetched and pinned here. medewid embeds it; it is not in the
+      # repository. htmxPath is where the embed directive expects it.
+      htmx = pkgs.fetchurl {
+        url = "https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js";
+        hash = "sha256-/SW6P+XkR2h1byOGKm2qT5KBkhmaEh6CXogucZvIqr0=";
+      };
+      htmxPath = "daemon/panel/static/htmx.min.js";
+
+      # What every build and check compiles: the tracked files plus htmx.
+      goSrc = pkgs.runCommand "medewi-src" { } ''
+        cp -r ${goFiles} $out
+        chmod -R u+w $out
+        install -m 644 ${htmx} $out/${htmxPath}
+      '';
 
       build =
         name:
@@ -228,8 +245,16 @@
             picocom
             lrzsz
           ];
+          # htmx is not in the repository (see htmx above): put the pinned
+          # file where medewid embeds it. A copy, because go:embed refuses a
+          # symbolic link; nothing happens outside a checkout of medewi.
           shellHook = ''
             export MEDEWI_REPO=$PWD
+            repo=$(${pkgs.git}/bin/git rev-parse --show-toplevel 2>/dev/null) || repo=""
+            if [ -d "$repo/daemon/panel/static" ] &&
+              ! ${pkgs.diffutils}/bin/cmp -s ${htmx} "$repo/${htmxPath}"; then
+              ${pkgs.coreutils}/bin/install -m 644 ${htmx} "$repo/${htmxPath}"
+            fi
           '';
         };
     };

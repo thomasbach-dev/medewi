@@ -18,7 +18,54 @@ func (a *api) recipeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/recipes", a.listRecipes)
 	mux.HandleFunc("POST /api/recipes", a.addRecipe)
 	mux.HandleFunc("GET /api/recipes/{id}", a.getRecipe)
+	mux.HandleFunc("PUT /api/recipes/{id}", a.describeRecipe)
 	mux.HandleFunc("POST /api/recipes/{id}/versions", a.addRecipeVersion)
+}
+
+// cleanDescription trims a recipe's description and reports whether it may
+// be stored: at most maxDescription bytes of text on one line.
+func cleanDescription(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	return s, validText(s, maxDescription)
+}
+
+// describeRecipe replaces the recipe's description ({"description": text};
+// the key is required, "" clears) and answers with the recipe.
+func (a *api) describeRecipe(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Description *string `json:"description"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.Description == nil {
+		fieldErr(w, "description", "required (\"\" clears)")
+		return
+	}
+	text, ok := cleanDescription(*body.Description)
+	if !ok {
+		fieldErr(w, "description", "at most 80 bytes of text on one line, without control characters")
+		return
+	}
+	ctx, st := r.Context(), a.d.Store()
+	if err := st.SetRecipeDescription(ctx, id, text); err != nil {
+		storeFail(w, "recipe", "", err)
+		return
+	}
+	rec, err := st.Recipe(ctx, id)
+	if err != nil {
+		storeFail(w, "recipe", "", err)
+		return
+	}
+	c, ok := a.choice(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, toRecipeJSON(rec, c))
 }
 
 type versionJSON struct {
@@ -55,6 +102,8 @@ type recipeJSON struct {
 	Default       bool        `json:"default"`
 	Next          bool        `json:"next"`
 	NextUntil     *time.Time  `json:"next_until"` // null unless next
+	// Description is the barista's line on the drink; "" when not given.
+	Description string `json:"description"`
 }
 
 // toRecipeJSON is r with its marks from c.
@@ -70,6 +119,8 @@ func toRecipeJSON(r store.Recipe, c store.Choice) recipeJSON {
 		Ratio: ratio, Current: toVersionJSON(r.Current),
 		Default: c.DefaultRecipeID != nil && *c.DefaultRecipeID == r.ID,
 		Next:    c.NextRecipeID != nil && *c.NextRecipeID == r.ID,
+
+		Description: r.Description,
 	}
 	if out.Next {
 		out.NextUntil = c.NextUntil()

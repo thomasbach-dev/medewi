@@ -1,0 +1,67 @@
+/* The panel is made for a phone held in one hand: one column, large
+   targets. It stays readable on a desktop. */
+:root {
+  --ink: #1a1a1a; --soft: #5a5a5a; --line: #c8c8c8; --paper: #fafafa; --card: #fff;
+  --go: #b85c00; --ok: #2a8a2a; --warn-bg: #fff3d6; --warn-line: #e0b040; --bad: #a00000;
+}
+* { box-sizing: border-box; }
+body { font-family: sans-serif; color: var(--ink); background: var(--paper); margin: 0 auto; max-width: 26rem; padding: .75rem 1rem 2rem; }
+h2 { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--soft); margin: 1.25rem 0 .4rem; font-weight: normal; }
+button, input { font: inherit; }
+button { min-height: 2.75rem; padding: .5rem .9rem; border: 1px solid #888; border-radius: .5rem; background: #eee; color: var(--ink); }
+button.act { background: var(--go); border-color: var(--go); color: #fff; }
+button[disabled] { opacity: .45; }
+input { min-height: 2.75rem; padding: .5rem; border: 1px solid #888; border-radius: .5rem; background: #fff; color: var(--ink); }
+input.num { width: 5.5rem; text-align: right; }
+
+#top { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-height: 2.75rem; color: var(--soft); font-size: .9rem; }
+#top form { display: flex; align-items: center; gap: .5rem; }
+#top .away { color: var(--bad); text-align: right; }
+.badge { display: inline-block; padding: .15rem .6rem; border-radius: .75rem; background: #bbb; color: #fff; font-size: .8rem; }
+.badge.on { background: var(--ok); }
+
+.back { margin-bottom: .6rem; }
+.card .taste { font-size: 1.05rem; color: #7a3d00; }
+.card { border: 1px solid var(--line); border-radius: .6rem; padding: .7rem; margin-bottom: .6rem; background: var(--card); }
+/* The drink and the coffee: two lines of the same weight. */
+.name { font-size: 1.2rem; font-weight: bold; line-height: 1.25; }
+.name .coffee { display: block; color: #7a3d00; }
+.meta { color: var(--soft); font-size: .85rem; margin: .2rem 0 .45rem; }
+.mark { float: right; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; font-weight: bold; color: var(--ok); }
+.mark.next { color: var(--go); }
+.kv { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem .5rem; font-size: .85rem; margin: 0; }
+.kv dt { color: var(--soft); font-size: .7rem; }
+.kv dd { margin: 0; font-size: 1rem; font-weight: bold; }
+.row { display: flex; gap: .4rem; margin-top: .6rem; flex-wrap: wrap; align-items: center; }
+.row > button, .row > a.button { flex: 1; }
+.row > input { flex: 2; min-width: 0; }
+a.button { display: inline-block; min-height: 2.75rem; padding: .7rem .9rem; border: 1px solid #888; border-radius: .5rem; background: #eee; color: var(--ink); text-align: center; text-decoration: none; }
+a.button.act { background: var(--go); border-color: var(--go); color: #fff; }
+.line { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-top: .5rem; }
+.warn { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: .5rem; padding: .5rem; margin: .5rem 0; font-size: .9rem; }
+.msg { color: var(--bad); min-height: 1.2rem; margin: .5rem 0 0; }
+.said { color: var(--ok); margin: .5rem 0 0; }
+.was { color: var(--soft); font-size: .8rem; }
+details summary { color: #06c; text-decoration: underline; cursor: pointer; display: inline; list-style: none; }
+details summary::-webkit-details-marker { display: none; }
+
+/* The regular's screens. */
+.pick { display: block; width: 100%; text-align: left; padding: 1rem .8rem; margin-bottom: .6rem; border-radius: .75rem; background: var(--card); }
+.pick .name { font-size: 1.4rem; }
+.pick .taste { display: block; font-size: 1.05rem; color: #7a3d00; margin-top: .15rem; }
+.pick .left { display: block; font-size: .85rem; color: var(--soft); margin-top: .25rem; }
+.ask { font-size: 1rem; color: var(--soft); margin: .5rem 0 .6rem; }
+.steps { list-style: none; padding: 0; margin: .6rem 0; }
+.steps li { background: var(--card); border: 1px solid var(--line); border-radius: .6rem; padding: .6rem .75rem; margin-bottom: .5rem; font-size: .85rem; color: var(--soft); }
+.steps li b { display: block; font-size: 1.35rem; color: var(--ink); }
+
+.list { list-style: none; padding: 0; margin: 0; font-size: .9rem; }
+.list li { padding: .55rem 0; border-bottom: 1px solid #e4e4e4; }
+.big { font-size: 2rem; margin: .4rem 0; }
+#lcd { background: #223; color: #cdf; padding: .4rem; font-size: 1rem; border-radius: .25rem; }
+#apply { margin: .5rem 0; padding: .6rem; border-radius: .3rem; font-weight: bold; }
+#apply.open { background: var(--bad); color: #fff; }
+#apply.running { background: #fd4; }
+#offline { background: var(--bad); color: #fff; padding: .5rem .7rem; border-radius: .3rem; margin: 0 0 .5rem; font-weight: bold; }
+.switch { text-align: center; margin-top: 1.5rem; }
+.switch button { border: 0; background: none; color: var(--soft); text-decoration: underline; font-size: .8rem; }

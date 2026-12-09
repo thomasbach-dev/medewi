@@ -1,0 +1,21 @@
+{{define "top"}}<header id="top" hx-get="/panel/top" hx-trigger="every 2s [panelIdle(this)]" hx-swap="outerHTML">
+  {{- if eq .View "barista"}}
+  <span>medewi · {{.Power}}</span>
+  <span><span class="badge{{if .Ready}} on{{end}}">hot</span> {{deg .Temp}} / {{deg .Setpoint}} °C</span>
+  {{- else}}
+  <span>medewi</span>
+  {{- if eq .State "away"}}
+  <span class="away">{{.Away}}</span>
+  {{- else if .CanWake}}
+  <form hx-post="/panel/power" hx-target="#top" hx-swap="outerHTML">
+    <input type="hidden" name="from" value="top">
+    <span class="state">asleep</span>
+    <button name="state" value="active">Wake up</button>
+  </form>
+  {{- else if eq .State "ready"}}
+  <span><span class="badge on">ready</span>{{if .TempC}} {{deg .TempC}} °C{{end}}</span>
+  {{- else}}
+  <span><span class="badge">heating</span>{{if .TempC}} · {{deg .TempC}} °C{{end}}</span>
+  {{- end}}
+  {{- end}}
+</header>{{end}}

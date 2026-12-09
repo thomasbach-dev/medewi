@@ -1,0 +1,23 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>medewi</title>
+<link rel="stylesheet" href="/panel/static/panel.css">
+<script src="/panel/static/htmx.min.js"></script>
+<script src="/panel/static/panel.js"></script>
+</head>
+<body class="{{.}}">{{end}}
+
+{{define "foot"}}</body>
+</html>
+{{end}}
+
+{{define "page"}}{{template "head" .View}}
+{{template "top" .Top}}
+{{if eq .View "barista"}}{{template "barista" .}}{{else}}{{template "regular" .Regular}}{{end}}
+<form class="switch" method="post" action="/panel/view">
+  <button name="view" value="{{.Other}}">{{.Other}} view</button>
+</form>
+{{template "foot"}}{{end}}

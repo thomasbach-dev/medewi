@@ -40,6 +40,8 @@ type recipeRec struct {
 	Default    bool       `json:"default"`
 	Next       bool       `json:"next"`
 	NextUntil  *time.Time `json:"next_until"`
+	// Description is the barista's line on the drink; "" when not given.
+	Description string `json:"description"`
 }
 
 type recipeDetail struct {
@@ -131,9 +133,13 @@ func (r recipeRec) lines() string {
 		until = "  " + until
 	}
 	pad := strings.Repeat(" ", markWidth)
-	return fmt.Sprintf("%-*s#%d  %s / %s  (%s)   %s%s\n%s    %s\n%s    doses left: %s\n",
+	out := fmt.Sprintf("%-*s#%d  %s / %s  (%s)   %s%s\n%s    %s\n%s    doses left: %s\n",
 		markWidth, r.mark(), r.ID, r.CoffeeName, r.DrinkName, batch, join("  ", in, "grind "+r.Current.Grind), until,
 		pad, r.Current.settings(false, ratio), pad, left)
+	if r.Description != "" {
+		out += fmt.Sprintf("%s    description: %s\n", pad, r.Description)
+	}
+	return out
 }
 
 func (v versionRec) line() string {
@@ -147,7 +153,7 @@ func (v versionRec) line() string {
 func recipeMain(cfg *config, args []string, e env) int {
 	return recordMain("recipe", cfg, args, e, map[string]func(*config, []string, env) int{
 		"": recipeList, "list": recipeList, "add": recipeAdd, "set": recipeSet, "show": recipeShow,
-		"default": recipeDefault, "next": recipeNext,
+		"default": recipeDefault, "next": recipeNext, "describe": recipeDescribe,
 	})
 }
 
@@ -386,6 +392,34 @@ func recipeDefault(cfg *config, args []string, e env) int {
 }
 
 func recipeNext(cfg *config, args []string, e env) int { return recipeChoice(cfg, args, e, "next") }
+
+// recipeDescribe sets the recipe's description; an empty text clears it.
+func recipeDescribe(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "recipe", "describe", "recipe describe ID TEXT")
+	if code, done := c.parse(args, 2); done {
+		return code
+	}
+	id, err := idArg(c.args[0])
+	if err != nil {
+		return usageErr(e, "%v", err)
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	body := struct {
+		Description string `json:"description"`
+	}{c.args[1]}
+	var r recipeRec
+	if code := apiCall(e, c.client, http.MethodPut, fmt.Sprintf("%s/api/recipes/%d", c.base, id), body, &r); code != 0 {
+		return code
+	}
+	text := r.Description
+	if text == "" {
+		text = "no description"
+	}
+	_, _ = fmt.Fprintf(e.stdout, "%s / %s: %s\n", r.CoffeeName, r.DrinkName, text)
+	return 0
+}
 
 // recipeChoice sets the default or the next recipe: an id, or none.
 func recipeChoice(cfg *config, args []string, e env, which string) int {
