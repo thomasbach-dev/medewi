@@ -49,6 +49,7 @@ func (a *api) panelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /panel/static/{file}", a.panelFile)
 	mux.HandleFunc("GET /panel/top", a.panelTop)
 	a.panelMachineRoutes(mux)
+	a.panelRegularRoutes(mux)
 }
 
 // panelView is the view the request's cookie asks for; the regular's
@@ -122,6 +123,7 @@ type pageData struct {
 	View    string
 	Other   string // the view the link at the bottom switches to
 	Top     topData
+	Regular regularData
 	Machine machineData
 }
 
@@ -129,9 +131,16 @@ func (a *api) panelPage(w http.ResponseWriter, r *http.Request) {
 	view := panelView(r)
 	st := a.d.Status()
 	p := pageData{View: view, Other: viewBarista, Top: a.top(view, st)}
+	var err error
 	if view == viewBarista {
 		p.Other = viewRegular
 		p.Machine = a.machinePart(st, "")
+	} else {
+		p.Regular, err = a.regularPart(r.Context(), "")
+	}
+	if err != nil {
+		panelFail(w, "recipe", err)
+		return
 	}
 	a.render(w, "page", p)
 }

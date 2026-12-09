@@ -50,6 +50,9 @@ func lacksHTML(t *testing.T, body string, nots ...string) {
 	}
 }
 
+// countHTML is how often what stands in body.
+func countHTML(body, what string) int { return strings.Count(body, what) }
+
 func TestPanelNumber(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]float64{"45,5": 45.5, "45.5": 45.5, "18": 18, "0": 0} {

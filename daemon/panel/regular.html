@@ -1,1 +1,48 @@
-{{define "regular"}}<main id="regular"></main>{{end}}
+{{define "regular"}}<main id="regular" hx-get="/panel/regular" hx-trigger="every 2s" hx-swap="outerHTML">
+{{- if .Msg}}
+<p class="msg" role="alert">{{.Msg}}</p>
+{{- end}}
+{{- if .Steps}}{{template "steps" .Steps}}{{else}}{{template "pick" .}}{{end}}
+</main>{{end}}
+
+{{define "pick"}}
+{{- if .Buttons}}
+<p class="ask">What are you making?</p>
+<form hx-post="/panel/next" hx-target="#regular" hx-swap="outerHTML">
+  <input type="hidden" name="from" value="regular">
+  {{- range .Buttons}}
+  <button class="pick" name="recipe_id" value="{{.RecipeID}}">
+    {{- if .Usual}}<span class="mark">the usual</span>{{end}}
+    <span class="name">{{.Drink}}</span>
+    <span class="taste">{{.Line}}</span>
+    {{- with .DosesLeft}}<span class="left">{{.}} doses left</span>{{end}}
+  </button>
+  {{- end}}
+</form>
+{{- else}}
+<p class="ask">No coffee is open.</p>
+{{- end}}
+{{end}}
+
+{{define "steps"}}
+<form hx-post="/panel/next" hx-target="#regular" hx-swap="outerHTML">
+  <input type="hidden" name="from" value="regular">
+  <input type="hidden" name="recipe_id" value="">
+  <button class="back">‹ not this one</button>
+</form>
+<div class="card">
+  <span class="mark next">next shot · {{.MinutesLeft}} min</span>
+  <div class="name">{{.Drink}}</div>
+  <div class="taste">{{.Line}}</div>
+</div>
+{{- if .Warn}}
+<p class="warn">The machine is set to {{.WarnMachine}}. This drink wants {{.WarnWants}}.</p>
+{{- end}}
+<ul class="steps">
+  <li>{{.CoffeeLabel}}<b>{{.Coffee}}</b></li>
+  <li>grinder<b>{{.Grind}}</b></li>
+  {{- if .Dose}}
+  <li>press on the machine<b>{{.Dose}}</b></li>
+  {{- end}}
+</ul>
+{{end}}

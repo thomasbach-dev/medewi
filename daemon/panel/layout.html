@@ -10,7 +10,7 @@
 </head>
 <body class="{{.View}}">
 {{template "top" .Top}}
-{{if eq .View "barista"}}{{template "barista" .}}{{else}}{{template "regular" .}}{{end}}
+{{if eq .View "barista"}}{{template "barista" .}}{{else}}{{template "regular" .Regular}}{{end}}
 <form class="switch" method="post" action="/panel/view">
   <button name="view" value="{{.Other}}">{{.Other}} view</button>
 </form>

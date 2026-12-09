@@ -1,7 +1,10 @@
 package daemon
 
 import (
+	"cmp"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/thomasbach-dev/medewi/store"
 )
@@ -45,6 +48,103 @@ func regularTop(s Status) topLine {
 		t.State = "heating"
 	}
 	return t
+}
+
+// pickButton is one drink the regular can pick.
+type pickButton struct {
+	RecipeID int64
+	Drink    string
+	// Line says which one it is: the recipe's description, or the coffee's
+	// name when it has none, so two buttons never look the same.
+	Line      string
+	Usual     bool // the default recipe
+	DosesLeft *int // nil when the batch is not portioned
+}
+
+// pickButtons are the buttons for the open recipes among recipes: the
+// default first, the rest by drink, then coffee, then id.
+func pickButtons(recipes []store.Recipe, c store.Choice) []pickButton {
+	var out []pickButton
+	for _, r := range recipes {
+		if r.BatchFinished {
+			continue
+		}
+		b := pickButton{
+			RecipeID: r.ID, Drink: r.DrinkName, Line: recipeLine(r), DosesLeft: r.DosesLeft,
+			Usual: c.DefaultRecipeID != nil && *c.DefaultRecipeID == r.ID,
+		}
+		out = append(out, b)
+	}
+	coffee := map[int64]string{}
+	for _, r := range recipes {
+		coffee[r.ID] = r.CoffeeName
+	}
+	slices.SortStableFunc(out, func(a, b pickButton) int {
+		if a.Usual != b.Usual {
+			if a.Usual {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(
+			cmp.Compare(strings.ToLower(a.Drink), strings.ToLower(b.Drink)),
+			cmp.Compare(strings.ToLower(coffee[a.RecipeID]), strings.ToLower(coffee[b.RecipeID])),
+			cmp.Compare(a.RecipeID, b.RecipeID),
+		)
+	})
+	return out
+}
+
+// recipeLine is the recipe's description, or its coffee's name without one.
+func recipeLine(r store.Recipe) string {
+	if r.Description != "" {
+		return r.Description
+	}
+	return r.CoffeeName
+}
+
+// stepsView is the regular's screen after a pick: what to do for the next
+// shot.
+type stepsView struct {
+	RecipeID    int64
+	Drink, Line string
+	Until       time.Time // when the pick runs out
+	MinutesLeft int       // until then, rounded up
+	Coffee      string
+	// CoffeeLabel is "from the freezer" for a portioned batch, else
+	// "coffee".
+	CoffeeLabel string
+	Grind, Dose string // Dose is "" when the version names none
+	// The profile warning (see profileWarning).
+	WarnMachine, WarnWants string
+	Warn                   bool
+}
+
+// stepsFor is the steps screen of r, the next recipe of c, with what the
+// machine has selected now (rep).
+func stepsFor(r store.Recipe, c store.Choice, rep store.Reported, now time.Time) stepsView {
+	s := stepsView{
+		RecipeID: r.ID, Drink: r.DrinkName, Line: recipeLine(r),
+		Coffee: r.CoffeeName, CoffeeLabel: "coffee", Grind: r.Current.Grind, Dose: r.Current.Dose,
+	}
+	if r.DosesLeft != nil {
+		s.CoffeeLabel = "from the freezer"
+	}
+	if until := c.NextUntil(); until != nil {
+		s.Until, s.MinutesLeft = *until, minutesLeft(*until, now)
+	}
+	s.WarnMachine, s.WarnWants, s.Warn = profileWarning(rep, r.Current)
+	return s
+}
+
+// minutesLeft is the whole minutes from now to until, rounded up; 0 when
+// until has passed.
+func minutesLeft(until, now time.Time) int {
+	d := until.Sub(now)
+	if d <= 0 {
+		return 0
+	}
+	return int((d + time.Minute - 1) / time.Minute)
 }
 
 // profileWarning says whether the profile the machine has selected (rep)
