@@ -180,7 +180,9 @@ Details and evidence: [docs/machine-behaviour.md](docs/machine-behaviour.md).
 - READY arrives as an unsolicited `[READY]` line (also in report mode);
   the LCD shows it in place of the setpoint for about 10 s. `Heat PID
   (average)` updates once a minute, and READY came right after such an
-  update both times.
+  update both times. No READY at all while the profile in use carries
+  its own, lower PID 1 setpoint; the menu then shows `PID 1/Setpoint`
+  without a number (`°`), the stored value unchanged.
 - `Pressure SP` is set during profiled shots, `?????` during flushes and
   program pump pulses. Programs (warm-up: setpoint 110 °C ramping down,
   pump pulses) override the setpoint; the LCD names them.
