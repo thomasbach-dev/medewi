@@ -62,5 +62,6 @@ details summary::-webkit-details-marker { display: none; }
 #apply { margin: .5rem 0; padding: .6rem; border-radius: .3rem; font-weight: bold; }
 #apply.open { background: var(--bad); color: #fff; }
 #apply.running { background: #fd4; }
+#offline { background: var(--bad); color: #fff; padding: .5rem .7rem; border-radius: .3rem; margin: 0 0 .5rem; font-weight: bold; }
 .switch { text-align: center; margin-top: 1.5rem; }
 .switch button { border: 0; background: none; color: var(--soft); text-decoration: underline; font-size: .8rem; }

@@ -372,9 +372,13 @@ medewid renders the panel itself
   view: the last shot, the recipes, today's shots, the machine controls.
   The cookie is no permission; both views are open to every client that
   reaches medewid.
-- **`panel.js`** has one job: a part is not replaced while the user is in
-  one of its fields, has typed something unsaved, has a fold-out open,
-  waits for a form's answer, or for 8 s after a message appeared in it.
+- **`panel.js`** keeps what the user did. A part is not replaced while
+  the user is in one of its fields, has typed something unsaved, has a
+  fold-out open, waits for a form's answer, or for 8 s after a message
+  appeared in it. An action in a part with unsaved typing in another
+  form is not sent; the part says "Save what you typed first". When
+  medewid does not answer, a line at the top says so. The script has no
+  automated test; it was checked in a browser.
 - **No outside resource, no cross-site post.** The pages load nothing
   from another host, and every route sits under the handler's
   `http.CrossOriginProtection`.

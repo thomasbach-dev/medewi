@@ -170,6 +170,19 @@ func TestPanelNoOutsideResource(t *testing.T) {
 	}
 }
 
+// panel.js has no test of its own (the project has no JavaScript harness;
+// its behaviour was checked in a browser). This pins that its three jobs
+// are still wired, so that one is not dropped unnoticed.
+func TestPanelScriptJobs(t *testing.T) {
+	t.Parallel()
+	b, err := panelFS.ReadFile("panel/static/panel.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHTML(t, string(b), "function panelIdle(", `"htmx:beforeSwap"`, `"htmx:beforeRequest"`,
+		`"htmx:sendError"`, `"htmx:responseError"`, ".htmx-request", "details[open]", ".dirty")
+}
+
 // A page on another origin must not be able to act through the panel's
 // forms: they need no script and no JSON content type.
 func TestPanelRefusesCrossOrigin(t *testing.T) {
