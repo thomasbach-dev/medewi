@@ -48,7 +48,7 @@ func TestHelpNamesProfileCommands(t *testing.T) {
 		"machine read", "machine show", "machine history [--limit N]",
 		"profile [list] [--all]", "profile show ID", "profile set ID [--name TEXT] [--made-from ID|none]",
 		"profile archive ID", "profile unarchive ID", "--profile ID",
-		"recipe default ID|none", "recipe next ID|none",
+		"recipe default ID|none", "recipe next ID|none", "recipe describe ID TEXT",
 		"brews [--since T] [--until T] [--limit N]", "brew show ID",
 		"brew move ID (--to RECIPE | --suggested | --none)",
 		"brew weigh ID [--in G|none] [--out G|none]", "brew drop-suggestion ID",

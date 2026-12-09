@@ -19,6 +19,7 @@ const exportFormat = "medewi-export/1"
 // exportAbout explains the document to a reader without the schema.
 const exportAbout = "One coffee is one bag. A batch is one portioning of it into frozen doses. " +
 	"A recipe is one drink from one batch; a change after tasting adds a version, and no version is ever edited. " +
+	"A recipe's description is the barista's one line on how the drink tastes; it may be empty. " +
 	"Each shot sits under the version it is linked to. Field names carry their units. null means not known. " +
 	"A profile is referred to by profile_id and listed once under profiles; its fields are what the machine held in the slot. " +
 	"deviation compares what the machine reported at pump start with the version: same, differs or unknown."
@@ -92,11 +93,13 @@ type exportBatch struct {
 }
 
 type exportRecipe struct {
-	ID        int64           `json:"id"`
-	Drink     string          `json:"drink"`
-	CreatedAt time.Time       `json:"created_at"`
-	IsDefault bool            `json:"is_default"`
-	Versions  []exportVersion `json:"versions"`
+	ID    int64  `json:"id"`
+	Drink string `json:"drink"`
+	// Description is the barista's line on the drink; "" when not given.
+	Description string          `json:"description"`
+	CreatedAt   time.Time       `json:"created_at"`
+	IsDefault   bool            `json:"is_default"`
+	Versions    []exportVersion `json:"versions"`
 }
 
 type exportVersion struct {
@@ -383,7 +386,10 @@ func (x *exportBuild) recipe(r store.Recipe, batch store.Batch) (out exportRecip
 	if err != nil {
 		return out, false, fmt.Errorf("versions of recipe %d: %w", r.ID, err)
 	}
-	out = exportRecipe{ID: r.ID, Drink: r.DrinkName, CreatedAt: r.CreatedAt.UTC(), Versions: []exportVersion{}}
+	out = exportRecipe{
+		ID: r.ID, Drink: r.DrinkName, Description: r.Description, CreatedAt: r.CreatedAt.UTC(),
+		Versions: []exportVersion{},
+	}
 	keep = !x.f.ranged()
 	for i := len(versions) - 1; i >= 0; i-- { // the store lists newest first
 		v := versions[i]
