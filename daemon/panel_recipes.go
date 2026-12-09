@@ -14,11 +14,11 @@ func (a *api) panelRecipeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /panel/recipes/{id}/description", a.panelDescribe)
 }
 
-// recipesData is the barista's recipes part. Said is what the last action
-// did, Msg why it was refused; both "" otherwise.
+// recipesData is the barista's recipes part. Msg is why the last action was
+// refused; "" otherwise.
 type recipesData struct {
-	Cards     []recipeCard
-	Said, Msg string
+	Cards []recipeCard
+	Msg   string
 }
 
 func (a *api) recipesPart(ctx context.Context, msg string) (recipesData, error) {

@@ -1,8 +1,5 @@
 {{define "recipes"}}<section id="recipes" hx-get="/panel/recipes" hx-trigger="every 2s [panelIdle(this)]" hx-swap="outerHTML">
   <h2>Recipes</h2>
-  {{- if .Said}}
-  <p class="said" role="status">{{.Said}}</p>
-  {{- end}}
   {{- if .Msg}}
   <p class="msg" role="alert">{{.Msg}}</p>
   {{- end}}

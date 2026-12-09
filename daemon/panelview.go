@@ -3,7 +3,9 @@ package daemon
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -236,6 +238,44 @@ func lastShot(brews []store.Brew) *store.Brew {
 	}
 	return nil
 }
+
+// adjustView is the "adjust" form of a recipe: a new version with another
+// grind setting or target out. The fields hold what was typed.
+type adjustView struct {
+	Recipe  store.Recipe
+	BaseSeq int // the version the form was opened on
+	NewSeq  int
+	// Grind, TargetOut and Note are the fields as typed.
+	Grind, TargetOut, Note string
+	Typed                  bool     // the fields come from the user, not from the current version
+	Changes                []string // see adjustChanges
+	CanSave                bool
+	Msg                    string // why it cannot be saved, or was not
+	Saved                  string // set after a save: what was stored
+	Finished               bool   // the batch is finished: no form
+	ShotID                 int64  // the shot the form was opened from; 0 for none
+}
+
+// Summary is the line that says what a save would store.
+func (v adjustView) Summary() string {
+	return fmt.Sprintf("Version %d: %s.", v.NewSeq, strings.Join(v.Changes, ", "))
+}
+
+// adjustChanges names what differs from cur: the grind setting (trimmed)
+// and the target out (from 0.05 g on). Empty when neither does.
+func adjustChanges(cur store.RecipeVersion, grind string, targetOut float64) []string {
+	var out []string
+	if g := strings.TrimSpace(grind); g != cur.Grind {
+		out = append(out, fmt.Sprintf("grinder %s → %s", cur.Grind, g))
+	}
+	if math.Abs(targetOut-cur.TargetOutG) >= 0.05-1e-9 {
+		out = append(out, fmt.Sprintf("target out %s g → %s g", trimNum(cur.TargetOutG), trimNum(targetOut)))
+	}
+	return out
+}
+
+// trimNum is a number without trailing zeros.
+func trimNum(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 // profileWarning says whether the profile the machine has selected (rep)
 // differs from the one v wants, by the comparison a shot's deviation uses,
