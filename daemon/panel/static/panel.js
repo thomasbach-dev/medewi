@@ -12,7 +12,7 @@
 //      - for panelHold ms after a message appeared in it (role="alert" or
 //        role="status"), so that "Saved." or a refusal can be read.
 //    The filter is asked when the 2 s are over and again when the answer
-//    arrives (htmx:beforeSwap), because the user can start typing in
+//    arrives (htmx:before:swap), because the user can start typing in
 //    between. A replaced part comes back clean.
 //
 // 2. An action in a part that holds something typed and not saved, in
@@ -64,39 +64,52 @@ document.addEventListener("input", function (e) {
   if (e.target && e.target.classList) e.target.classList.add("dirty");
 });
 
-// A poll asks for the part itself: the element that sends is the target.
-function panelIsPoll(d) {
-  return d.requestConfig && d.requestConfig.verb === "get" && d.elt === d.target;
+// Written for htmx 4: events are "htmx:before:request" and the like, and
+// their detail holds one context (ctx) with the element that asked
+// (sourceElement), the target, the request and, once it is there, the
+// response. A request or a swap is stopped with preventDefault.
+
+// htmx 4 swaps every answer by default. The panel answers what a part
+// cannot show with a 4xx or 5xx of plain text: that must not replace a part.
+htmx.config.noSwap = [204, 304, "4xx", "5xx"];
+
+function panelVerb(ctx) {
+  return ((ctx.request && ctx.request.method) || "GET").toUpperCase();
 }
 
-document.addEventListener("htmx:beforeSwap", function (e) {
-  var d = e.detail;
-  if (panelIsPoll(d) && d.target.isConnected && !panelIdle(d.target)) d.shouldSwap = false;
+// A poll asks for the part itself: the element that asks is the target.
+function panelIsPoll(ctx) {
+  return panelVerb(ctx) === "GET" && ctx.sourceElement === ctx.target;
+}
+
+document.addEventListener("htmx:before:swap", function (e) {
+  var ctx = e.detail.ctx;
+  if (ctx && ctx.target && panelIsPoll(ctx) && ctx.target.isConnected && !panelIdle(ctx.target)) e.preventDefault();
 });
 
-document.addEventListener("htmx:beforeRequest", function (e) {
-  var d = e.detail;
-  if (!d.requestConfig || d.requestConfig.verb === "get" || !d.target || !d.elt) return;
-  var form = d.elt.closest("form") || d.elt;
-  var dirty = d.target.querySelectorAll(".dirty");
+document.addEventListener("htmx:before:request", function (e) {
+  var ctx = e.detail.ctx;
+  if (!ctx || panelVerb(ctx) === "GET" || !ctx.target || !ctx.sourceElement) return;
+  var form = ctx.sourceElement.closest("form") || ctx.sourceElement;
+  var dirty = ctx.target.querySelectorAll(".dirty");
   for (var i = 0; i < dirty.length; i++) {
     if (!form.contains(dirty[i])) {
       e.preventDefault();
-      panelSay(d.target, "Save what you typed first. Nothing was changed.");
+      panelSay(ctx.target, "Save what you typed first. Nothing was changed.");
       return;
     }
   }
 });
 
-document.addEventListener("htmx:afterRequest", function (e) {
-  var xhr = e.detail.xhr;
-  if (xhr && xhr.status > 0) panelOffline(false);
+// Any answer means medewid is there; a request that got none means it is not.
+document.addEventListener("htmx:after:request", function () { panelOffline(false); });
+document.addEventListener("htmx:error", function (e) {
+  var ctx = e.detail.ctx;
+  if (ctx && ctx.request && !ctx.response) panelOffline(true);
 });
-document.addEventListener("htmx:sendError", function () { panelOffline(true); });
-document.addEventListener("htmx:timeout", function () { panelOffline(true); });
-document.addEventListener("htmx:responseError", function (e) {
-  var d = e.detail;
-  if (d.requestConfig && d.requestConfig.verb !== "get" && d.target && d.target.isConnected) {
-    panelSay(d.target, "Not done: medewid answered with an error (" + d.xhr.status + ").");
+document.addEventListener("htmx:response:error", function (e) {
+  var ctx = e.detail.ctx;
+  if (ctx && panelVerb(ctx) !== "GET" && ctx.target && ctx.target.isConnected) {
+    panelSay(ctx.target, "Not done: medewid answered with an error (" + ctx.response.status + ").");
   }
 });

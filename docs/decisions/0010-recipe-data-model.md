@@ -205,8 +205,9 @@ detail.
       inventory, tasting tags, maintenance, guidance) is forms, lists
       and state that lives in the daemon; the rules stay in Go with
       tests, and the project keeps one toolchain. Graphs will be
-      scripts next to it. htmx is pinned at 2.0.11 by the flake and is
-      not in the repository; htmx 4 exists and was not taken.
+      scripts next to it. htmx is pinned at 4.0.2 by the flake and is
+      not in the repository. The panel turns off its swapping of error
+      answers (`noSwap` in `panel.js`), which htmx 4 does by default.
     - Still to come on the panel, each with its own design: tasting
       tags (the raw shot and the drink told apart), then the inventory.
 

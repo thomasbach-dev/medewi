@@ -137,6 +137,10 @@ func TestPanelStatic(t *testing.T) {
 		if file == "htmx.min.js" && !strings.Contains(rec.Body.String(), "htmx") {
 			t.Error("htmx.min.js is not htmx")
 		}
+		// The templates and panel.js are written for htmx 4.
+		if file == "htmx.min.js" && !strings.Contains(rec.Body.String(), `version="4.`) {
+			t.Error("htmx.min.js is not htmx 4")
+		}
 	}
 	for _, file := range []string{"nope", "layout.html", "..%2Flayout.html"} {
 		if rec := panelGet(t, h, "/panel/static/"+file, ""); rec.Code != 404 {
@@ -179,8 +183,8 @@ func TestPanelScriptJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantHTML(t, string(b), "function panelIdle(", `"htmx:beforeSwap"`, `"htmx:beforeRequest"`,
-		`"htmx:sendError"`, `"htmx:responseError"`, ".htmx-request", "details[open]", ".dirty")
+	wantHTML(t, string(b), "function panelIdle(", `"htmx:before:swap"`, `"htmx:before:request"`,
+		`"htmx:error"`, `"htmx:response:error"`, "noSwap", ".htmx-request", "details[open]", ".dirty")
 }
 
 // A page on another origin must not be able to act through the panel's

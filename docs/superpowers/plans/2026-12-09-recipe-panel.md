@@ -6,7 +6,7 @@
 
 **Architecture:** medewid renders the panel with `html/template`; htmx (one file, pinned by the flake) swaps parts of the page in place and polls them. The panel's handlers live in package `daemon` next to the JSON API and call the same store and daemon functions; the JSON API only gains the description. Pure functions build what a screen shows from store values, so the rules are tested without HTTP.
 
-**Tech Stack:** Go (`html/template`, `embed`, `net/http`), htmx 2.x fetched and pinned by the flake, SQLite through the existing `store`. No new Go dependency.
+**Tech Stack:** Go (`html/template`, `embed`, `net/http`), htmx 4.0.2 fetched and pinned by the flake (the plan first said 2.x; changed before the merge), SQLite through the existing `store`. No new Go dependency.
 
 **Spec:** [docs/superpowers/specs/2026-12-09-recipe-panel-design.md](../specs/2026-12-09-recipe-panel-design.md). It builds on [the recipe data model design](../specs/2026-12-06-recipe-data-model-design.md) and [decision 0010](../../decisions/0010-recipe-data-model.md).
 
@@ -157,7 +157,7 @@ This task replaces `daemon/panel.html` with templates and htmx and carries over 
 
   nixpkgs has no package of htmx itself (only language servers and bindings), so the flake fetches the file and pins it by hash. `htmx.min.js` is not committed.
 
-  - `flake.nix`: `htmx = pkgs.fetchurl { url = …; hash = …; }` for the newest htmx 2.x release's `htmx.min.js` from the project's GitHub release, with a comment naming the version and the licence. This is the only place an outside address stands.
+  - `flake.nix`: `htmx = pkgs.fetchurl { url = …; hash = …; }` for htmx 4.0.2's `htmx.min.js` from the project's GitHub release, with a comment naming the version and the licence. This is the only place an outside address stands.
   - `goSrc` becomes the fileset source (now with `./daemon/panel` in place of `./daemon/panel.html`) plus that file at `daemon/panel/static/htmx.min.js`, as one derivation. Every package and every check builds from it, so none needs its own copy step.
   - The dev shell's `shellHook` installs the same store file to `daemon/panel/static/htmx.min.js` under the repository's root (found with `git rev-parse --show-toplevel`; it does nothing outside a checkout), as a regular file, mode 644, overwriting an older one. `go:embed` refuses a symbolic link, so it is a copy.
   - `.gitignore`: `/daemon/panel/static/htmx.min.js`.

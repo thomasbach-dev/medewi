@@ -27,13 +27,13 @@
         ];
       };
 
-      # htmx 2.0.11 (https://htmx.org, licence 0BSD): the one script the
+      # htmx 4.0.2 (https://htmx.org, licence 0BSD): the one script the
       # panel does not write itself. nixpkgs has no package of it, so it is
       # fetched and pinned here. medewid embeds it; it is not in the
       # repository. htmxPath is where the embed directive expects it.
       htmx = pkgs.fetchurl {
-        url = "https://github.com/bigskysoftware/htmx/releases/download/v2.0.11/htmx.min.js";
-        hash = "sha256-1v3HXyBOa976mbab8ebUrGm4o2T3eSn0XBNHa0AA9xc=";
+        url = "https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js";
+        hash = "sha256-/SW6P+XkR2h1byOGKm2qT5KBkhmaEh6CXogucZvIqr0=";
       };
       htmxPath = "daemon/panel/static/htmx.min.js";
 
