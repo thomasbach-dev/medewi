@@ -1,0 +1,64 @@
+{{define "recipes"}}<section id="recipes" hx-get="/panel/recipes" hx-trigger="every 2s [panelIdle(this)]" hx-swap="outerHTML">
+  <h2>Recipes</h2>
+  {{- if .Said}}
+  <p class="said" role="status">{{.Said}}</p>
+  {{- end}}
+  {{- if .Msg}}
+  <p class="msg" role="alert">{{.Msg}}</p>
+  {{- end}}
+  {{- range .Cards}}
+  <div class="card">
+    {{- if .Default}}<span class="mark">default</span>{{end}}
+    {{- if .Next}}<span class="mark next">next · {{.NextMinutes}} min</span>{{end}}
+    <div class="name">{{.DrinkName}}<span class="coffee">{{.CoffeeName}}</span></div>
+    <div class="meta">
+      {{- with .GramsIn}}{{f1 .}} g in · {{end}}
+      {{- with .DosesLeft}}{{.}} doses left · {{end}}version {{.Current.Seq}}</div>
+    {{- if .Warn}}
+    <p class="warn">The machine is set to {{.WarnMachine}}. This recipe wants {{.WarnWants}}.</p>
+    {{- end}}
+    <dl class="kv">
+      <div><dt>grinder</dt><dd>{{.Current.Grind}}</dd></div>
+      <div><dt>out{{if .Ratio}} · {{.Ratio}}{{end}}</dt><dd>{{num .Current.TargetOutG}} g</dd></div>
+      {{- if or .Current.Dose .Current.DoseVolumeML}}
+      <div><dt>dose{{with .Current.DoseVolumeML}} · {{num .}} ml{{end}}</dt><dd>{{.Current.Dose}}</dd></div>
+      {{- end}}
+      {{- if .Current.ProfileID}}
+      <div><dt>profile</dt><dd>{{or .Current.ProfileName .Current.ProfileLabel}}</dd></div>
+      {{- end}}
+      <div><dt>temperature</dt><dd>{{f1 .Current.TemperatureC}} °C</dd></div>
+    </dl>
+    <div class="line">
+      <span class="taste">{{if .Description}}{{.Description}}{{else}}<span class="was">no description</span>{{end}}</span>
+      <details>
+        <summary>edit</summary>
+        <form class="row" hx-post="/panel/recipes/{{.ID}}/description" hx-target="#recipes" hx-swap="outerHTML">
+          <input name="description" value="{{.Description}}" maxlength="80" placeholder="how the drink tastes" autocomplete="off">
+          <button>Save</button>
+        </form>
+      </details>
+    </div>
+    <div class="row">
+      <form hx-post="/panel/next" hx-target="#recipes" hx-swap="outerHTML">
+        <input type="hidden" name="from" value="recipes">
+        {{- if .Next}}
+        <input type="hidden" name="recipe_id" value="">
+        <button>clear next</button>
+        {{- else}}
+        <input type="hidden" name="recipe_id" value="{{.ID}}">
+        <button>Next shot</button>
+        {{- end}}
+      </form>
+      {{- if not .Default}}
+      <form hx-post="/panel/default" hx-target="#recipes" hx-swap="outerHTML">
+        <input type="hidden" name="recipe_id" value="{{.ID}}">
+        <button>Make default</button>
+      </form>
+      {{- end}}
+      <a class="button" href="/panel/recipes/{{.ID}}/adjust">Adjust</a>
+    </div>
+  </div>
+  {{- else}}
+  <p class="meta">No recipe is open.</p>
+  {{- end}}
+</section>{{end}}

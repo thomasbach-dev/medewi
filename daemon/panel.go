@@ -27,6 +27,9 @@ var panelFS embed.FS
 var panelTmpl = template.Must(template.New("panel").Funcs(template.FuncMap{
 	"deg":   deg,
 	"clock": func(t time.Time) string { return t.Format("15:04") },
+	// f1 is a number with one decimal; num one without trailing zeros.
+	"f1":  func(v float64) string { return fmt.Sprintf("%.1f", v) },
+	"num": func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) },
 }).ParseFS(panelFS, "panel/*.html"))
 
 // The two views. The regular's is what a phone gets first.
@@ -50,6 +53,7 @@ func (a *api) panelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /panel/top", a.panelTop)
 	a.panelMachineRoutes(mux)
 	a.panelRegularRoutes(mux)
+	a.panelRecipeRoutes(mux)
 }
 
 // panelView is the view the request's cookie asks for; the regular's
@@ -124,6 +128,7 @@ type pageData struct {
 	Other   string // the view the link at the bottom switches to
 	Top     topData
 	Regular regularData
+	Recipes recipesData
 	Machine machineData
 }
 
@@ -135,11 +140,12 @@ func (a *api) panelPage(w http.ResponseWriter, r *http.Request) {
 	if view == viewBarista {
 		p.Other = viewRegular
 		p.Machine = a.machinePart(st, "")
+		p.Recipes, err = a.recipesPart(r.Context(), "")
 	} else {
 		p.Regular, err = a.regularPart(r.Context(), "")
 	}
 	if err != nil {
-		panelFail(w, "recipe", err)
+		panelFail(w, err)
 		return
 	}
 	a.render(w, "page", p)

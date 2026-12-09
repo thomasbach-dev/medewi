@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -145,6 +146,58 @@ func minutesLeft(until, now time.Time) int {
 		return 0
 	}
 	return int((d + time.Minute - 1) / time.Minute)
+}
+
+// recipeCard is one recipe on the barista's page.
+type recipeCard struct {
+	store.Recipe
+	Default, Next bool
+	NextMinutes   int    // until the pick runs out, rounded up; for Next
+	Ratio         string // "1:2.5"; "" without grams in
+	// The profile warning (see profileWarning); only on the default's and
+	// the next recipe's card, the two a shot can go to.
+	WarnMachine, WarnWants string
+	Warn                   bool
+}
+
+// recipeCards are the cards of the open recipes among recipes: the
+// default first, the rest by coffee, then drink, then id.
+func recipeCards(recipes []store.Recipe, c store.Choice, rep store.Reported, now time.Time) []recipeCard {
+	var out []recipeCard
+	for _, r := range recipes {
+		if r.BatchFinished {
+			continue
+		}
+		card := recipeCard{
+			Recipe:  r,
+			Default: c.DefaultRecipeID != nil && *c.DefaultRecipeID == r.ID,
+			Next:    c.NextRecipeID != nil && *c.NextRecipeID == r.ID,
+		}
+		if x := r.Ratio(); x != nil {
+			card.Ratio = fmt.Sprintf("1:%.1f", *x)
+		}
+		if until := c.NextUntil(); card.Next && until != nil {
+			card.NextMinutes = minutesLeft(*until, now)
+		}
+		if card.Default || card.Next {
+			card.WarnMachine, card.WarnWants, card.Warn = profileWarning(rep, r.Current)
+		}
+		out = append(out, card)
+	}
+	slices.SortStableFunc(out, func(a, b recipeCard) int {
+		if a.Default != b.Default {
+			if a.Default {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(
+			cmp.Compare(strings.ToLower(a.CoffeeName), strings.ToLower(b.CoffeeName)),
+			cmp.Compare(strings.ToLower(a.DrinkName), strings.ToLower(b.DrinkName)),
+			cmp.Compare(a.ID, b.ID),
+		)
+	})
+	return out
 }
 
 // profileWarning says whether the profile the machine has selected (rep)

@@ -54,19 +54,19 @@ func (a *api) regularPart(ctx context.Context, msg string) (regularData, error) 
 
 // panelFail answers an error a part cannot show: 404 for what does not
 // exist, else 500.
-func panelFail(w http.ResponseWriter, what string, err error) {
+func panelFail(w http.ResponseWriter, err error) {
 	if errors.Is(err, store.ErrNotFound) {
-		http.Error(w, "no such "+what, http.StatusNotFound)
+		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	slog.Error("panel: "+what, "err", err)
+	slog.Error("panel", "err", err)
 	http.Error(w, "the panel could not read its data", http.StatusInternalServerError)
 }
 
 func (a *api) renderRegular(w http.ResponseWriter, r *http.Request, msg string) {
 	p, err := a.regularPart(r.Context(), msg)
 	if err != nil {
-		panelFail(w, "recipe", err)
+		panelFail(w, err)
 		return
 	}
 	a.render(w, "regular", p)
@@ -95,7 +95,7 @@ func (a *api) panelNext(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrConflict):
 		msg = msgFinished
 	case err != nil:
-		panelFail(w, "recipe", err)
+		panelFail(w, err)
 		return
 	}
 	a.renderChoice(w, r, msg)
@@ -104,5 +104,9 @@ func (a *api) panelNext(w http.ResponseWriter, r *http.Request) {
 // renderChoice answers a change of the default or the next recipe with the
 // part the form came from.
 func (a *api) renderChoice(w http.ResponseWriter, r *http.Request, msg string) {
+	if r.PostForm.Get("from") == "recipes" {
+		a.renderRecipes(w, r, msg)
+		return
+	}
 	a.renderRegular(w, r, msg)
 }
