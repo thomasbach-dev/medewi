@@ -36,6 +36,13 @@ output — state that currently lives in the barista's head.
      for this, though the vendor recommends keeping the steam thermostat —
      a safety decision still open), then guide through steaming.
 
+Status: the panel's first view does steps 1 and 2 and names the button
+to press: the regular picks a drink (described in the barista's words)
+and reads which coffee to fetch and the grinder setting. Her pick makes
+the shot count for that recipe. medewi does not set the machine yet; it
+warns when the machine has another profile selected than the recipe
+wants ([#133](https://github.com/thomasbach-dev/medewi/issues/133)).
+
 ## UC2: Everyday coffee, zero friction (barista)
 
 Pick the coffee, see its current parameters, brew. No data entry, ever.
@@ -45,8 +52,9 @@ morning coffee into an experiment.
 Status: a default recipe (`medewictl recipe default ID`) is what a new
 shot links to when it ends, with no data entry. A shot with nothing to
 link to is stored unlinked, and that is fine. The regular's one-off
-choice is the next recipe (`recipe next ID`), good for one shot or 30
-minutes.
+choice is the next recipe (`recipe next ID`, or a tap on the panel),
+good for one shot or 30 minutes. The panel's barista view shows the
+recipes with their parameters and the last shot.
 
 ## UC3: Recipe management
 
@@ -63,7 +71,11 @@ shots now: each shot is linked to the version that was current when
 its pump started, and `medewictl brews` shows it with what the machine
 reported. It marks where a shot ran with another profile or
 temperature than its recipe says
-([decision 0010](decisions/0010-recipe-data-model.md)).
+([decision 0010](decisions/0010-recipe-data-model.md)). On the panel the
+barista adjusts a recipe right after the shot: a new version with
+another grind setting or target out. The temperature is not set there
+until [#132](https://github.com/thomasbach-dev/medewi/issues/132) is
+settled.
 
 ## UC4: Dialing in a new coffee
 

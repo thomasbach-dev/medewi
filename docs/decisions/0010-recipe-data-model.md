@@ -165,6 +165,51 @@ detail.
    - The export reads only. An agent's result comes back as a new
      recipe version (`medewictl recipe set`).
 
+10. **Slice 5 settled the panel** (the design:
+    [the recipe panel](../superpowers/specs/2026-12-09-recipe-panel-design.md),
+    the plan: [the recipe panel](../superpowers/plans/2026-12-09-recipe-panel.md)).
+    - The panel has two views. Every phone gets the regular's view
+      first; a cookie keeps the barista's. The state behind both (the
+      default, the next recipe, the shots) is the daemon's, so two
+      phones show the same.
+    - The regular picks a drink and reads the steps: the coffee, the
+      grinder setting, the button to press. The pick sets the next
+      recipe. The profile is not on her screen; a warning appears when
+      the machine has another profile selected than the recipe wants,
+      by the comparison a shot's deviation uses.
+    - "ready" on her top line is the machine's own READY, for now. It
+      comes once after heating: after a restart of medewid with a hot
+      machine the line says "heating" until the machine has slept once.
+      The rule sits in one function, to be replaced by a better signal.
+    - The barista's page shows the last shot (link, deviation,
+      suggestion, grams in and out, note, a move), the open recipes
+      (default, next), today's other brews and the machine controls.
+    - The "adjust" form adds a version from the phone, with another
+      grind setting or target out and a note. Everything else is copied
+      from the current version. A save is refused when nothing changed
+      and when another version was added since the form was opened.
+    - The panel sets no temperature, until it is decided where the
+      temperature lives
+      ([#132](https://github.com/thomasbach-dev/medewi/issues/132)), and
+      it sends the machine nothing new. Selecting the recipe's profile
+      on the machine is
+      [#133](https://github.com/thomasbach-dev/medewi/issues/133).
+    - A recipe has a description: one line in the barista's words, at
+      most 80 bytes, not part of a version. It stands on the regular's
+      button, where the coffee's name helps her little. The database
+      moves from schema version 3 to 4 by itself at start (see
+      [deployment.md](../deployment.md)); the export carries the
+      description under the same format mark.
+    - medewid renders the panel with Go templates, and htmx swaps the
+      parts of a page in place. The reason: what is coming (the
+      inventory, tasting tags, maintenance, guidance) is forms, lists
+      and state that lives in the daemon; the rules stay in Go with
+      tests, and the project keeps one toolchain. Graphs will be
+      scripts next to it. htmx is pinned at 2.0.11 by the flake and is
+      not in the repository; htmx 4 exists and was not taken.
+    - Still to come on the panel, each with its own design: tasting
+      tags (the raw shot and the drink told apart), then the inventory.
+
 ## Consequences
 
 - The work comes in five slices, each with its own plan, branch and
@@ -177,7 +222,7 @@ detail.
   3. Linking: a shot is linked to the default or next recipe; the
      deviation and the suggestion; grams in and out; doses left.
   4. Export of recipes, history and shots for an agent.
-  5. Panel, after a round of mockups.
+  5. Panel, after a round of mockups (item 10).
 - The mapping session at the machine came before slice 2 (done
   2026-12-07). The profile slot is fully mapped; the reserved bytes are
   in [machine-behaviour.md](../machine-behaviour.md).

@@ -9,7 +9,7 @@ controller firmware. Phase 1 (complete): protocol library (`leva/`),
 machine simulator (`sim/`, `cmd/levasim`), conformance suite
 (`conformance/`), capture tooling (`cmd/levacap`). Phase 2 (implemented):
 the always-on daemon `medewid` (`daemon/`, `watch/`, `brew/`, `store/`, `rawlog/`:
-exporter, brew DB, power control, release/reclaim of the machine, ops panel, raw traffic log), the client `cmd/medewictl`,
+exporter, brew DB, power control, release/reclaim of the machine, the panel, raw traffic log), the client `cmd/medewictl`,
 the settings-backup reader `cmd/levabak` (`backup/`: check, show, diff; `write` makes an edited EEPROM image file),
 the log decoder `cmd/levalog` (`logview/`, `systime/`, `program/`; its `extract`
 turns a raw-log window into a fixture, its `programs` finds program runs),
@@ -25,8 +25,11 @@ reads (`medewictl machine`, `profile`: the library holds what the machine
 held, nothing is written to it) and a profile on each recipe version;
 shots are linked to recipes (the default or the next one;
 `medewictl brews`); `medewictl export` writes recipes, versions, shots
-and profiles as one JSON document; the panel for recipes and recipe
-execution are still to come.
+and profiles as one JSON document; the panel (`daemon/panel*.go`,
+`daemon/panel/`: Go templates and htmx) has a regular's view (pick a
+drink, see the steps) and a barista's view (last shot, recipes, an
+"adjust" form, the machine controls); it sets no temperature and sends
+the machine nothing new. Recipe execution is still to come.
 Start with
 [docs/architecture.md](docs/architecture.md); decisions live in
 [docs/decisions/](docs/decisions/), plans in `docs/superpowers/plans/`,

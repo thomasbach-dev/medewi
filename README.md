@@ -252,6 +252,7 @@ medewictl recipe add --batch 1 --drink 1 --temp 92 --grind 2.4 --out 45 --profil
 medewictl recipe set 1 --grind 2.2 --note "a bit sour"      # adds a version
 medewictl recipe default 1                                  # new shots link to this recipe; none clears it
 medewictl recipe next 2                                     # the next shot only, for 30 minutes
+medewictl recipe describe 1 "spicy, dark chocolate"         # how the drink tastes: the line on the panel's button
 medewictl brews --limit 5                                   # the newest brews with their recipe
 medewictl brew show 42                                      # one brew, with what it reported
 medewictl brew move 42 --to 2                               # a shot is linked once, when it ends; move it by hand
@@ -345,7 +346,10 @@ Expect `medewid serving … tls=false`, then `connected … firmware=…` and
 the machine's `XML=` reply (logged as an error). Ctrl-C stops the reports
 (`MC `) and exits.
 
-The ops panel is at <http://127.0.0.1:8080/>. Its buttons send real power
+The panel is at <http://127.0.0.1:8080/>. A browser gets the regular's
+view first (pick a drink, see the steps); "barista view" at the bottom
+switches to the last shot, the recipes and the machine controls, and a
+cookie keeps that choice. The machine controls' buttons send real power
 commands (`MCa`, `MCe`, `MCE`), verified against the report stream for up
 to 10 s. They are refused while a brew is open (including the few seconds
 after the pump stops), before the first report arrives, and when the
