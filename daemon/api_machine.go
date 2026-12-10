@@ -17,9 +17,9 @@ const (
 )
 
 func (a *api) machineRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/machine/read", a.machineRead)
-	mux.HandleFunc("GET /api/machine", a.machine)
-	mux.HandleFunc("GET /api/machine/reads", a.machineReads)
+	mux.HandleFunc("POST /api/machine/read", serve(a.machineRead))
+	mux.HandleFunc("GET /api/machine", serve(a.machine))
+	mux.HandleFunc("GET /api/machine/reads", serve(a.machineReads))
 }
 
 // toReadJSON gives r with the library name and archive mark of each
@@ -50,30 +50,28 @@ func (a *api) toReadJSON(r store.MachineRead) (apijson.MachineRead, error) {
 }
 
 // machineRead makes a machine read on request.
-func (a *api) machineRead(w http.ResponseWriter, r *http.Request) {
+func (a *api) machineRead(w http.ResponseWriter, r *http.Request) (any, error) {
 	var body struct{}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	mr, changed, err := a.d.MachineRead(r.Context())
 	if err != nil {
 		if statusFor(err) == http.StatusInternalServerError {
 			slog.Warn("api: machine read", "err", err)
 		}
-		writeErr(w, statusFor(err), err)
-		return
+		return nil, err
 	}
 	out, err := a.toReadJSON(mr)
 	if err != nil {
-		storeFail(w, "machine read", "", err)
-		return
+		return nil, storeError("machine read", "", err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"read": out, "changed": changed})
+	return map[string]any{"read": out, "changed": changed}, nil
 }
 
 // machine answers the last read, whether it is stale, and the last
 // refusal. Without a read it is 404, naming the last refusal if any.
-func (a *api) machine(w http.ResponseWriter, _ *http.Request) {
+func (a *api) machine(_ http.ResponseWriter, _ *http.Request) (any, error) {
 	var refusal *apijson.Refusal
 	if rr := a.d.Status().ReadRefusal; rr != nil {
 		refusal = &apijson.Refusal{At: rr.At, Message: rr.Message}
@@ -84,46 +82,40 @@ func (a *api) machine(w http.ResponseWriter, _ *http.Request) {
 		if refusal != nil {
 			msg += "; the last one was refused: " + refusal.Message
 		}
-		writeErr(w, http.StatusNotFound, errors.New(msg))
-		return
+		return nil, refuse(http.StatusNotFound, "%s", msg)
 	}
 	if err != nil {
-		storeFail(w, "last machine read", "", err)
-		return
+		return nil, storeError("last machine read", "", err)
 	}
 	out, err := a.toReadJSON(mr)
 	if err != nil {
-		storeFail(w, "last machine read", "", err)
-		return
+		return nil, storeError("last machine read", "", err)
 	}
 	st := a.d.Status()
-	writeJSON(w, http.StatusOK, apijson.MachineShow{
+	return apijson.MachineShow{
 		Read: out, Stale: st.MachineReadStale, StaleLabel: st.StaleLabel, LastRefusal: refusal,
-	})
+	}, nil
 }
 
 // machineReads lists the newest reads, up to limit (default 20, 1-200).
-func (a *api) machineReads(w http.ResponseWriter, r *http.Request) {
+func (a *api) machineReads(_ http.ResponseWriter, r *http.Request) (any, error) {
 	limit := defaultReadLimit
 	if v := r.URL.Query().Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || !inRange(float64(n), 1, maxReadLimit) {
-			fieldErr(w, "limit", "want an integer from 1 to 200")
-			return
+			return nil, fieldError("limit", "want an integer from 1 to 200")
 		}
 		limit = n
 	}
 	rs, err := a.d.Store().MachineReads(limit)
 	if err != nil {
-		storeFail(w, "machine reads", "", err)
-		return
+		return nil, storeError("machine reads", "", err)
 	}
 	out := make([]apijson.MachineRead, len(rs))
 	for i, mr := range rs {
 		if out[i], err = a.toReadJSON(mr); err != nil {
-			storeFail(w, "machine reads", "", err)
-			return
+			return nil, storeError("machine reads", "", err)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"reads": out})
+	return map[string]any{"reads": out}, nil
 }

@@ -1,9 +1,7 @@
 package daemon
 
 import (
-	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,110 +11,83 @@ import (
 )
 
 func (a *api) inventoryRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/roasters", a.listRoasters)
-	mux.HandleFunc("POST /api/roasters", a.saveRoaster)
-	mux.HandleFunc("PUT /api/roasters/{id}", a.saveRoaster)
-	mux.HandleFunc("GET /api/coffees", a.listCoffees)
-	mux.HandleFunc("POST /api/coffees", a.saveCoffee)
-	mux.HandleFunc("PUT /api/coffees/{id}", a.saveCoffee)
-	mux.HandleFunc("GET /api/drinks", a.listDrinks)
-	mux.HandleFunc("POST /api/drinks", a.saveDrink)
-	mux.HandleFunc("PUT /api/drinks/{id}", a.saveDrink)
+	mux.HandleFunc("GET /api/roasters", serve(a.listRoasters))
+	mux.HandleFunc("POST /api/roasters", serve(a.saveRoaster))
+	mux.HandleFunc("PUT /api/roasters/{id}", serve(a.saveRoaster))
+	mux.HandleFunc("GET /api/coffees", serve(a.listCoffees))
+	mux.HandleFunc("POST /api/coffees", serve(a.saveCoffee))
+	mux.HandleFunc("PUT /api/coffees/{id}", serve(a.saveCoffee))
+	mux.HandleFunc("GET /api/drinks", serve(a.listDrinks))
+	mux.HandleFunc("POST /api/drinks", serve(a.saveDrink))
+	mux.HandleFunc("PUT /api/drinks/{id}", serve(a.saveDrink))
 	a.batchRoutes(mux)
 	a.recipeRoutes(mux)
 }
 
 // pathID reads the {id} of a PUT route. For a POST route (no id) it
-// returns 0 and ok. A value that is not a positive number is answered
-// with a 400 and ok is false.
-func pathID(w http.ResponseWriter, r *http.Request) (id int64, ok bool) {
+// returns 0. A value that is not a positive number is a 400.
+func pathID(r *http.Request) (int64, error) {
 	s := r.PathValue("id")
 	if s == "" {
-		return 0, true
+		return 0, nil
 	}
 	id, err := strconv.ParseInt(s, 10, 64)
 	if err != nil || id <= 0 {
-		writeErr(w, http.StatusBadRequest, errors.New("id must be a positive number"))
-		return 0, false
+		return 0, refuse(http.StatusBadRequest, "id must be a positive number")
 	}
-	return id, true
-}
-
-// storeFail answers a store error: 404, 409 or a logged 500. what names
-// the record for a 404, dup is the message of a 409 (a generic one if "").
-func storeFail(w http.ResponseWriter, what, dup string, err error) {
-	switch code := storeStatus(err); code {
-	case http.StatusNotFound:
-		writeErr(w, code, errors.New("no such "+what))
-	case http.StatusConflict:
-		if dup == "" {
-			dup = what + " exists already"
-		}
-		writeErr(w, code, errors.New(dup))
-	default:
-		slog.Warn("api: "+what, "err", err)
-		writeErr(w, code, errors.New("store error"))
-	}
-}
-
-// fieldErr answers a 400 that names the JSON field.
-func fieldErr(w http.ResponseWriter, field, msg string) {
-	writeErr(w, http.StatusBadRequest, fmt.Errorf("%s: %s", field, msg))
+	return id, nil
 }
 
 // textField trims s and checks it as free text of at most maxText bytes.
-func textField(w http.ResponseWriter, field, s string) (string, bool) {
+func textField(field, s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if !validText(s, maxText) {
-		fieldErr(w, field, "at most 200 bytes of text on one line, without control characters")
-		return "", false
+		return "", fieldError(field, "at most 200 bytes of text on one line, without control characters")
 	}
-	return s, true
+	return s, nil
 }
 
 // nameField checks a name through cleanName.
-func nameField(w http.ResponseWriter, s string) (string, bool) {
+func nameField(s string) (string, error) {
 	n, ok := cleanName(s)
 	if !ok {
-		fieldErr(w, "name", "required, at most 100 bytes of text on one line, without control characters")
+		return "", fieldError("name", "required, at most 100 bytes of text on one line, without control characters")
 	}
-	return n, ok
+	return n, nil
 }
 
 // dateField parses an optional date; a null stays nil.
-func dateField(w http.ResponseWriter, field string, s *string) (*store.Date, bool) {
+func dateField(field string, s *string) (*store.Date, error) {
 	if s == nil {
-		return nil, true
+		return nil, nil
 	}
 	d, err := store.ParseDate(*s)
 	if err != nil {
-		fieldErr(w, field, "want YYYY-MM-DD")
-		return nil, false
+		return nil, fieldError(field, "want YYYY-MM-DD")
 	}
-	return &d, true
+	return &d, nil
 }
 
 func dupMsg(what, name string) string {
 	return fmt.Sprintf("%s %q exists already", what, name)
 }
 
-func (a *api) listRoasters(w http.ResponseWriter, r *http.Request) {
+func (a *api) listRoasters(_ http.ResponseWriter, r *http.Request) (any, error) {
 	rs, err := a.d.Store().Roasters(r.Context())
 	if err != nil {
-		storeFail(w, "roaster", "", err)
-		return
+		return nil, storeError("roaster", "", err)
 	}
 	out := make([]apijson.Roaster, 0, len(rs))
 	for _, x := range rs {
 		out = append(out, apijson.Roaster(x))
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
-func (a *api) saveRoaster(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) saveRoaster(w http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	var body struct {
 		Name     string `json:"name"`
@@ -124,24 +95,23 @@ func (a *api) saveRoaster(w http.ResponseWriter, r *http.Request) {
 		Website  string `json:"website"`
 		Notes    string `json:"notes"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	var rec store.Roaster
-	if rec.Name, ok = nameField(w, body.Name); !ok {
-		return
+	if rec.Name, err = nameField(body.Name); err != nil {
+		return nil, err
 	}
-	if rec.Location, ok = textField(w, "location", body.Location); !ok {
-		return
+	if rec.Location, err = textField("location", body.Location); err != nil {
+		return nil, err
 	}
-	if rec.Website, ok = textField(w, "website", body.Website); !ok {
-		return
+	if rec.Website, err = textField("website", body.Website); err != nil {
+		return nil, err
 	}
-	if rec.Notes, ok = textField(w, "notes", body.Notes); !ok {
-		return
+	if rec.Notes, err = textField("notes", body.Notes); err != nil {
+		return nil, err
 	}
 	ctx, st := r.Context(), a.d.Store()
-	var err error
 	if id == 0 {
 		rec.ID, err = st.AddRoaster(ctx, rec)
 	} else {
@@ -157,10 +127,9 @@ func (a *api) saveRoaster(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		storeFail(w, "roaster", dup, err)
-		return
+		return nil, storeError("roaster", dup, err)
 	}
-	writeJSON(w, http.StatusOK, apijson.Roaster(rec))
+	return apijson.Roaster(rec), nil
 }
 
 func toCoffeeJSON(c store.Coffee) apijson.Coffee {
@@ -171,23 +140,22 @@ func toCoffeeJSON(c store.Coffee) apijson.Coffee {
 	}
 }
 
-func (a *api) listCoffees(w http.ResponseWriter, r *http.Request) {
+func (a *api) listCoffees(_ http.ResponseWriter, r *http.Request) (any, error) {
 	cs, err := a.d.Store().Coffees(r.Context())
 	if err != nil {
-		storeFail(w, "coffee", "", err)
-		return
+		return nil, storeError("coffee", "", err)
 	}
 	out := make([]apijson.Coffee, 0, len(cs))
 	for _, c := range cs {
 		out = append(out, toCoffeeJSON(c))
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
-func (a *api) saveCoffee(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) saveCoffee(w http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	var body struct {
 		Name          string  `json:"name"`
@@ -196,43 +164,39 @@ func (a *api) saveCoffee(w http.ResponseWriter, r *http.Request) {
 		FirstFrozenOn *string `json:"first_frozen_on"`
 		Notes         string  `json:"notes"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	rec := store.Coffee{ID: id, RoasterID: body.RoasterID}
-	if rec.Name, ok = nameField(w, body.Name); !ok {
-		return
+	if rec.Name, err = nameField(body.Name); err != nil {
+		return nil, err
 	}
-	if rec.Notes, ok = textField(w, "notes", body.Notes); !ok {
-		return
+	if rec.Notes, err = textField("notes", body.Notes); err != nil {
+		return nil, err
 	}
-	if rec.RoastedOn, ok = dateField(w, "roasted_on", body.RoastedOn); !ok {
-		return
+	if rec.RoastedOn, err = dateField("roasted_on", body.RoastedOn); err != nil {
+		return nil, err
 	}
-	if rec.FirstFrozenOn, ok = dateField(w, "first_frozen_on", body.FirstFrozenOn); !ok {
-		return
+	if rec.FirstFrozenOn, err = dateField("first_frozen_on", body.FirstFrozenOn); err != nil {
+		return nil, err
 	}
 	if rec.RoastedOn != nil && rec.FirstFrozenOn != nil && rec.RoastedOn.DaysUntil(*rec.FirstFrozenOn) < 0 {
-		writeErr(w, http.StatusBadRequest, errors.New("first_frozen_on is before roasted_on"))
-		return
+		return nil, refuse(http.StatusBadRequest, "first_frozen_on is before roasted_on")
 	}
 	ctx, st := r.Context(), a.d.Store()
 	if rec.RoasterID != nil {
 		rs, err := st.Roasters(ctx)
 		if err != nil {
-			storeFail(w, "roaster", "", err)
-			return
+			return nil, storeError("roaster", "", err)
 		}
 		found := false
 		for _, x := range rs {
 			found = found || x.ID == *rec.RoasterID
 		}
 		if !found {
-			writeErr(w, http.StatusNotFound, errors.New("roaster_id: no such roaster"))
-			return
+			return nil, refuse(http.StatusNotFound, "roaster_id: no such roaster")
 		}
 	}
-	var err error
 	if id == 0 {
 		id, err = st.AddCoffee(ctx, rec)
 	} else {
@@ -249,53 +213,48 @@ func (a *api) saveCoffee(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		storeFail(w, "coffee", dup, err)
-		return
+		return nil, storeError("coffee", dup, err)
 	}
 	cs, err := st.Coffees(ctx)
 	if err != nil {
-		storeFail(w, "coffee", "", err)
-		return
+		return nil, storeError("coffee", "", err)
 	}
 	for _, c := range cs {
 		if c.ID == id {
-			writeJSON(w, http.StatusOK, toCoffeeJSON(c))
-			return
+			return toCoffeeJSON(c), nil
 		}
 	}
-	storeFail(w, "coffee", "", store.ErrNotFound)
+	return nil, storeError("coffee", "", store.ErrNotFound)
 }
 
-func (a *api) listDrinks(w http.ResponseWriter, r *http.Request) {
+func (a *api) listDrinks(_ http.ResponseWriter, r *http.Request) (any, error) {
 	ds, err := a.d.Store().Drinks(r.Context())
 	if err != nil {
-		storeFail(w, "drink", "", err)
-		return
+		return nil, storeError("drink", "", err)
 	}
 	out := make([]apijson.Drink, 0, len(ds))
 	for _, d := range ds {
 		out = append(out, apijson.Drink(d))
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
-func (a *api) saveDrink(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) saveDrink(w http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	var body struct {
 		Name string `json:"name"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
-	name, ok := nameField(w, body.Name)
-	if !ok {
-		return
+	name, err := nameField(body.Name)
+	if err != nil {
+		return nil, err
 	}
 	ctx, st := r.Context(), a.d.Store()
-	var err error
 	if id == 0 {
 		id, err = st.AddDrink(ctx, name)
 	} else {
@@ -310,8 +269,7 @@ func (a *api) saveDrink(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		storeFail(w, "drink", dup, err)
-		return
+		return nil, storeError("drink", dup, err)
 	}
-	writeJSON(w, http.StatusOK, apijson.Drink{ID: id, Name: name})
+	return apijson.Drink{ID: id, Name: name}, nil
 }

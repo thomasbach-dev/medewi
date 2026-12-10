@@ -3,7 +3,6 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/thomasbach-dev/medewi/apijson"
@@ -11,72 +10,69 @@ import (
 )
 
 func (a *api) choiceRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/choice", a.getChoice)
-	mux.HandleFunc("PUT /api/choice/default", func(w http.ResponseWriter, r *http.Request) {
-		a.setChoice(w, r, func(id *int64) error { return a.d.Store().SetDefault(r.Context(), id) })
-	})
-	mux.HandleFunc("PUT /api/choice/next", func(w http.ResponseWriter, r *http.Request) {
-		a.setChoice(w, r, func(id *int64) error { return a.d.Store().SetNext(r.Context(), id, a.d.tn.now()) })
-	})
+	mux.HandleFunc("GET /api/choice", serve(a.getChoice))
+	mux.HandleFunc("PUT /api/choice/default", serve(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		return a.setChoice(w, r, func(id *int64) error { return a.d.Store().SetDefault(r.Context(), id) })
+	}))
+	mux.HandleFunc("PUT /api/choice/next", serve(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		return a.setChoice(w, r, func(id *int64) error { return a.d.Store().SetNext(r.Context(), id, a.d.tn.now()) })
+	}))
 }
 
 // choice reads the default and the next by the daemon's clock; a next that
-// ran out is left out. On failure it has written the error.
-func (a *api) choice(w http.ResponseWriter, r *http.Request) (store.Choice, bool) {
+// ran out is left out.
+func (a *api) choice(r *http.Request) (store.Choice, error) {
 	c, err := a.d.Store().Choice(r.Context(), a.d.tn.now())
 	if err != nil {
-		storeFail(w, "choice", "", err)
-		return store.Choice{}, false
+		return store.Choice{}, storeError("choice", "", err)
 	}
-	return c, true
+	return c, nil
 }
 
-func (a *api) getChoice(w http.ResponseWriter, r *http.Request) {
-	c, ok := a.choice(w, r)
-	if !ok {
-		return
+func (a *api) getChoice(_ http.ResponseWriter, r *http.Request) (any, error) {
+	c, err := a.choice(r)
+	if err != nil {
+		return nil, err
 	}
-	writeJSON(w, http.StatusOK, apijson.Choice{
+	return apijson.Choice{
 		DefaultRecipeID: c.DefaultRecipeID, NextRecipeID: c.NextRecipeID, NextUntil: c.NextUntil(),
-	})
+	}, nil
 }
 
 // recipeIDField parses a recipe_id that was given: a positive id, or null
 // (nil).
-func recipeIDField(w http.ResponseWriter, raw json.RawMessage) (*int64, bool) {
+func recipeIDField(raw json.RawMessage) (*int64, error) {
 	var id *int64
 	if err := json.Unmarshal(raw, &id); err != nil || (id != nil && *id <= 0) {
-		fieldErr(w, "recipe_id", "want a recipe id or null")
-		return nil, false
+		return nil, fieldError("recipe_id", "want a recipe id or null")
 	}
-	return id, true
+	return id, nil
 }
 
 // setChoice reads {"recipe_id": n|null} (the key is required; null clears)
 // and stores it with set.
-func (a *api) setChoice(w http.ResponseWriter, r *http.Request, set func(*int64) error) {
+func (a *api) setChoice(w http.ResponseWriter, r *http.Request, set func(*int64) error) (any, error) {
 	var body struct {
 		RecipeID json.RawMessage `json:"recipe_id"` // nil when left out
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	if body.RecipeID == nil {
-		fieldErr(w, "recipe_id", "required (null clears)")
-		return
+		return nil, fieldError("recipe_id", "required (null clears)")
 	}
-	id, ok := recipeIDField(w, body.RecipeID)
-	if !ok {
-		return
+	id, err := recipeIDField(body.RecipeID)
+	if err != nil {
+		return nil, err
 	}
 	switch err := set(id); {
 	case err == nil:
-		a.getChoice(w, r)
+		return a.getChoice(w, r)
 	case errors.Is(err, store.ErrNotFound):
-		writeErr(w, http.StatusNotFound, errors.New("recipe_id: no such recipe"))
+		return nil, refuse(http.StatusNotFound, "recipe_id: no such recipe")
 	case errors.Is(err, store.ErrConflict):
-		writeErr(w, http.StatusConflict, fmt.Errorf("recipe_id: the batch of recipe #%d is finished", *id))
+		return nil, refuse(http.StatusConflict, "recipe_id: the batch of recipe #%d is finished", *id)
 	default:
-		storeFail(w, "choice", "", err)
+		return nil, storeError("choice", "", err)
 	}
 }

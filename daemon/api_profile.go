@@ -3,7 +3,6 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -12,11 +11,11 @@ import (
 )
 
 func (a *api) profileRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/profiles", a.listProfiles)
-	mux.HandleFunc("GET /api/profiles/{id}", a.getProfile)
-	mux.HandleFunc("PUT /api/profiles/{id}", a.putProfile)
-	mux.HandleFunc("POST /api/profiles/{id}/archive", a.archiveProfile)
-	mux.HandleFunc("POST /api/profiles/{id}/unarchive", a.unarchiveProfile)
+	mux.HandleFunc("GET /api/profiles", serve(a.listProfiles))
+	mux.HandleFunc("GET /api/profiles/{id}", serve(a.getProfile))
+	mux.HandleFunc("PUT /api/profiles/{id}", serve(a.putProfile))
+	mux.HandleFunc("POST /api/profiles/{id}/archive", serve(a.archiveProfile))
+	mux.HandleFunc("POST /api/profiles/{id}/unarchive", serve(a.unarchiveProfile))
 }
 
 func toProfileJSON(p store.Profile) apijson.Profile {
@@ -26,36 +25,32 @@ func toProfileJSON(p store.Profile) apijson.Profile {
 	}
 }
 
-func (a *api) listProfiles(w http.ResponseWriter, r *http.Request) {
+func (a *api) listProfiles(_ http.ResponseWriter, r *http.Request) (any, error) {
 	ps, err := a.d.Store().Profiles(r.URL.Query().Get("all") == "1")
 	if err != nil {
-		storeFail(w, "profile", "", err)
-		return
+		return nil, storeError("profile", "", err)
 	}
 	out := make([]apijson.Profile, 0, len(ps))
 	for _, p := range ps {
 		out = append(out, toProfileJSON(p))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"profiles": out})
+	return map[string]any{"profiles": out}, nil
 }
 
-// sendProfile answers with the profile id in full.
-func (a *api) sendProfile(w http.ResponseWriter, id int64) {
+// profile is the profile id in full.
+func (a *api) profile(id int64) (any, error) {
 	st := a.d.Store()
 	p, err := st.Profile(id)
 	if err != nil {
-		storeFail(w, "profile", "", err)
-		return
+		return nil, storeError("profile", "", err)
 	}
 	chain, err := st.ProfileLineage(id)
 	if err != nil {
-		storeFail(w, "profile", "", err)
-		return
+		return nil, storeError("profile", "", err)
 	}
 	_, slots, err := st.ProfileInUse(id)
 	if err != nil {
-		storeFail(w, "profile", "", err)
-		return
+		return nil, storeError("profile", "", err)
 	}
 	out := apijson.ProfileDetail{
 		Profile: toProfileJSON(p), Lineage: make([]apijson.Lineage, 0, len(chain)),
@@ -64,90 +59,84 @@ func (a *api) sendProfile(w http.ResponseWriter, id int64) {
 	for _, c := range chain {
 		out.Lineage = append(out.Lineage, apijson.Lineage{ID: c.ID, Name: c.Name, Label: c.Label, CreatedAt: c.CreatedAt})
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
-func (a *api) getProfile(w http.ResponseWriter, r *http.Request) {
-	if id, ok := pathID(w, r); ok {
-		a.sendProfile(w, id)
+func (a *api) getProfile(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
+	return a.profile(id)
 }
 
-func (a *api) putProfile(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) putProfile(w http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	var body struct {
 		Name       string `json:"name"`
 		MadeFromID *int64 `json:"made_from_id"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
-	name, ok := nameField(w, body.Name)
-	if !ok {
-		return
+	name, err := nameField(body.Name)
+	if err != nil {
+		return nil, err
 	}
 	if body.MadeFromID != nil && *body.MadeFromID <= 0 {
-		fieldErr(w, "made_from_id", "want a profile id or null")
-		return
+		return nil, fieldError("made_from_id", "want a profile id or null")
 	}
-	err := a.d.Store().UpdateProfile(id, name, body.MadeFromID)
+	err = a.d.Store().UpdateProfile(id, name, body.MadeFromID)
 	switch {
 	case errors.Is(err, store.ErrNotFound) && strings.HasPrefix(err.Error(), "made_from_id:"):
-		writeErr(w, http.StatusNotFound, errors.New("made_from_id: no such profile"))
+		return nil, refuse(http.StatusNotFound, "made_from_id: no such profile")
 	case errors.Is(err, store.ErrConflict):
-		writeErr(w, http.StatusConflict, errors.New("made_from_id: a profile cannot descend from itself"))
+		return nil, refuse(http.StatusConflict, "made_from_id: a profile cannot descend from itself")
 	case err != nil:
-		storeFail(w, "profile", "", err)
-	default:
-		a.sendProfile(w, id)
+		return nil, storeError("profile", "", err)
 	}
+	return a.profile(id)
 }
 
-func (a *api) archiveProfile(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) archiveProfile(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	st := a.d.Store()
 	p, err := st.Profile(id)
 	if err != nil {
-		storeFail(w, "profile", "", err)
-		return
+		return nil, storeError("profile", "", err)
 	}
 	if p.ArchivedAt == nil {
 		recipe, slots, err := st.ProfileInUse(id)
 		if err != nil {
-			storeFail(w, "profile", "", err)
-			return
+			return nil, storeError("profile", "", err)
 		}
 		if len(slots) > 0 {
-			writeErr(w, http.StatusConflict, fmt.Errorf("in slot %d of the last machine read", slots[0]))
-			return
+			return nil, refuse(http.StatusConflict, "in slot %d of the last machine read", slots[0])
 		}
 		if recipe != 0 {
-			writeErr(w, http.StatusConflict, fmt.Errorf("in the current version of recipe #%d", recipe))
-			return
+			return nil, refuse(http.StatusConflict, "in the current version of recipe #%d", recipe)
 		}
 		now := a.d.tn.now()
 		if err := st.SetProfileArchived(id, &now); err != nil {
-			storeFail(w, "profile", "", err)
-			return
+			return nil, storeError("profile", "", err)
 		}
 	}
-	a.sendProfile(w, id)
+	return a.profile(id)
 }
 
-func (a *api) unarchiveProfile(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) unarchiveProfile(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	if err := a.d.Store().SetProfileArchived(id, nil); err != nil {
-		storeFail(w, "profile", "", err)
-		return
+		return nil, storeError("profile", "", err)
 	}
-	a.sendProfile(w, id)
+	return a.profile(id)
 }

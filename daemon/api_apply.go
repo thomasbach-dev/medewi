@@ -38,9 +38,9 @@ func toApplyJSON(a Apply) apijson.Apply {
 }
 
 func (a *api) applyRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/apply/plan", a.applyPlan)
-	mux.HandleFunc("POST /api/apply/close", a.applyClose)
-	mux.HandleFunc("GET /api/apply", a.applyGet)
+	mux.HandleFunc("POST /api/apply/plan", serve(a.applyPlan))
+	mux.HandleFunc("POST /api/apply/close", serve(a.applyClose))
+	mux.HandleFunc("GET /api/apply", serve(a.applyGet))
 	mux.HandleFunc("POST /api/apply/{id}/confirm", func(w http.ResponseWriter, r *http.Request) {
 		a.applyStart(w, r, a.d.ConfirmApply)
 	})
@@ -54,15 +54,15 @@ func (a *api) applyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/apply/{id}/backup/mcm", func(w http.ResponseWriter, r *http.Request) { a.applyBackup(w, r, true) })
 }
 
-// applyErr answers a failed apply call. A store failure is logged, and
-// the answer holds only the fixed text (the store's error may name paths).
-func applyErr(w http.ResponseWriter, err error) {
+// applyError is the answer to a failed apply call. A store failure is
+// logged, and the answer holds only the fixed text (the store's error may
+// name paths).
+func applyError(err error) error {
 	if errors.Is(err, ErrApplyStore) {
 		slog.Warn("api: apply", "err", err)
-		writeErr(w, http.StatusInternalServerError, ErrApplyStore)
-		return
+		return refuse(http.StatusInternalServerError, "%s", ErrApplyStore.Error())
 	}
-	writeErr(w, statusFor(err), err)
+	return err
 }
 
 // applyPlan makes a plan from one flat JSON object that maps each path to
@@ -71,10 +71,10 @@ func applyErr(w http.ResponseWriter, err error) {
 // twice is not an error: the last one wins. A value that is not a string
 // is refused with 400. The pairs go to PlanApply sorted by path; the
 // plan's changes come back in the order of the machine's menu.
-func (a *api) applyPlan(w http.ResponseWriter, r *http.Request) {
+func (a *api) applyPlan(w http.ResponseWriter, r *http.Request) (any, error) {
 	var body map[string]string
-	if !decodeJSONMax(w, r, &body, maxPlanBytes) {
-		return
+	if err := decodeJSONMax(w, r, &body, maxPlanBytes); err != nil {
+		return nil, err
 	}
 	sets := make([]ApplySet, 0, len(body))
 	for _, path := range slices.Sorted(maps.Keys(body)) {
@@ -82,48 +82,46 @@ func (a *api) applyPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := a.d.PlanApply(r.Context(), sets)
 	if err != nil {
-		applyErr(w, err)
-		return
+		return nil, applyError(err)
 	}
-	writeJSON(w, http.StatusOK, toApplyJSON(p))
+	return toApplyJSON(p), nil
 }
 
 // applyStart serves confirm, retry and rollback: it answers 202 when the
 // apply has started; the rest runs in the daemon.
 func (a *api) applyStart(w http.ResponseWriter, r *http.Request, start func(ctx context.Context, id string) error) {
 	var body struct{}
-	if !decodeJSON(w, r, &body) {
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, err)
 		return
 	}
 	if err := start(r.Context(), r.PathValue("id")); err != nil {
-		applyErr(w, err)
+		writeError(w, applyError(err))
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 }
 
-func (a *api) applyClose(w http.ResponseWriter, r *http.Request) {
+func (a *api) applyClose(w http.ResponseWriter, r *http.Request) (any, error) {
 	var body struct{}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	got, err := a.d.CloseApply(r.Context())
 	if err != nil {
-		applyErr(w, err)
-		return
+		return nil, applyError(err)
 	}
-	writeJSON(w, http.StatusOK, toApplyJSON(got))
+	return toApplyJSON(got), nil
 }
 
 // applyGet answers with the plan if there is one, else the current or
 // last record.
-func (a *api) applyGet(w http.ResponseWriter, _ *http.Request) {
+func (a *api) applyGet(_ http.ResponseWriter, _ *http.Request) (any, error) {
 	got, ok := a.d.Apply()
 	if !ok {
-		writeErr(w, http.StatusNotFound, errNoApply)
-		return
+		return nil, refuse(http.StatusNotFound, "%s", errNoApply.Error())
 	}
-	writeJSON(w, http.StatusOK, toApplyJSON(got))
+	return toApplyJSON(got), nil
 }
 
 // applyBackup answers with the plan's or record's MCu or MCm dump. A
