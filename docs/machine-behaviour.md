@@ -91,8 +91,16 @@ machine-wide one.
   the machine-wide setpoint, which the boiler never reaches while the
   profile holds it lower. Not tried: a profile setpoint above the
   machine-wide one (READY then would come early, before the boiler is
-  at the profile's value). Also not checked: whether the menu still
-  blanks `PID 1/Setpoint` when both values agree (needs an `MCu` dump).
+  at the profile's value).
+- **With both values equal the menu shows the number again.** A backup
+  on 2026-12-10, with the profile in use carrying its own PID 1 setpoint
+  equal to the machine-wide one, has `PID 1/Setpoint` with its value in
+  `MCu` (and the same value at state+0x02 in `MCm`); `levabak check`
+  passes. So the blank cell is not caused by a profile setpoint as such,
+  but appears when it differs from the machine-wide one (seen with the
+  profile's value lower). One other reading is not ruled out: the
+  blank dump was read about 16 s after the apply's restart, and no
+  other `MCu` was taken while the values differed.
 
 ## Shots and flushes
 
