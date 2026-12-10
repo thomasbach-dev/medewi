@@ -22,6 +22,8 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/thomasbach-dev/medewi/internal/cli"
+
 	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/conformance"
 	"github.com/thomasbach-dev/medewi/fixture"
@@ -109,26 +111,11 @@ func newFlagSet(name string, stderr io.Writer) (*pflag.FlagSet, *string) {
 	return fs, addr
 }
 
-// parseFlags parses args into fs. When it returns false the caller exits
-// with code: 0 after --help (pflag printed the flags), 2 on a usage error.
-func parseFlags(fs *pflag.FlagSet, args []string, stderr io.Writer) (code int, ok bool) {
-	err := fs.Parse(args)
-	switch {
-	case err == nil:
-		return 0, true
-	case errors.Is(err, pflag.ErrHelp):
-		return 0, false
-	default:
-		_, _ = fmt.Fprintf(stderr, "levacap: %v\n", err)
-		return 2, false
-	}
-}
-
 func runConform(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs, addr := newFlagSet("conform", stderr)
 	maxFlag := fs.String("max", "readonly", "highest check class: readonly|stream")
 	yes := fs.Bool("yes", false, "skip the interactive confirmation")
-	if code, ok := parseFlags(fs, args, stderr); !ok {
+	if code, done := cli.Parse("levacap", fs, args, stderr); done {
 		return code
 	}
 	var maxClass conformance.Class
@@ -227,7 +214,7 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	sample := displaySample{dur: 500 * time.Millisecond}
 	fs.Var(systime.NewSpan(&sample.every), "display-every", "also sample the LCD mirror (MC@) this often; 0 = off (default); costs report samples meanwhile")
 	fs.Var(systime.NewSpan(&sample.dur), "display-for", "with --display-every: stay on the LCD mirror this long per sample")
-	if code, ok := parseFlags(fs, args, stderr); !ok {
+	if code, done := cli.Parse("levacap", fs, args, stderr); done {
 		return code
 	}
 	if outDir == "" {

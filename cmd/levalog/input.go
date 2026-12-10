@@ -13,6 +13,8 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/thomasbach-dev/medewi/internal/cli"
+
 	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/leva"
 	"github.com/thomasbach-dev/medewi/logview"
@@ -43,7 +45,7 @@ func (in *input) register(fs *pflag.FlagSet) {
 // registerWindow registers --dir, -s/--since and -u/--until: the input
 // flags without --format.
 func (in *input) registerWindow(fs *pflag.FlagSet) {
-	in.dir = envOr(defaultRawDir, "MEDEWID_RAW_DIR")
+	in.dir = cli.Env(defaultRawDir, "MEDEWID_RAW_DIR")
 	fs.StringVar(&in.dir, "dir", in.dir, "raw-log directory used without FILE (env MEDEWID_RAW_DIR)")
 	fs.VarP(&in.since, "since", "s", "from this time on (inclusive)")
 	fs.VarP(&in.until, "until", "u", "before this time (exclusive)")

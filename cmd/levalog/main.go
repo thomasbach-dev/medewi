@@ -6,13 +6,14 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
 	"github.com/spf13/pflag"
+
+	"github.com/thomasbach-dev/medewi/internal/cli"
 )
 
 const defaultRawDir = "/var/lib/medewid/raw"
@@ -22,27 +23,14 @@ func main() {
 }
 
 // envOr returns the first non-empty environment variable of keys, else def.
-func envOr(def string, keys ...string) string {
-	for _, k := range keys {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
-	}
-	return def
-}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	xmlPath := envOr("", "MEDEWID_XML_PATH", "MEDEWI_XML_PATH")
-	fs := pflag.NewFlagSet("levalog", pflag.ContinueOnError)
-	fs.SetOutput(stderr)
+	xmlPath := cli.Env("", "MEDEWID_XML_PATH", "MEDEWI_XML_PATH")
+	fs := cli.NewFlagSet("levalog", stderr, func(*pflag.FlagSet) { usage(stderr) })
 	fs.SetInterspersed(false) // "levalog --xml F events ..." stops at the subcommand
-	fs.Usage = func() { usage(stderr) }
 	fs.StringVar(&xmlPath, "xml", xmlPath, "vendor Status-Monitor XML file or directory (env MEDEWID_XML_PATH, MEDEWI_XML_PATH)")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return 0
-		}
-		return fail(stderr, 2, "%v", err)
+	if code, done := cli.Parse("levalog", fs, args, stderr); done {
+		return code
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
@@ -68,8 +56,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // fail prints "levalog: MESSAGE" to stderr and returns code.
 func fail(stderr io.Writer, code int, format string, a ...any) int {
-	_, _ = fmt.Fprintf(stderr, "levalog: "+format+"\n", a...)
-	return code
+	return cli.Fail(stderr, "levalog", code, format, a...)
 }
 
 // warn prints each message as a "levalog: " line.
@@ -82,19 +69,13 @@ func warn(stderr io.Writer, msgs []string) {
 // subFlags returns the flag set of subcommand name, printing its own help
 // and flags on --help.
 func subFlags(name string, stderr io.Writer) *pflag.FlagSet {
-	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() { subUsage(stderr, name, fs) }
-	return fs
+	return cli.NewFlagSet(name, stderr, func(fs *pflag.FlagSet) { subUsage(stderr, name, fs) })
 }
 
 // parse parses args into fs; done is true when the caller returns code.
 func parse(fs *pflag.FlagSet, args []string, stderr io.Writer) (code int, done bool) {
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return 0, true
-		}
-		return fail(stderr, 2, "%v", err), true
+	if code, done := cli.Parse("levalog", fs, args, stderr); done {
+		return code, true
 	}
 	return 0, false
 }

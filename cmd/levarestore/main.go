@@ -20,6 +20,8 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/thomasbach-dev/medewi/internal/cli"
+
 	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/bootloader"
 	"github.com/thomasbach-dev/medewi/leva"
@@ -64,7 +66,7 @@ func main() {
 	e := env{
 		stdout:         os.Stdout,
 		stderr:         os.Stderr,
-		stdoutTerminal: isTerminal(os.Stdout),
+		stdoutTerminal: cli.IsTerminal(os.Stdout),
 		getenv:         os.Getenv,
 		tty: func() (io.ReadWriteCloser, error) {
 			return os.OpenFile("/dev/tty", os.O_RDWR, 0)
@@ -77,8 +79,7 @@ func main() {
 
 // fail prints "levarestore: MESSAGE" to stderr and returns code.
 func fail(stderr io.Writer, code int, format string, a ...any) int {
-	_, _ = fmt.Fprintf(stderr, "levarestore: "+format+"\n", a...)
-	return code
+	return cli.Fail(stderr, "levarestore", code, format, a...)
 }
 
 // warn prints one "levarestore: " line.
@@ -309,11 +310,6 @@ func summary(name string, j job) string {
 }
 
 // isTerminal reports whether f is a character device, as a terminal is.
-func isTerminal(f *os.File) bool {
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
-}
-
 // costText is what a restore costs; the summary and the help share it.
 const costText = `This resets the controller. The machine is away for about a minute
 and comes back as after a power-on: it heats, and cold mode is lost.

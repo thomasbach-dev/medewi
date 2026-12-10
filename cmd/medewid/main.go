@@ -29,6 +29,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/pflag"
 
+	"github.com/thomasbach-dev/medewi/internal/cli"
+
 	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/daemon"
 	"github.com/thomasbach-dev/medewi/leva"
@@ -80,24 +82,6 @@ func main() {
 	os.Exit(code)
 }
 
-// firstEnv returns the first non-empty environment variable among names.
-func firstEnv(names ...string) string {
-	for _, n := range names {
-		if v := os.Getenv(n); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-// envOr returns the value of env name, or def if it is unset or empty.
-func envOr(name, def string) string {
-	if v := os.Getenv(name); v != "" {
-		return v
-	}
-	return def
-}
-
 // run parses args, starts the daemon and its listeners and serves until done
 // is closed, then shuts down and returns the exit code (0 ok, 1 runtime
 // error, 2 usage or configuration error). ready, if non-nil, receives the
@@ -106,18 +90,18 @@ func envOr(name, def string) string {
 func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struct{}) int {
 	fset := pflag.NewFlagSet("medewid", pflag.ContinueOnError)
 	fset.SetOutput(stderr)
-	machine := fset.String("machine", firstEnv("MEDEWID_MACHINE_ADDR", "MEDEWI_MACHINE_ADDR"), "machine command address host:port (env MEDEWID_MACHINE_ADDR, MEDEWI_MACHINE_ADDR)")
-	xmlPath := fset.String("xml", firstEnv("MEDEWID_XML_PATH", "MEDEWI_XML_PATH"), "vendor status-monitor XML path (env MEDEWID_XML_PATH, MEDEWI_XML_PATH)")
+	machine := fset.String("machine", cli.Env("", "MEDEWID_MACHINE_ADDR", "MEDEWI_MACHINE_ADDR"), "machine command address host:port (env MEDEWID_MACHINE_ADDR, MEDEWI_MACHINE_ADDR)")
+	xmlPath := fset.String("xml", cli.Env("", "MEDEWID_XML_PATH", "MEDEWI_XML_PATH"), "vendor status-monitor XML path (env MEDEWID_XML_PATH, MEDEWI_XML_PATH)")
 	bootloader := fset.String("bootloader", os.Getenv("MEDEWID_BOOTLOADER_ADDR"), "the machine's bootloader address host:port, for an apply (default: the machine's host, port 2323) (env MEDEWID_BOOTLOADER_ADDR)")
-	dbPath := fset.String("db", envOr("MEDEWID_DB", defaultDB), "SQLite database path (env MEDEWID_DB)")
-	listen := fset.String("listen", envOr("MEDEWID_LISTEN", defaultListen), "API listen address (env MEDEWID_LISTEN)")
+	dbPath := fset.String("db", cli.Env(defaultDB, "MEDEWID_DB"), "SQLite database path (env MEDEWID_DB)")
+	listen := fset.String("listen", cli.Env(defaultListen, "MEDEWID_LISTEN"), "API listen address (env MEDEWID_LISTEN)")
 	certFile := fset.String("tls-cert", os.Getenv("MEDEWID_TLS_CERT"), "server certificate PEM (env MEDEWID_TLS_CERT)")
 	keyFile := fset.String("tls-key", os.Getenv("MEDEWID_TLS_KEY"), "server key PEM (env MEDEWID_TLS_KEY)")
 	caFile := fset.String("tls-client-ca", os.Getenv("MEDEWID_TLS_CLIENT_CA"), "client CA PEM (env MEDEWID_TLS_CLIENT_CA)")
 	metricsCAFile := fset.String("tls-metrics-ca", os.Getenv("MEDEWID_TLS_METRICS_CA"), "CA PEM whose client certificates may only scrape /metrics (env MEDEWID_TLS_METRICS_CA)")
-	health := fset.String("health-addr", envOr("MEDEWID_HEALTH_ADDR", defaultHealth), "plaintext /healthz listen address (env MEDEWID_HEALTH_ADDR)")
+	health := fset.String("health-addr", cli.Env(defaultHealth, "MEDEWID_HEALTH_ADDR"), "plaintext /healthz listen address (env MEDEWID_HEALTH_ADDR)")
 	eventExec := fset.String("event-exec", os.Getenv("MEDEWID_EVENT_EXEC"), "shell command run per detector event (env MEDEWID_EVENT_EXEC)")
-	rawDir := fset.String("raw-dir", envOr("MEDEWID_RAW_DIR", rawDefault), "raw traffic log directory (env MEDEWID_RAW_DIR)")
+	rawDir := fset.String("raw-dir", cli.Env(rawDefault, "MEDEWID_RAW_DIR"), "raw traffic log directory (env MEDEWID_RAW_DIR)")
 	rawRetention := defaultRawRetention
 	fset.Var(systime.NewSpan(&rawRetention), "raw-retention", "raw traffic log retention, 0 disables it (env MEDEWID_RAW_RETENTION)")
 	rawMaxMB := fset.Int64("raw-max-mb", defaultRawMaxMB, "raw traffic log size cap in MiB (env MEDEWID_RAW_MAX_MB)")
@@ -127,7 +111,7 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 	fset.Var(systime.NewSpan(&displayFor), "display-for", "length of one display sample (env MEDEWID_DISPLAY_FOR)")
 	reconnectMax := defaultReconnectMax
 	fset.Var(systime.NewSpan(&reconnectMax), "reconnect-max", "cap of the reconnect backoff, how late a power-on is noticed at worst (env MEDEWID_RECONNECT_MAX)")
-	logFlavour := fset.String("log-flavour", envOr("MEDEWID_LOG_FLAVOUR", "text"), "log format: text, or systemd (no timestamps, syslog priority prefixes) (env MEDEWID_LOG_FLAVOUR)")
+	logFlavour := fset.String("log-flavour", cli.Env("text", "MEDEWID_LOG_FLAVOUR"), "log format: text, or systemd (no timestamps, syslog priority prefixes) (env MEDEWID_LOG_FLAVOUR)")
 	insecure := fset.Bool("insecure-http", false, "serve the API without TLS")
 	exit := func(code int, format string, a ...any) int {
 		_, _ = fmt.Fprintf(stderr, "medewid: "+format+"\n", a...)
@@ -156,11 +140,8 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 		}
 		*rawMaxMB = n
 	}
-	if err := fset.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return 0
-		}
-		return exit(2, "%v", err)
+	if code, done := cli.Parse("medewid", fset, args, stderr); done {
+		return code
 	}
 	rawExplicit := os.Getenv("MEDEWID_RAW_DIR") != ""
 	fset.Visit(func(f *pflag.Flag) {

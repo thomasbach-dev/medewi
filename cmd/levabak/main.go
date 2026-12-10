@@ -5,7 +5,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+
+	"github.com/thomasbach-dev/medewi/internal/cli"
 
 	"github.com/thomasbach-dev/medewi/backup"
 )
@@ -23,16 +24,11 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	var firmware string
-	fs := pflag.NewFlagSet("levabak", pflag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := cli.NewFlagSet("levabak", stderr, func(*pflag.FlagSet) { usage(stderr) })
 	fs.SetInterspersed(false) // "levabak --firmware V show ..." stops at the subcommand
-	fs.Usage = func() { usage(stderr) }
 	fs.StringVar(&firmware, "firmware", "", "firmware version, overriding the one in each file name (layout without BACKUP: 3.2)")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return 0
-		}
-		return fail(stderr, 2, "%v", err)
+	if code, done := cli.Parse("levabak", fs, args, stderr); done {
+		return code
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
@@ -57,8 +53,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // fail prints "levabak: MESSAGE" to stderr and returns code.
 func fail(stderr io.Writer, code int, format string, a ...any) int {
-	_, _ = fmt.Fprintf(stderr, "levabak: "+format+"\n", a...)
-	return code
+	return cli.Fail(stderr, "levabak", code, format, a...)
 }
 
 // warn prints one "levabak: " line.
@@ -69,20 +64,14 @@ func warn(stderr io.Writer, format string, a ...any) {
 // subFlags returns the flag set of subcommand name; its --help prints the
 // subcommand's own part of the help.
 func subFlags(name string, stderr io.Writer) *pflag.FlagSet {
-	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() { subUsage(stderr, name, fs) }
-	return fs
+	return cli.NewFlagSet(name, stderr, func(fs *pflag.FlagSet) { subUsage(stderr, name, fs) })
 }
 
 // parse parses args into fs and checks --format; done is true when the
 // caller returns code.
 func parse(fs *pflag.FlagSet, args []string, format *string, stderr io.Writer) (code int, done bool) {
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return 0, true
-		}
-		return fail(stderr, 2, "%v", err), true
+	if code, done := cli.Parse("levabak", fs, args, stderr); done {
+		return code, true
 	}
 	switch *format {
 	case "text", "jsonl", "csv":

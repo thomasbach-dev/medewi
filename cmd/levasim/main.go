@@ -19,6 +19,8 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/thomasbach-dev/medewi/internal/cli"
+
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/sim"
 )
@@ -63,12 +65,8 @@ func run(args []string, stdout, stderr io.Writer, ready chan<- string, done <-ch
 	bootloader := fset.String("bootloader", "", "bootloader listen address (off by default; the first byte resets the simulated controller)")
 	speed := fset.Float64("speed", 1.0, "stream replay speed factor")
 	fixtures := fset.String("fixtures", "", "fixture directory with "+logFile+" and/or "+responsesFile)
-	if err := fset.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return 0
-		}
-		_, _ = fmt.Fprintf(stderr, "levasim: %v\n", err)
-		return 2
+	if code, done := cli.Parse("levasim", fset, args, stderr); done {
+		return code
 	}
 	if *speed <= 0 {
 		_, _ = fmt.Fprintf(stderr, "levasim: --speed must be > 0, got %v\n", *speed)

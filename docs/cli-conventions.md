@@ -3,6 +3,9 @@
 Rules for every medewi command (`levacap`, `levasim`, `levalog`,
 `levabak`, `levarestore`, `medewid`, `medewictl`) and for any command added later. They keep the
 tools predictable for the operator on brewhost and for scripts.
+The shared pieces (`prog: ` messages, flag parsing with its exit codes,
+defaults from the environment) live in `internal/cli`; a new command
+uses them.
 
 ## Options
 

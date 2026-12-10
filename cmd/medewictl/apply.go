@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/spf13/pflag"
+
+	"github.com/thomasbach-dev/medewi/internal/cli"
 )
 
 // confirmWord is the word the person types to go on.
@@ -94,8 +96,7 @@ func applyMain(cfg *config, args []string, e env) int {
 }
 
 func applyFail(w io.Writer, code int, format string, a ...any) int {
-	_, _ = fmt.Fprintf(w, "medewictl: "+format+"\n", a...)
-	return code
+	return cli.Fail(w, "medewictl", code, format, a...)
 }
 
 // parseApply parses the command line. done is true when the caller
@@ -116,11 +117,8 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 	fs.BoolVar(&o.close, "close", false, "close the open apply without a restore")
 	fs.BoolVar(&o.status, "status", false, "show the current or last apply; with --out, save its pre-apply backup (not a new read of the machine)")
 	fs.BoolVar(&o.yes, "yes", false, "do not ask: the barista has said yes to this plan (needs --confirm, --retry or --rollback)")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return o, 0, true
-		}
-		return o, applyFail(e.stderr, 2, "%v", err), true
+	if code, done := cli.Parse("medewictl", fs, args, e.stderr); done {
+		return o, code, true
 	}
 	if fs.NArg() != 0 {
 		return o, applyFail(e.stderr, 2, "apply takes no arguments, got %q", fs.Args()), true
