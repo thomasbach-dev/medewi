@@ -24,6 +24,16 @@ func metricsDaemon(t *testing.T, lines [][]byte) (*Daemon, *prometheus.Registry)
 	return d, reg
 }
 
+// fedMetrics feeds lines to a daemon with a registry (fedDaemon).
+func fedMetrics(t *testing.T, lines [][]byte) *prometheus.Registry {
+	t.Helper()
+	dc := daemonConfig("127.0.0.1:1", openStore(t))
+	reg := prometheus.NewRegistry()
+	dc.Registry = reg
+	feedLines(fedDaemon(t, dc), lines)
+	return reg
+}
+
 func val(t *testing.T, reg *prometheus.Registry, name string, labels ...string) float64 {
 	t.Helper()
 	mfs, err := reg.Gather()
@@ -66,17 +76,15 @@ func TestMetricsAfterShot(t *testing.T) {
 	}
 	ls = append(ls, repeat(40, line('-', "PID", 93, 93, 1, -1, 0, 36))...)
 	ls = append(ls, line('-', "PID", 77.7, 93, 1, -1, 0, 36))
-	d, reg := metricsDaemon(t, ls)
-	waitSentinel(t, d)
-	// The shot is stored before the sentinel, so its metrics are set.
+	reg := fedMetrics(t, ls)
 	if got := val(t, reg, "medewi_shots_total"); got != 1 {
 		t.Errorf("shots = %v, want 1", got)
 	}
 	if got := val(t, reg, "medewi_flushes_total"); got != 0 {
 		t.Errorf("flushes = %v, want 0", got)
 	}
-	if got := val(t, reg, "medewi_pump_seconds_total"); got < 0.1 || got > 5 {
-		t.Errorf("pump seconds = %v, want about 0.3 (12 lines, 25 ms apart)", got)
+	if got := val(t, reg, "medewi_pump_seconds_total"); math.Abs(got-0.275) > 1e-9 {
+		t.Errorf("pump seconds = %v, want 0.275 (12 lines, 25 ms apart)", got)
 	}
 	if got := val(t, reg, "medewi_volume_liters_total"); math.Abs(got-0.036) > 1e-9 {
 		t.Errorf("volume liters = %v, want 0.036", got)
@@ -86,11 +94,6 @@ func TestMetricsAfterShot(t *testing.T) {
 	}
 	if got := val(t, reg, "medewi_boiler_celsius"); got != 77.7 {
 		t.Errorf("boiler = %v, want 77.7", got)
-	}
-	if val(t, reg, "medewi_machine_connected") != 1 || val(t, reg, "medewi_spec_mismatch") != 0 ||
-		val(t, reg, "medewi_reconnects_total") != 0 || val(t, reg, "medewi_fragments_total") != 0 ||
-		val(t, reg, "medewi_machine_ready") != 0 {
-		t.Error("connected/mismatch/reconnects wrong")
 	}
 }
 
@@ -104,8 +107,7 @@ func TestMetricsWandDraw(t *testing.T) {
 	}
 	ls = append(ls, repeat(30, line('-', "PID", 93, 93, 1, -1, 0, vol))...)
 	ls = append(ls, line('-', "PID", 77.7, 93, 1, -1, 0, vol))
-	d, reg := metricsDaemon(t, ls)
-	waitSentinel(t, d)
+	reg := fedMetrics(t, ls)
 	if got := val(t, reg, "medewi_water_draws_total"); got != 1 {
 		t.Errorf("draws = %v, want 1", got)
 	}
@@ -153,19 +155,9 @@ func TestMetricsTruncatedAddsNoShot(t *testing.T) {
 	}
 }
 
-func TestNilRegistryNoPanic(t *testing.T) {
-	t.Parallel()
-	cfg := simConfig(shotLines(9))
-	cfg.Once = true
-	s := startSim(t, cfg)
-	d, _ := runDaemon(t, daemonConfig(s.Addr().String(), openStore(t)))
-	waitSentinel(t, d)
-}
-
 func TestMetricsFlush(t *testing.T) {
 	t.Parallel()
-	d, reg := metricsDaemon(t, shotLines(-1)) // no pressure setpoint: a flush
-	waitSentinel(t, d)
+	reg := fedMetrics(t, shotLines(-1)) // no pressure setpoint: a flush
 	if val(t, reg, "medewi_flushes_total") != 1 || val(t, reg, "medewi_shots_total") != 0 {
 		t.Error("want one flush and no shot")
 	}

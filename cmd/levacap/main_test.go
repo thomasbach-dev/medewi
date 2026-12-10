@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,14 +15,72 @@ import (
 
 	"github.com/thomasbach-dev/medewi/backup/backuptest"
 	"github.com/thomasbach-dev/medewi/fixture"
+	"github.com/thomasbach-dev/medewi/leva"
 	"github.com/thomasbach-dev/medewi/sim"
 )
 
-// TestMain shrinks the dump idle gap: the sim's dumps never pause.
-// TestCaptureWaitsForPausingMCuDump restores the real one.
+// testIdleGap ends a reply in the tests against the sim and the fake
+// machines here. They send each reply in one piece and never pause in it,
+// so a short gap ends Command as surely as leva's 300 ms (and the 2 s for
+// dumps). The tests of the pauses themselves run on a fake clock
+// (dump_test.go), with the real durations.
+const testIdleGap = 30 * time.Millisecond
+
 func TestMain(m *testing.M) {
-	dumpIdleGap = 200 * time.Millisecond
+	dumpIdleGap = testIdleGap
+	mcqIdleGap = testIdleGap
+	dialOpts = []leva.Option{leva.WithIdleGap(testIdleGap)}
 	os.Exit(m.Run())
+}
+
+// hangupMachine is a fake machine that sends idle banners, answers the
+// commands in replies and hangs up as soon as it receives the line last.
+func hangupMachine(t *testing.T, replies map[string]string, last string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done); _ = ln.Close() })
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		lines := make(chan string)
+		go func() {
+			defer close(lines)
+			sc := bufio.NewScanner(c)
+			for sc.Scan() {
+				select {
+				case lines <- strings.TrimRight(sc.Text(), "\r"):
+				case <-done:
+					return
+				}
+			}
+		}()
+		tick := time.NewTicker(30 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				_, _ = c.Write([]byte("$id: leva! 3.2\r\n"))
+			case l, ok := <-lines:
+				if !ok || l == last {
+					return
+				}
+				tick.Stop() // no banners once commands flow
+				if r, ok := replies[l]; ok {
+					_, _ = c.Write([]byte(r + "\r\n"))
+				}
+			}
+		}
+	}()
+	return ln.Addr().String()
 }
 
 func synthLine(temp string) []byte {
@@ -110,7 +170,7 @@ func TestCaptureRefuses2323(t *testing.T) {
 
 func TestCaptureWritesLogAndManifest(t *testing.T) {
 	old := cmdWait
-	cmdWait = 50 * time.Millisecond
+	cmdWait = 10 * time.Millisecond
 	t.Cleanup(func() { cmdWait = old })
 	s := startSim(t, sim.Config{})
 	xml := "../../testdata/spec/synthetic.xml"
@@ -235,17 +295,33 @@ func TestCaptureRefusesOverwriteAndForce(t *testing.T) {
 	t.Cleanup(func() { cmdWait = old })
 	s := startSim(t, sim.Config{})
 	dir := t.TempDir()
+	// A complete capture is there already.
+	for _, n := range []string{"log.jsonl", "manifest.json"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("OLD"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	args := []string{"capture", "--commands", "--addr", s.Addr().String(), "--out", dir}
 	var out, errb bytes.Buffer
-	if code := run(args, strings.NewReader(""), &out, &errb); code != 0 {
-		t.Fatalf("first run exit %d: %s", code, errb.String())
-	}
-	errb.Reset()
 	if code := run(args, strings.NewReader(""), &out, &errb); code != 1 || !strings.Contains(errb.String(), "--force") {
-		t.Errorf("second run exit %d stderr %q", code, errb.String())
+		t.Errorf("run without --force: exit %d stderr %q", code, errb.String())
+	}
+	for _, n := range []string{"log.jsonl", "manifest.json"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, n)); string(b) != "OLD" {
+			t.Errorf("%s was overwritten without --force: %q", n, b)
+		}
+	}
+	if got := s.Received(); len(got) != 0 {
+		t.Errorf("sim received %q: a refused capture must send nothing", got)
 	}
 	if code := run(append(args, "--force"), strings.NewReader(""), &out, &errb); code != 0 {
-		t.Errorf("--force run exit %d: %s", code, errb.String())
+		t.Fatalf("--force run exit %d: %s", code, errb.String())
+	}
+	if m, err := fixture.LoadManifest(filepath.Join(dir, "manifest.json")); err != nil || m.Scenario != "commands" {
+		t.Errorf("manifest after --force: %+v, err %v; want the new capture", m, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "log.jsonl")); string(b) == "OLD" {
+		t.Error("log.jsonl was not replaced with --force")
 	}
 }
 
@@ -267,16 +343,11 @@ func TestFailedCaptureWritesPartialAndKeepsGood(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Use a fresh scenario dir for the failing run: stop the sim mid-way by
-	// pointing at a sim that does not answer MCm.
-	s2 := startSimResponses(t, map[string][]string{"MCh": {"h"}, "MC?": {"XML=x"}, "MCu": {"u"}})
-	cmdWait = 400 * time.Millisecond
-	go func() {
-		time.Sleep(700 * time.Millisecond)
-		_ = s2.Stop() // connection dies mid-scenario
-	}()
+	// The connection dies mid-scenario: the machine answers MCh and hangs
+	// up when MC? arrives.
+	addr := hangupMachine(t, map[string]string{"MCh": "h"}, "MC?")
 	var out, errb bytes.Buffer
-	code := run([]string{"capture", "--commands", "--addr", s2.Addr().String(), "--out", dir, "--force"}, strings.NewReader(""), &out, &errb)
+	code := run([]string{"capture", "--commands", "--addr", addr, "--out", dir, "--force"}, strings.NewReader(""), &out, &errb)
 	if code != 1 {
 		t.Fatalf("exit %d, want 1; stderr %s", code, errb.String())
 	}
@@ -452,13 +523,15 @@ func TestCaptureDisplayRecordsFramesAndMarks(t *testing.T) {
 // the operator's Enter: on 2026-11-04 a display capture kept "recording" for
 // minutes after the machine had hung up.
 func TestCaptureStreamLostConnectionStopsAtOnce(t *testing.T) {
-	for name, every := range map[string]string{"stream": "0", "display": "100ms"} {
+	// The machine hangs up while the capture records: once the report
+	// stream is on, and for a display capture when it has switched to the
+	// LCD mirror for the first time.
+	for name, tc := range map[string]struct{ every, last string }{
+		"stream":  {"0", "MCr"},
+		"display": {"100ms", "MC@"},
+	} {
 		t.Run(name, func(t *testing.T) {
-			s := startSim(t, sim.Config{Responses: map[string][]string{"MC?": {"XML=synthetic"}}})
-			go func() {
-				time.Sleep(1500 * time.Millisecond)
-				_ = s.Stop()
-			}()
+			addr := hangupMachine(t, map[string]string{"MC?": "XML=synthetic"}, tc.last)
 			stdin, w := io.Pipe() // the operator never types anything
 			t.Cleanup(func() { _ = w.Close() })
 			dir := t.TempDir()
@@ -466,8 +539,8 @@ func TestCaptureStreamLostConnectionStopsAtOnce(t *testing.T) {
 			done := make(chan int, 1)
 			go func() {
 				done <- run([]string{
-					"capture", "--addr", s.Addr().String(), "--out", dir,
-					"--display-every", every, "--display-for", "30ms",
+					"capture", "--addr", addr, "--out", dir,
+					"--display-every", tc.every, "--display-for", "30ms",
 				}, stdin, &out, &errb)
 			}()
 			select {

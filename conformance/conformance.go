@@ -72,8 +72,16 @@ var ErrNotRun = errors.New("conformance: check not run")
 // second one before accepting it (shrunk in tests).
 var bannerSettle = 1500 * time.Millisecond
 
+// bannerWait is how long checkBanner waits for the first banner (shrunk in
+// the test that waits it out).
+var bannerWait = 5 * time.Second
+
+// dialOpts are the options of Run's connection: none, so leva's defaults
+// (tests shorten the idle gap for the simulator, which never pauses in a
+// reply).
+var dialOpts []leva.Option
+
 const (
-	bannerWait   = 5 * time.Second
 	reportWait   = 5 * time.Second
 	reportsToGet = 3
 )
@@ -219,7 +227,7 @@ func Run(ctx context.Context, addr string, maxClass Class, env Env) ([]Result, e
 			return nil, fmt.Errorf("conformance: run against %s not confirmed", addr)
 		}
 	}
-	c, err := leva.Dial(ctx, addr)
+	c, err := leva.Dial(ctx, addr, dialOpts...)
 	if err != nil {
 		return nil, err
 	}

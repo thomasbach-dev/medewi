@@ -31,7 +31,7 @@ func runSessionReset(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 
 	// leva.Dial refuses the bootloader port 2323 before connecting.
-	c, err := leva.Dial(ctx, *addr)
+	c, err := leva.Dial(ctx, *addr, dialOpts...)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "levacap: %v\n", err)
 		return 1

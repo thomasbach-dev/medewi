@@ -70,6 +70,10 @@ type tuning struct {
 	reportStallTimeout time.Duration
 	// Command worker: verifyTimeout bounds the verify-after-write poll.
 	verifyTimeout, verifyPoll time.Duration
+	// sendPower sends a power command (MCa, MCe, MCE) with the
+	// connection's own Command timings; tests shorten the wait for a
+	// first reply line, which the simulator never sends.
+	sendPower func(ctx context.Context, conn *leva.Conn, cmd string) error
 	// Dumps: MCm/MCu replies pause mid-stream, hence the idle gap.
 	dumpFirstLine, dumpIdleGap time.Duration
 	// releaseBannerTimeout bounds the wait for the idle banner after the
@@ -93,6 +97,9 @@ type tuning struct {
 	// matching state update; tests widen that window.
 	afterReleaseWrite func()
 
+	// sampleTime gives the time of the report line being handled: a brew's
+	// start, its points, the coast and quiet windows. Tests step it.
+	sampleTime func() time.Time
 	// now is the clock of the apply: a plan's end, a frame's age.
 	now func() time.Time
 	// layoutFor gives the EEPROM layout of a firmware version.
@@ -122,6 +129,7 @@ func defaultTuning() tuning {
 		reportStallTimeout:   10 * time.Second,
 		verifyTimeout:        10 * time.Second,
 		verifyPoll:           250 * time.Millisecond,
+		sendPower:            sendPower,
 		dumpFirstLine:        leva.DumpFirstLine,
 		dumpIdleGap:          leva.DumpIdleGap,
 		releaseBannerTimeout: 3 * time.Second,
@@ -131,6 +139,7 @@ func defaultTuning() tuning {
 		startReports:         func(ctx context.Context, conn *leva.Conn) (<-chan []byte, error) { return conn.StartReports(ctx) },
 		releaseStoreWrite:    func(ctx context.Context, write func(context.Context) error) error { return write(ctx) },
 		afterReleaseWrite:    func() {},
+		sampleTime:           time.Now,
 		now:                  time.Now,
 		layoutFor:            backup.LayoutFor,
 		planTTL:              15 * time.Minute,
@@ -140,6 +149,12 @@ func defaultTuning() tuning {
 		backWait:             3 * time.Minute,
 		applyStoreWrite:      func(ctx context.Context, write func(context.Context) error) error { return write(ctx) },
 	}
+}
+
+// sendPower is tuning.sendPower's default: conn.Command.
+func sendPower(ctx context.Context, conn *leva.Conn, cmd string) error {
+	_, err := conn.Command(ctx, cmd)
+	return err
 }
 
 // Config configures a Daemon. Zero durations and zero Brew/Watch configs
@@ -641,7 +656,7 @@ func (d *Daemon) handle(ctx context.Context, raw []byte) {
 		d.emit(ctx, ev)
 	}
 
-	smp := brew.SampleFrom(rec, payload, time.Now())
+	smp := brew.SampleFrom(rec, payload, d.tn.sampleTime())
 	res := d.rec.Feed(smp)
 	sel := selectedLabel(rec)
 	if res.Waiting {

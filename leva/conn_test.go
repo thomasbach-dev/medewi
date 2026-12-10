@@ -58,6 +58,39 @@ func (s *fakeServer) write(t *testing.T, p string) {
 	}
 }
 
+// reply is what a Command returned.
+type reply struct {
+	lines []string
+	err   error
+}
+
+// goCommand runs c.Command (or, with a gap, CommandOpts) and returns its
+// result on a channel, so the test can play the machine and the clock
+// meanwhile.
+func goCommand(ctx context.Context, c *Conn, cmd string, opts ...time.Duration) <-chan reply {
+	done := make(chan reply, 1)
+	go func() {
+		var r reply
+		if len(opts) == 2 {
+			r.lines, r.err = c.CommandOpts(ctx, cmd, opts[0], opts[1])
+		} else {
+			r.lines, r.err = c.Command(ctx, cmd)
+		}
+		done <- r
+	}()
+	return done
+}
+
+// stillWaiting fails if the command has returned.
+func stillWaiting(t *testing.T, done <-chan reply) {
+	t.Helper()
+	select {
+	case r := <-done:
+		t.Fatalf("Command returned early: %q, %v", r.lines, r.err)
+	default:
+	}
+}
+
 func recvReport(t *testing.T, ch <-chan []byte) []byte {
 	t.Helper()
 	select {
@@ -161,17 +194,16 @@ func TestCommandCollectsResponse(t *testing.T) {
 }
 
 func TestCommandContextCancel(t *testing.T) {
-	c, s := newPair(t, WithIdleGap(time.Hour))
+	c, s, ev := newFakePair(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		s.readLine(t)
-		s.write(t, "partial\r\n")
-		time.Sleep(20 * time.Millisecond)
-		cancel()
-	}()
-	_, err := c.Command(ctx, "MCh")
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
+	done := goCommand(ctx, c, "MCh")
+	s.readLine(t)
+	expect(t, ev.Next(t), false, defaultFirstLine)
+	s.write(t, "partial\r\n")
+	expect(t, ev.Next(t), true, testGap) // the reply is under way
+	cancel()
+	if r := <-done; !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", r.err)
 	}
 }
 
@@ -436,90 +468,132 @@ func TestCancelledCommandReplyDoesNotLeak(t *testing.T) {
 	}
 }
 
+// The first line may take far longer than the idle gap: the wait for it
+// runs on the first-line timeout, the idle gap only after it.
 func TestCommandWaitsForSlowFirstLine(t *testing.T) {
-	c, s := newPair(t, WithFirstLineTimeout(2*time.Second))
-	go func() {
-		s.readLine(t)
-		time.Sleep(3 * testGap)
-		s.write(t, "slow\r\nsecond\r\n")
-	}()
-	got, err := c.Command(context.Background(), "MCh")
-	if err != nil {
-		t.Fatal(err)
+	c, s, ev := newFakePair(t)
+	done := goCommand(context.Background(), c, "MCh")
+	s.readLine(t)
+	wait := ev.Next(t)
+	expect(t, wait, false, defaultFirstLine)
+	if defaultFirstLine <= 3*testGap {
+		t.Fatalf("first-line timeout %v is not above the pause", defaultFirstLine)
 	}
-	if want := []string{"slow", "second"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %q, want %q", got, want)
+	// 3*testGap pass: the first-line timer has not run out.
+	stillWaiting(t, done)
+	s.write(t, "slow\r\n")
+	expect(t, ev.Next(t), true, testGap)
+	s.write(t, "second\r\n")
+	expect(t, ev.Next(t), true, testGap)
+	stillWaiting(t, done)
+	wait.Timer.Fire() // testGap without a line
+	r := <-done
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if want := []string{"slow", "second"}; !reflect.DeepEqual(r.lines, want) {
+		t.Errorf("got %q, want %q", r.lines, want)
 	}
 }
 
+// A command without output costs the first-line timeout, no more: when
+// it runs out, Command returns no lines and no error.
 func TestCommandNoOutputBounded(t *testing.T) {
-	const first = 100 * time.Millisecond
-	c, s := newPair(t, WithFirstLineTimeout(first))
-	go func() { s.readLine(t) }()
-	start := time.Now()
-	got, err := c.Command(context.Background(), "MC ")
-	if err != nil {
-		t.Fatal(err)
+	c, s, ev := newFakePair(t)
+	done := goCommand(context.Background(), c, "MC ")
+	s.readLine(t)
+	wait := ev.Next(t)
+	expect(t, wait, false, defaultFirstLine)
+	stillWaiting(t, done)
+	wait.Timer.Fire()
+	r := <-done
+	if r.err != nil {
+		t.Fatal(r.err)
 	}
-	if len(got) != 0 {
-		t.Errorf("got %q, want no lines", got)
-	}
-	if d := time.Since(start); d < first || d > 1500*time.Millisecond {
-		t.Errorf("took %v, want about %v", d, first)
+	if len(r.lines) != 0 {
+		t.Errorf("got %q, want no lines", r.lines)
 	}
 }
 
 func TestCommandFirstLineWaitHonoursContext(t *testing.T) {
-	c, s := newPair(t, WithFirstLineTimeout(time.Hour))
+	c, s, ev := newFakePair(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		s.readLine(t)
-		time.Sleep(20 * time.Millisecond)
-		cancel()
-	}()
-	start := time.Now()
-	_, err := c.Command(ctx, "MCh")
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("cancel took %v", d)
+	done := goCommand(ctx, c, "MCh")
+	s.readLine(t)
+	expect(t, ev.Next(t), false, defaultFirstLine) // waiting for the first line
+	cancel()
+	if r := <-done; !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", r.err)
 	}
 }
 
+// goWaitReady runs WaitReady and returns its result on a channel.
+func goWaitReady(c *Conn, settle time.Duration) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- WaitReady(context.Background(), c, settle) }()
+	return done
+}
+
+// The second banner ends the wait, long before the settle time.
 func TestWaitReadyTwoBannersFast(t *testing.T) {
-	c, sv := newPair(t)
-	go func() {
-		_, _ = sv.nc.Write([]byte("$id: leva!\r\n"))
-		time.Sleep(100 * time.Millisecond)
-		_, _ = sv.nc.Write([]byte("$id: leva!\r\n"))
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	start := time.Now()
-	if err := WaitReady(ctx, c, 3*time.Second); err != nil {
+	c, s, ev := newFakePair(t)
+	const settle = 3 * time.Second
+	done := goWaitReady(c, settle)
+	s.write(t, "$id: leva!\r\n")
+	expect(t, ev.Next(t), false, settle) // the first banner was seen
+	select {
+	case err := <-done:
+		t.Fatalf("WaitReady returned after one banner, before settle: %v", err)
+	default:
+	}
+	s.write(t, "$id: leva!\r\n")
+	if err := <-done; err != nil { // the settle timer never fired
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("took %v, want well under settle", d)
-	}
-	if c.Banners() < 2 {
-		t.Errorf("Banners=%d", c.Banners())
+	if c.Banners() != 2 {
+		t.Errorf("Banners=%d, want 2", c.Banners())
 	}
 }
 
+// A single banner is enough once the settle time has passed since
+// WaitReady saw it, and not before.
 func TestWaitReadySingleBannerSettles(t *testing.T) {
-	c, sv := newPair(t)
-	go func() { _, _ = sv.nc.Write([]byte("$id: leva!\r\n")) }()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	settle := 300 * time.Millisecond
-	start := time.Now()
-	if err := WaitReady(ctx, c, settle); err != nil {
+	c, s, ev := newFakePair(t)
+	const settle = 300 * time.Millisecond
+	done := goWaitReady(c, settle)
+	s.write(t, "$id: leva!\r\n")
+	wait := ev.Next(t)
+	expect(t, wait, false, settle)
+	select {
+	case err := <-done:
+		t.Fatalf("WaitReady returned before settle: %v", err)
+	default:
+	}
+	wait.Timer.Fire()
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d < settle {
-		t.Errorf("returned after %v, before settle %v", d, settle)
+	if c.Banners() != 1 {
+		t.Errorf("Banners=%d, want 1", c.Banners())
+	}
+}
+
+// A connection lost during the settle time ends the wait with the
+// connection error, not with ready.
+func TestWaitReadyConnectionLost(t *testing.T) {
+	c, s, ev := newFakePair(t)
+	done := goWaitReady(c, time.Second)
+	s.write(t, "$id: leva!\r\n")
+	expect(t, ev.Next(t), false, time.Second) // never fired
+	_ = s.nc.Close()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(5 * time.Second): // only broken code gets here
+		t.Fatal("WaitReady still waiting after the connection was lost")
+	}
+	if err == nil || !strings.Contains(err.Error(), "connection lost") {
+		t.Fatalf("err=%v, want connection lost", err)
 	}
 }
 
@@ -533,36 +607,53 @@ func TestWaitReadyNoBannerDeadline(t *testing.T) {
 	}
 }
 
+// A reply that pauses for 3*testGap after its first line: CommandOpts
+// with a longer idle gap gets all of it, Command ends at the pause.
 func TestCommandOptsLongGap(t *testing.T) {
-	reply := func(s *fakeServer) {
-		s.readLine(t)
-		s.write(t, "a\r\n")
-		time.Sleep(3 * testGap)
-		// In the Command case nobody may be reading any more; a failed late
-		// write must not fail the (finished) test.
-		_ = s.nc.SetWriteDeadline(time.Now().Add(time.Second))
-		_, _ = s.nc.Write([]byte("b\r\n"))
-	}
+	const pause = 3 * testGap
 	t.Run("long idle gap bridges the pause", func(t *testing.T) {
-		c, s := newPair(t)
-		go reply(s)
-		got, err := c.CommandOpts(context.Background(), "MCm", time.Second, 5*testGap)
-		if err != nil {
-			t.Fatal(err)
+		const first, gap = time.Second, 5 * testGap
+		c, s, ev := newFakePair(t)
+		done := goCommand(context.Background(), c, "MCm", first, gap)
+		s.readLine(t)
+		wait := ev.Next(t)
+		expect(t, wait, false, first)
+		s.write(t, "a\r\n")
+		expect(t, ev.Next(t), true, gap)
+		if gap <= pause {
+			t.Fatalf("gap %v does not bridge the pause %v", gap, pause)
 		}
-		if want := []string{"a", "b"}; !reflect.DeepEqual(got, want) {
-			t.Errorf("got %q, want %q", got, want)
+		// The pause passes: the timer, set to gap, does not fire.
+		stillWaiting(t, done)
+		s.write(t, "b\r\n")
+		expect(t, ev.Next(t), true, gap)
+		wait.Timer.Fire() // gap without a line
+		r := <-done
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if want := []string{"a", "b"}; !reflect.DeepEqual(r.lines, want) {
+			t.Errorf("got %q, want %q", r.lines, want)
 		}
 	})
 	t.Run("Command keeps the configured gap", func(t *testing.T) {
-		c, s := newPair(t)
-		go reply(s)
-		got, err := c.Command(context.Background(), "MCm")
-		if err != nil {
-			t.Fatal(err)
+		c, s, ev := newFakePair(t)
+		done := goCommand(context.Background(), c, "MCm")
+		s.readLine(t)
+		wait := ev.Next(t)
+		expect(t, wait, false, defaultFirstLine)
+		s.write(t, "a\r\n")
+		expect(t, ev.Next(t), true, testGap)
+		if testGap > pause {
+			t.Fatalf("gap %v bridges the pause %v", testGap, pause)
 		}
-		if want := []string{"a"}; !reflect.DeepEqual(got, want) {
-			t.Errorf("got %q, want %q", got, want)
+		wait.Timer.Fire() // the pause is longer than the timer's testGap
+		r := <-done
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if want := []string{"a"}; !reflect.DeepEqual(r.lines, want) {
+			t.Errorf("got %q, want %q", r.lines, want)
 		}
 	})
 }
@@ -693,7 +784,7 @@ func TestDisplayFramesNotCommandReplies(t *testing.T) {
 // A tap must see a command's tx before the first byte of its reply: the
 // raw traffic log keys reply handling on the tx it saw last.
 func TestTapTXBeforeReply(t *testing.T) {
-	c, s := newPair(t)
+	c, s, ev := newFakePair(t)
 	var mu sync.Mutex
 	var seq []string
 	c.Tap(func(dir string, _ []byte) {
@@ -702,18 +793,19 @@ func TestTapTXBeforeReply(t *testing.T) {
 		seq = append(seq, dir)
 	})
 	const rounds = 50
-	go func() {
-		for range rounds {
-			s.readLine(t)
-			s.write(t, "XML=test\r\n")
-		}
-	}()
 	for i := range rounds {
 		mu.Lock()
 		seq = append(seq, "round")
 		mu.Unlock()
-		if _, err := c.Command(context.Background(), "MC?"); err != nil {
-			t.Fatalf("round %d: %v", i, err)
+		done := goCommand(context.Background(), c, "MC?")
+		s.readLine(t)
+		s.write(t, "XML=test\r\n") // at once: the reply races the tx tap
+		wait := ev.Next(t)
+		expect(t, wait, false, defaultFirstLine)
+		expect(t, ev.Next(t), true, testGap)
+		wait.Timer.Fire()
+		if r := <-done; r.err != nil {
+			t.Fatalf("round %d: %v", i, r.err)
 		}
 	}
 	mu.Lock()

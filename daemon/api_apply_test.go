@@ -265,7 +265,6 @@ func TestAPIApplyOpen(t *testing.T) {
 	if rec := apiDo(t, h, "POST", "/api/apply/plan", `{}`); rec.Code != 409 {
 		t.Errorf("plan while open: code %d, want 409", rec.Code)
 	}
-	o.cut.Store(false)
 	rec = apiDo(t, h, "POST", "/api/apply/"+o.id+"/retry", `{}`)
 	if rec.Code != 202 {
 		t.Fatalf("retry: code %d, body %s", rec.Code, rec.Body)
@@ -280,7 +279,6 @@ func TestAPIApplyRollbackAndClose(t *testing.T) {
 	t.Parallel()
 	o := openApply(t, sim.Config{})
 	h := NewHandler(o.d, nil)
-	o.cut.Store(false)
 	rec := apiDo(t, h, "POST", "/api/apply/"+o.id+"/rollback", `{}`)
 	if rec.Code != 202 {
 		t.Fatalf("rollback: code %d, body %s", rec.Code, rec.Body)

@@ -145,12 +145,14 @@ func daemonConfig(addr string, st *store.Store) Config {
 }
 
 // runDaemon starts Run, after applying tune to the daemon's own tuning (so
-// tests that shrink timings still run in parallel). The returned stop
+// tests that shrink timings still run in parallel); quickPower comes
+// first. The returned stop
 // cancels it and fails the test on a hang or an error; it is idempotent and
 // also runs in Cleanup, before the sim's and the store's cleanups.
 func runDaemon(t *testing.T, cfg Config, tune ...func(*tuning)) (*Daemon, func()) {
 	t.Helper()
 	d := New(cfg)
+	quickPower(&d.tn)
 	for _, f := range tune {
 		f(&d.tn)
 	}
@@ -173,6 +175,60 @@ func runDaemon(t *testing.T, cfg Config, tune ...func(*tuning)) (*Daemon, func()
 	}
 	t.Cleanup(stop)
 	return d, stop
+}
+
+// quickPower sends a power command with a short wait for a first reply
+// line: the simulator answers MCa, MCe and MCE with no line, so
+// Command's own first-line timeout (2 s) would pass in full on every
+// switch. runDaemon sets it; realPower undoes it.
+func quickPower(k *tuning) {
+	k.sendPower = func(ctx context.Context, conn *leva.Conn, cmd string) error {
+		_, err := conn.CommandOpts(ctx, cmd, 20*time.Millisecond, 20*time.Millisecond)
+		return err
+	}
+}
+
+// realPower gives a daemon of runDaemon the production power command
+// again.
+func realPower(k *tuning) { k.sendPower = defaultTuning().sendPower }
+
+// feedStep is the time between two report lines fed by feedLines:
+// stream's 250 ms at the simulator's Speed 10, which the brew windows of
+// daemonConfig are made for.
+const feedStep = 25 * time.Millisecond
+
+// feedStart is the time of the first line fed by feedLines.
+var feedStart = time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+
+// fedDaemon returns a daemon for cfg that never runs and has no
+// connection: a test feeds it report lines with feedLines. It did what
+// Run does before the first session with the last machine read and the
+// spec's fields. Its samples take their time from a clock that starts at
+// feedStart and steps feedStep with each line, so a brew's coast and quiet
+// windows pass without waiting.
+func fedDaemon(t *testing.T, cfg Config, tune ...func(*tuning)) *Daemon {
+	t.Helper()
+	d := New(cfg)
+	n := 0 // lines so far; handle runs on the test's goroutine only
+	d.tn.sampleTime = func() time.Time {
+		at := feedStart.Add(time.Duration(n) * feedStep)
+		n++
+		return at
+	}
+	for _, f := range tune {
+		f(&d.tn)
+	}
+	d.loadReadLabels()
+	d.checkFields()
+	return d
+}
+
+// feedLines hands d the report lines, in order, as a session's loop
+// does.
+func feedLines(d *Daemon, lines [][]byte) {
+	for _, l := range lines {
+		d.handle(context.Background(), l)
+	}
 }
 
 // waitFor polls cond until it holds or waitLong passes.

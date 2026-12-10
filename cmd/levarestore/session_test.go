@@ -50,6 +50,14 @@ func startSim(t *testing.T, cfg sim.Config) *sim.Server {
 	return srv
 }
 
+// TestMain shortens the end of the MCm read-back: the sim sends each reply
+// in one piece and never pauses in it, so a short gap ends the reply as
+// surely as leva's 2 s for dumps.
+func TestMain(m *testing.M) {
+	dumpIdleGap = 30 * time.Millisecond
+	os.Exit(m.Run())
+}
+
 // shortPause makes the read-back's pause between tries short for one test.
 func shortPause(t *testing.T) {
 	t.Helper()

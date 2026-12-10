@@ -62,11 +62,19 @@ func synthSpec(t *testing.T) *leva.RecordSpec {
 	return spec
 }
 
+// One run for three things: all checks pass; xml-name passes with the
+// name the machine reports (TestXMLNameMismatchFails shows that the name
+// is compared); Record gets the traffic.
 func TestAllChecksPassAgainstSim(t *testing.T) {
-	addr := startSim(t)
+	addr := startSim(t) // cans MC? -> XML=leva!-65FCB201
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	res, err := Run(ctx, addr, StreamState, Env{Spec: synthSpec(t)})
+	var recorded int
+	res, err := Run(ctx, addr, StreamState, Env{
+		Spec:    synthSpec(t),
+		XMLName: "leva!-65FCB201",
+		Record:  func(fixture.Event) { recorded++ },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +85,12 @@ func TestAllChecksPassAgainstSim(t *testing.T) {
 		if r.Skipped || r.Err != nil {
 			t.Errorf("%s: skipped=%v err=%v", r.Name, r.Skipped, r.Err)
 		}
+	}
+	if r := xmlNameResult(t, res); r.Err != nil {
+		t.Errorf("xml-name failed despite matching name: %v", r.Err)
+	}
+	if recorded == 0 {
+		t.Error("Record never called")
 	}
 }
 
@@ -123,6 +137,10 @@ func TestMaxClassSkips(t *testing.T) {
 }
 
 func TestBannerFailureAbortsRest(t *testing.T) {
+	// No banner ever comes, so the wait runs out whatever its length.
+	old := bannerWait
+	bannerWait = 10 * time.Millisecond
+	t.Cleanup(func() { bannerWait = old })
 	// Valid responses, but a non-banner greeting: later checks would pass if
 	// they ran, so any error on them proves the gate.
 	s := sim.New(sim.Config{
@@ -172,19 +190,6 @@ func TestBootloaderPortRejectedEarly(t *testing.T) {
 	})
 	if !errors.Is(err, leva.ErrBootloaderPort) {
 		t.Errorf("non-loopback: err=%v, want ErrBootloaderPort", err)
-	}
-}
-
-func TestRecordReceivesEvents(t *testing.T) {
-	addr := startSim(t)
-	var n int
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := Run(ctx, addr, ReadOnly, Env{Record: func(fixture.Event) { n++ }}); err != nil {
-		t.Fatal(err)
-	}
-	if n == 0 {
-		t.Error("Record never called")
 	}
 }
 
@@ -250,17 +255,9 @@ func TestXMLNameMismatchFails(t *testing.T) {
 	}
 }
 
-func TestXMLNameMatchPasses(t *testing.T) {
-	addr := startSim(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	res, err := Run(ctx, addr, ReadOnly, Env{XMLName: "leva!-65FCB201"})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if r := xmlNameResult(t, res); r.Err != nil {
-		t.Fatalf("xml-name failed despite matching name: %v", r.Err)
-	}
+// The simulator sends each reply in one piece, so a short idle gap ends
+// Command as surely as leva's 300 ms.
+func init() {
+	bannerSettle = 50 * time.Millisecond
+	dialOpts = []leva.Option{leva.WithIdleGap(30 * time.Millisecond)}
 }
-
-func init() { bannerSettle = 50 * time.Millisecond }

@@ -183,7 +183,7 @@ func (d *Daemon) setPower(ctx context.Context, conn *leva.Conn, want PowerState,
 		return want, nil
 	}
 	slog.Info("setting power", "from", st.Power, "to", want, "cmd", cmd)
-	if _, err := conn.Command(ctx, cmd); err != nil {
+	if err := d.tn.sendPower(ctx, conn, cmd); err != nil {
 		return d.Status().Power, err
 	}
 	return d.verifyPower(ctx, want)

@@ -55,6 +55,11 @@ var dumpTimeout = 30 * time.Second
 // dumpIdleGap ends an MCu or MCm reply (shrunk in tests).
 var dumpIdleGap = leva.DumpIdleGap
 
+// dialOpts are the options of the connection to the machine: none, so
+// leva's defaults (tests shorten the idle gap for the simulator, or put
+// the connection on a fake clock).
+var dialOpts []leva.Option
+
 // safeCommands is the complete, read-only command whitelist capture may send
 // by capture --commands. Do not add anything else.
 var safeCommands = []string{"MCh", "MC?", "MCu", "MCm", "MCb", "MCf"}
@@ -273,7 +278,7 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer stop()
 
 	// leva.Dial refuses the bootloader port 2323 before connecting.
-	c, err := leva.Dial(ctx, *addr)
+	c, err := leva.Dial(ctx, *addr, dialOpts...)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "levacap: %v\n", err)
 		return 1
@@ -399,13 +404,14 @@ func waitBanner(ctx context.Context, c *leva.Conn, received func() bool) error {
 
 // MC? is tried mcqTries times, mcqSpacing apart, like the daemon's
 // handshake: the machine can swallow the first command even after the
-// banner wait (seen 2026-11-05). mcqSpacing is shrunk in tests.
-var mcqSpacing = 2 * time.Second
-
-const (
-	mcqTries   = 3
+// banner wait (seen 2026-11-05). mcqSpacing and mcqIdleGap are shrunk in
+// tests.
+var (
+	mcqSpacing = 2 * time.Second
 	mcqIdleGap = 300 * time.Millisecond
 )
+
+const mcqTries = 3
 
 func queryXMLName(ctx context.Context, c *leva.Conn) (string, error) {
 	name, err := leva.QueryXMLName(ctx, c, mcqTries, mcqSpacing, mcqIdleGap)

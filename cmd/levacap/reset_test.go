@@ -38,7 +38,19 @@ func leaveStreamOn(t *testing.T, s *sim.Server) {
 	}
 }
 
+// shortBannerTimeout shrinks the wait for the first banner for a test in
+// which no banner comes, so the wait always runs out. d only has to be
+// long enough for the machine's first data to arrive, where the test
+// needs that.
+func shortBannerTimeout(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := bannerTimeout
+	bannerTimeout = d
+	t.Cleanup(func() { bannerTimeout = old })
+}
+
 func TestCaptureStreamOnExitsWithHint(t *testing.T) {
+	shortBannerTimeout(t, 300*time.Millisecond)
 	s := startSim(t, sim.Config{})
 	leaveStreamOn(t, s)
 	var out, errb bytes.Buffer
@@ -148,6 +160,7 @@ func (f *fakeMachine) received() string {
 // Another device still connected turns its stream straight back on, which
 // this fake models by ignoring "MC ": the reset must not claim success.
 func TestSessionResetStreamKeepsRunning(t *testing.T) {
+	shortBannerTimeout(t, 300*time.Millisecond)
 	f := startFake(t, true)
 	var out, errb bytes.Buffer
 	if code := run([]string{"session-reset", "--addr", f.ln.Addr().String()}, nil, &out, &errb); code != 1 {
@@ -162,6 +175,7 @@ func TestSessionResetStreamKeepsRunning(t *testing.T) {
 }
 
 func TestSessionResetSilentMachineSendsNothing(t *testing.T) {
+	shortBannerTimeout(t, 20*time.Millisecond) // nothing ever arrives
 	f := startFake(t, false)
 	var out, errb bytes.Buffer
 	if code := run([]string{"session-reset", "--addr", f.ln.Addr().String()}, nil, &out, &errb); code != 1 {

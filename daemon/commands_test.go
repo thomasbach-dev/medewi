@@ -86,7 +86,10 @@ func TestSetPowerEcoVerified(t *testing.T) {
 func TestSetPowerVerifyTimeout(t *testing.T) {
 	t.Parallel()
 	s := startSim(t, simConfig(idleLines(20))) // MCe changes nothing
-	d, _ := runDaemon(t, daemonConfig(s.Addr().String(), openStore(t)), func(k *tuning) { k.verifyTimeout = 300 * time.Millisecond })
+	// The one test with the production power command (realPower): its
+	// first-line timeout passes in full.
+	d, _ := runDaemon(t, daemonConfig(s.Addr().String(), openStore(t)), realPower,
+		func(k *tuning) { k.verifyTimeout = 300 * time.Millisecond })
 	waitActive(t, d)
 
 	got, err := d.SetPower(reqCtx(t), PowerEco)
