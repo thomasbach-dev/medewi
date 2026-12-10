@@ -87,19 +87,20 @@ func (r *rawLines) UnmarshalJSON(p []byte) error {
 	return nil
 }
 
-// applyRun is one transfer and the checks after it: an apply, and in
-// Task 7 a retry (img = e.img) or a rollback (img = e.old, no MCu step).
+// applyRun is one transfer and the checks after it: an apply, a retry
+// (img = e.img) or a rollback (img = e.old).
 type applyRun struct {
 	e   *applyEntry // the record; its Apply changes under d.ap.mu only
 	img []byte      // the image to send
 	// prior is the image the machine holds after a "reset only"; nil when
 	// that is not known (then a reset only leaves the record open).
-	prior     []byte
-	expectMCu bool       // check the MCu against the plan's
-	power     PowerState // put back after the transfer; "" for nothing (a restart)
-	verified  string     // the result when the MCm is good: ResultApplied, ResultRolledBack
-	h         *sessionHandle
-	l         backup.Layout
+	prior []byte
+	// rollback: a good MCm closes the record rolled back, with no MCu
+	// step; else the MCu is checked against the plan's.
+	rollback bool
+	power    PowerState // put back after the transfer; "" for nothing (a restart)
+	h        *sessionHandle
+	l        backup.Layout
 }
 
 // applyRunning reports whether the record is running.
@@ -207,14 +208,12 @@ func (d *Daemon) confirm(ctx context.Context, conn *leva.Conn, id string) error 
 	d.ap.mu.Unlock()
 	slog.Info("apply confirmed", "id", e.ID, "changes", len(e.Changes), "power", e.Power)
 	d.startRun(&applyRun{
-		e:         e,
-		img:       img,
-		prior:     newest,
-		expectMCu: true,
-		power:     st.Power,
-		verified:  ResultApplied,
-		h:         d.hold(),
-		l:         l,
+		e:     e,
+		img:   img,
+		prior: newest,
+		power: st.Power,
+		h:     d.hold(),
+		l:     l,
 	})
 	return nil
 }
@@ -276,7 +275,7 @@ func (d *Daemon) runApply(a *applyRun) {
 		if ctx.Err() != nil { // a stop ended the session: its banner says nothing
 			why = whyStopped
 		}
-		d.notSent(a, why)
+		d.notSent(a.e, why)
 		return
 	}
 	// The start-up reads a running record without this step as "nothing
@@ -287,7 +286,7 @@ func (d *Daemon) runApply(a *applyRun) {
 		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: stepEntering})
 	}); err != nil {
 		d.unhold()
-		d.notSent(a, whyNotSaved)
+		d.notSent(a.e, whyNotSaved)
 		return
 	}
 	// Not cut by Run's end: a stop waits for the session (SessionLimit).
@@ -303,13 +302,13 @@ func (d *Daemon) runApply(a *applyRun) {
 	switch res.Outcome {
 	case bootloader.NotStarted:
 		d.unhold()
-		d.notSent(a, notStarted(res, a.e.Firmware))
+		d.notSent(a.e, notStarted(res, a.e.Firmware))
 		return
 	case bootloader.Partial:
 		d.unhold()
 		reason, advice := partial(res.Err)
-		d.applyUpdate(a, func(x *Apply) { x.Advice = advice })
-		d.applyEnd(a, ApplyOpen, reason, reason)
+		_ = d.updateEntry(a.e, func(x *Apply) { x.Advice = advice })
+		d.endEntry(a.e, ApplyOpen, reason, reason)
 		return
 	case bootloader.ResetOnly:
 		d.stepClearing(a, "reset only: the controller was reset, nothing was written")
@@ -323,14 +322,14 @@ func (d *Daemon) runApply(a *applyRun) {
 // afterTransfer waits for the machine (at most tuning.backWait from
 // start), puts the power back, reads MCm, compares it with expect (nil:
 // not known, the record stays open) and, if it is good, closes the
-// record: not applied after a reset only, else with the MCu step or
-// a.verified. Anything else leaves the record open. If Run's ctx ends,
+// record: not applied after a reset only, rolled back after a rollback,
+// else with the MCu step. Anything else leaves the record open. If Run's ctx ends,
 // the record stays running for the start-up.
 func (d *Daemon) afterTransfer(ctx context.Context, a *applyRun, start time.Time, expect []byte, what string, resetOnly bool) {
 	if !d.waitBack(ctx, start) {
 		if ctx.Err() == nil {
 			reason := "the machine did not come back within " + waitText(d.tn.backWait)
-			d.applyEnd(a, ApplyOpen, reason, reason)
+			d.endEntry(a.e, ApplyOpen, reason, reason)
 		}
 		return
 	}
@@ -342,11 +341,11 @@ func (d *Daemon) afterTransfer(ctx context.Context, a *applyRun, start time.Time
 		return
 	case err != nil:
 		reason := "MCm: no whole dump (" + err.Error() + ")"
-		d.applyEnd(a, ApplyOpen, reason, reason)
+		d.endEntry(a.e, ApplyOpen, reason, reason)
 		return
 	case expect == nil:
 		reason := "reset only: nothing was written; what the machine held before is not known"
-		d.applyEnd(a, ApplyOpen, reason, reason)
+		d.endEntry(a.e, ApplyOpen, reason, reason)
 		return
 	}
 	switch c := restore.CompareLayout(expect, img, a.l, true); {
@@ -356,19 +355,17 @@ func (d *Daemon) afterTransfer(ctx context.Context, a *applyRun, start time.Time
 		d.applyStep(a, "MCm: only counters of the state block differ from "+what)
 	default:
 		reason := fmt.Sprintf("MCm: %s from %s", rowsDiffer(len(c.Rows)), what)
-		d.applyEnd(a, ApplyOpen, reason, reason)
+		d.endEntry(a.e, ApplyOpen, reason, reason)
 		return
 	}
 	d.readAfterApply(a, img)
 	switch {
 	case resetOnly:
-		d.applyEnd(a, ApplyClosed, ResultNotApplied, msgResetUnchanged)
-	case a.expectMCu:
-		d.checkMCu(ctx, a, img)
-	case a.verified == ResultRolledBack:
-		d.applyEnd(a, ApplyClosed, ResultRolledBack, msgRolledBack)
+		d.endEntry(a.e, ApplyClosed, ResultNotApplied, msgResetUnchanged)
+	case a.rollback:
+		d.endEntry(a.e, ApplyClosed, ResultRolledBack, msgRolledBack)
 	default:
-		d.applyEnd(a, ApplyClosed, a.verified, msgApplied)
+		d.checkMCu(ctx, a, img)
 	}
 }
 
@@ -561,7 +558,7 @@ func (d *Daemon) checkMCu(ctx context.Context, a *applyRun, img []byte) {
 	if err != nil {
 		slog.Warn("the apply's MCu failed", "err", err)
 		d.applyStep(a, "MCu: no whole dump; not checked")
-		d.applyEnd(a, ApplyClosed, ResultAppliedUnchecked, msgUnchecked)
+		d.endEntry(a.e, ApplyClosed, ResultAppliedUnchecked, msgUnchecked)
 		return
 	}
 	after := backup.ParseMCu(lines)
@@ -570,8 +567,8 @@ func (d *Daemon) checkMCu(ctx context.Context, a *applyRun, img []byte) {
 		for _, f := range findings {
 			d.applyStep(a, "MCu: "+f)
 		}
-		d.applyUpdate(a, func(x *Apply) { x.Findings = findings })
-		d.applyEnd(a, ApplyClosed, ResultAppliedFinding, msgFinding)
+		_ = d.updateEntry(a.e, func(x *Apply) { x.Findings = findings })
+		d.endEntry(a.e, ApplyClosed, ResultAppliedFinding, msgFinding)
 		return
 	}
 	var shown []string
@@ -585,7 +582,7 @@ func (d *Daemon) checkMCu(ctx context.Context, a *applyRun, img []byte) {
 	} else {
 		d.applyStep(a, "MCu: "+strings.Join(shown, ", ")+"; nothing else changed")
 	}
-	d.applyEnd(a, ApplyClosed, ResultApplied, msgApplied)
+	d.endEntry(a.e, ApplyClosed, ResultApplied, msgApplied)
 }
 
 // mcuFindings compares the MCu after the transfer with the plan's. Every
@@ -650,10 +647,10 @@ func mcuShows(m *backup.MCu, path string) string {
 }
 
 // applyStep appends a step to the record; a failed write does not stop
-// the run (see applyUpdate).
+// the run (see updateEntry).
 func (d *Daemon) applyStep(a *applyRun, text string) {
 	slog.Info("apply", "id", a.e.ID, "step", text)
-	d.applyUpdate(a, func(x *Apply) {
+	_ = d.updateEntry(a.e, func(x *Apply) {
 		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: text})
 	})
 }
@@ -662,28 +659,17 @@ func (d *Daemon) applyStep(a *applyRun, text string) {
 // longer holds: bytes may have reached the bootloader.
 func (d *Daemon) stepClearing(a *applyRun, text string) {
 	slog.Info("apply", "id", a.e.ID, "step", text)
-	d.applyUpdate(a, func(x *Apply) {
+	_ = d.updateEntry(a.e, func(x *Apply) {
 		x.Advice = ""
 		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: text})
 	})
 }
 
-// applyEnd ends the record in state with result and message; the
-// message is its last step.
-func (d *Daemon) applyEnd(a *applyRun, state ApplyState, result, message string) {
-	d.endEntry(a.e, state, result, message)
-}
-
-// notSent ends a run that sent nothing to the bootloader; why says why.
-// A first apply closes "not applied". A retry or rollback started from
-// an open apply, whose machine may hold a partly written image: it goes
-// back to open, with its id and its earlier advice.
-func (d *Daemon) notSent(a *applyRun, why string) {
-	d.notSentEntry(a.e, why)
-}
-
-// notSentEntry is notSent on e.
-func (d *Daemon) notSentEntry(e *applyEntry, why string) {
+// notSent ends a run of e that sent nothing to the bootloader; why says
+// why. A first apply closes "not applied". A retry or rollback started
+// from an open apply, whose machine may hold a partly written image: it
+// goes back to open, with its id and its earlier advice.
+func (d *Daemon) notSent(e *applyEntry, why string) {
 	d.ap.mu.Lock()
 	action := e.Action
 	d.ap.mu.Unlock()
@@ -695,7 +681,8 @@ func (d *Daemon) notSentEntry(e *applyEntry, why string) {
 	d.endEntry(e, ApplyOpen, reason, reason)
 }
 
-// endEntry is applyEnd on e.
+// endEntry ends the record e in state with result and message; the
+// message is its last step.
 func (d *Daemon) endEntry(e *applyEntry, state ApplyState, result, message string) {
 	slog.Info("apply ended", "id", e.ID, "state", state, "result", result, "message", message)
 	_ = d.updateEntry(e, func(x *Apply) {
@@ -714,18 +701,14 @@ func (d *Daemon) endEntry(e *applyEntry, state ApplyState, result, message strin
 // failed.
 const msgUnsaved = "the record could not be saved"
 
-// applyUpdate changes a copy of the record with fn, stores the copy and
-// only then makes it the record and shows it: what Apply() and the
+// updateEntry changes a copy of the record e with fn, stores the copy
+// and only then makes it the record and shows it: what Apply() and the
 // status show is never ahead of a write that worked. A failed write is
 // tried once more; if it fails again it is logged, the message says
 // msgUnsaved (in the record and Status.Apply), and the run goes on. Only
 // the run's goroutine changes a running record; an open one changes on
-// the worker only.
-func (d *Daemon) applyUpdate(a *applyRun, fn func(*Apply)) { _ = d.updateEntry(a.e, fn) }
-
-// updateEntry is applyUpdate on e; the error is the write's, nil once
-// it was stored. A change into closed counts the result in
-// medewi_applies_total.
+// the worker only. The error is the write's, nil once it was stored. A
+// change into closed counts the result in medewi_applies_total.
 func (d *Daemon) updateEntry(e *applyEntry, fn func(*Apply)) error {
 	return d.changeEntry(e, fn, false)
 }
