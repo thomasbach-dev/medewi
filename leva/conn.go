@@ -49,6 +49,7 @@ type config struct {
 	idleGap   time.Duration
 	firstLine time.Duration
 	reportBuf int
+	newTimer  func(time.Duration) Timer
 }
 
 // Option configures a Conn.
@@ -58,15 +59,26 @@ type Option func(*config)
 // considers the response complete (default 300 ms).
 func WithIdleGap(d time.Duration) Option { return func(c *config) { c.idleGap = d } }
 
-// WithFirstLineTimeout sets how long Command waits for the first output line
-// of a reply before giving up with an empty result (default 2 s). It should be
-// well above the idle gap, since the machine can be slow to start answering.
-func WithFirstLineTimeout(d time.Duration) Option {
-	return func(c *config) { c.firstLine = d }
-}
-
 // WithReportBuffer sets the capacity of the reports channel (default 256).
 func WithReportBuffer(n int) Option { return func(c *config) { c.reportBuf = n } }
+
+// Timer is what a Conn needs of a time.Timer.
+type Timer interface {
+	C() <-chan time.Time
+	Reset(d time.Duration)
+	Stop()
+}
+
+// WithTimers makes the Conn start its timers with newTimer in place of
+// time.NewTimer: the waits of Command for a reply's lines, the drain
+// after an aborted command, WaitQuiet, and the settle time of WaitReady.
+// It is for tests that run these waits on a fake clock; see package
+// levatest. Context deadlines stay on the real clock.
+func WithTimers[T Timer](newTimer func(time.Duration) T) Option {
+	return func(c *config) {
+		c.newTimer = func(d time.Duration) Timer { return newTimer(d) }
+	}
+}
 
 // Conn owns one connection to a leva! controller. A single reader goroutine
 // strips the trailing CR+LF from every line (project ruling R2) and
@@ -88,13 +100,11 @@ type Conn struct {
 	// Both guarded by cmdSem.
 	quiet    bool
 	quietGap time.Duration
-	// newTimer starts the timers of the waits for a reply's lines and for
-	// quiet; tests replace it before the first command.
-	newTimer func(time.Duration) timer
 	wmu      sync.Mutex // serialises writes to nc
 
 	mu        sync.Mutex // guards everything below
 	id        string
+	banner    chan struct{} // closed, and replaced, at each banner
 	err       error
 	closed    bool
 	reporting bool
@@ -149,7 +159,10 @@ func Dial(ctx context.Context, addr string, opts ...Option) (*Conn, error) {
 // The Conn takes ownership of nc; Close closes it. NewConn performs no port
 // check; use Dial for real machines.
 func NewConn(nc net.Conn, opts ...Option) *Conn {
-	cfg := config{idleGap: defaultIdleGap, firstLine: defaultFirstLine, reportBuf: defaultReportBuf}
+	cfg := config{
+		idleGap: defaultIdleGap, firstLine: defaultFirstLine, reportBuf: defaultReportBuf,
+		newTimer: newRealTimer,
+	}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -164,7 +177,7 @@ func NewConn(nc net.Conn, opts ...Option) *Conn {
 		displayFrames: make(chan []byte, cfg.reportBuf),
 		notices:       make(chan []byte, noticeBuf),
 		done:          make(chan struct{}),
-		newTimer:      newRealTimer,
+		banner:        make(chan struct{}),
 		cmdSem:        make(chan struct{}, 1),
 	}
 	go c.readLoop()
@@ -217,29 +230,48 @@ func (c *Conn) Fragments() uint64 { return c.fragments.Load() }
 // a reliable readiness signal. It returns ctx.Err() when ctx is done first,
 // or the connection error if the connection dies.
 func WaitReady(ctx context.Context, c *Conn, settle time.Duration) error {
-	tick := time.NewTicker(25 * time.Millisecond)
-	defer tick.Stop()
-	var seen time.Time
+	var (
+		settleTimer Timer
+		settled     <-chan time.Time // nil until the first banner was observed
+	)
+	defer func() {
+		if settleTimer != nil {
+			settleTimer.Stop()
+		}
+	}()
+	done := c.done
 	for {
+		// The channel before the count: a banner counted after this
+		// closes it.
+		c.mu.Lock()
+		banner := c.banner
+		c.mu.Unlock()
 		n := c.Banners()
 		if n >= 2 {
 			return nil
 		}
-		if n >= 1 {
-			if seen.IsZero() {
-				seen = time.Now()
-			}
-			if time.Since(seen) >= settle {
+		if n >= 1 && settled == nil {
+			if settle <= 0 {
 				return nil
 			}
-		}
-		if err := c.Err(); err != nil {
-			return err
+			settleTimer = c.cfg.newTimer(settle)
+			settled = settleTimer.C()
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-tick.C:
+		case <-settled:
+			return nil
+		case <-banner:
+		case <-done:
+			// The reader has finished: the count is final.
+			if c.Banners() >= 2 {
+				return nil
+			}
+			if err := c.Err(); err != nil {
+				return err
+			}
+			done = nil // closed by Close: ctx or the settle time end the wait
 		}
 	}
 }
@@ -334,7 +366,7 @@ func (c *Conn) send(ctx context.Context, line string) error {
 
 // Command sends cmd and returns the command-output lines (CR+LF stripped;
 // no reports, no banners). Collection is two-phase: first Command waits up to
-// the first-line timeout (WithFirstLineTimeout, default 2 s) for the first
+// the first-line timeout (2 s) for the first
 // output line; once one has arrived it collects further lines until no new
 // line has arrived for the idle gap. If no line arrives within the first-line
 // timeout, Command returns an empty slice and a nil error, so a command that
@@ -521,16 +553,9 @@ func (c *Conn) connErr() error {
 
 var errConnDone = errors.New("leva: reader finished")
 
-// timer is what waitIdle needs of a time.Timer.
-type timer interface {
-	C() <-chan time.Time
-	Reset(d time.Duration)
-	Stop()
-}
-
 type realTimer struct{ t *time.Timer }
 
-func newRealTimer(d time.Duration) timer { return realTimer{time.NewTimer(d)} }
+func newRealTimer(d time.Duration) Timer { return realTimer{time.NewTimer(d)} }
 
 func (r realTimer) C() <-chan time.Time { return r.t.C }
 
@@ -542,7 +567,7 @@ func (r realTimer) Stop() { r.t.Stop() }
 // is done (ctx.Err()) or the reader exited (errConnDone). The wait for the
 // first notification is bounded by first instead of gap.
 func (c *Conn) waitIdle(ctx context.Context, notify <-chan struct{}, first, gap time.Duration) error {
-	timer := c.newTimer(first)
+	timer := c.cfg.newTimer(first)
 	defer timer.Stop()
 	for {
 		select {
@@ -740,8 +765,10 @@ func (c *Conn) route(line []byte) {
 	case bytes.HasPrefix(line, []byte("$id:")):
 		c.mu.Lock()
 		c.id = string(line)
-		c.mu.Unlock()
 		c.banners.Add(1)
+		close(c.banner) // wakes WaitReady
+		c.banner = make(chan struct{})
+		c.mu.Unlock()
 	case bytes.HasPrefix(line, []byte("<")):
 		c.frames.Add(1)
 		c.stream.Add(1)

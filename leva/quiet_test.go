@@ -6,69 +6,27 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/thomasbach-dev/medewi/leva/levatest"
 )
 
-// These tests run the Conn's waits on fake timers: a test sees each
-// timer the Conn starts or resets, with its duration, and fires it by
+// These tests run the Conn's waits on fake timers (levatest): a test sees
+// each timer the Conn starts or resets, with its duration, and fires it by
 // hand. No test here waits on the real clock for an outcome.
 
-// fakeTimer is a timer that fires only when the test says so.
-type fakeTimer struct {
-	c  chan time.Time
-	ev chan<- timerEvent
-}
-
-// timerEvent is a timer started (reset false) or reset, with its duration.
-type timerEvent struct {
-	t     *fakeTimer
-	d     time.Duration
-	reset bool
-}
-
-func (f *fakeTimer) C() <-chan time.Time { return f.c }
-
-func (f *fakeTimer) Reset(d time.Duration) {
-	select { // like time.Timer since Go 1.23: no stale tick after Reset
-	case <-f.c:
-	default:
-	}
-	f.ev <- timerEvent{t: f, d: d, reset: true}
-}
-
-func (f *fakeTimer) Stop() {}
-
-// fire makes the timer's channel ready.
-func (f *fakeTimer) fire() { f.c <- time.Time{} }
-
-// fakeTimers installs fake timers on c and returns their events.
-func fakeTimers(c *Conn) <-chan timerEvent {
-	ev := make(chan timerEvent, 64)
-	c.newTimer = func(d time.Duration) timer {
-		t := &fakeTimer{c: make(chan time.Time, 1), ev: ev}
-		ev <- timerEvent{t: t, d: d}
-		return t
-	}
-	return ev
-}
-
-// next returns the next timer event; it fails the test after a long
-// limit, which only a broken Conn reaches.
-func next(t *testing.T, ev <-chan timerEvent) timerEvent {
+// newFakePair is newPair with the Conn's timers faked.
+func newFakePair(t *testing.T) (*Conn, *fakeServer, *levatest.Timers) {
 	t.Helper()
-	select {
-	case e := <-ev:
-		return e
-	case <-time.After(5 * time.Second):
-		t.Fatal("no timer event")
-		return timerEvent{}
-	}
+	ev := levatest.NewTimers()
+	c, s := newPair(t, WithTimers(ev.New))
+	return c, s, ev
 }
 
 // expect fails unless e is a start (reset false) or reset of duration d.
-func expect(t *testing.T, e timerEvent, reset bool, d time.Duration) {
+func expect(t *testing.T, e levatest.Event, reset bool, d time.Duration) {
 	t.Helper()
-	if e.reset != reset || e.d != d {
-		t.Fatalf("timer event: reset %v, %v; want reset %v, %v", e.reset, e.d, reset, d)
+	if e.Reset != reset || e.D != d {
+		t.Fatalf("timer event: reset %v, %v; want reset %v, %v", e.Reset, e.D, reset, d)
 	}
 }
 
@@ -79,7 +37,7 @@ const (
 
 // cancelMidDump runs a dump that the caller gives up after its first
 // line, and returns the timer events. The machine goes on with the dump.
-func cancelMidDump(t *testing.T, c *Conn, s *fakeServer, ev <-chan timerEvent) {
+func cancelMidDump(t *testing.T, c *Conn, s *fakeServer, ev *levatest.Timers) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -90,9 +48,9 @@ func cancelMidDump(t *testing.T, c *Conn, s *fakeServer, ev <-chan timerEvent) {
 	if got := s.readLine(t); got != "MCu\r\n" {
 		t.Fatalf("server got %q", got)
 	}
-	expect(t, next(t, ev), false, dumpFirst)
+	expect(t, ev.Next(t), false, dumpFirst)
 	s.write(t, "| PID 1...\r\n")
-	expect(t, next(t, ev), true, dumpGap)
+	expect(t, ev.Next(t), true, dumpGap)
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
@@ -103,8 +61,7 @@ func cancelMidDump(t *testing.T, c *Conn, s *fakeServer, ev <-chan timerEvent) {
 // was quiet for the dump's own idle gap, not the shorter default one: a
 // command sent into a running dump restarted the controller once.
 func TestCancelledDumpDrainsWithItsGap(t *testing.T) {
-	c, s := newPair(t) // the default gap is testGap
-	ev := fakeTimers(c)
+	c, s, ev := newFakePair(t) // the default gap is testGap
 	cancelMidDump(t, c, s, ev)
 
 	type result struct {
@@ -116,24 +73,24 @@ func TestCancelledDumpDrainsWithItsGap(t *testing.T) {
 		l, err := c.Command(context.Background(), "MCh")
 		done <- result{l, err}
 	}()
-	drain := next(t, ev)
+	drain := ev.Next(t)
 	expect(t, drain, false, dumpGap)
 	s.write(t, "| | Kc      9.9\r\n") // the dump goes on
-	expect(t, next(t, ev), true, dumpGap)
+	expect(t, ev.Next(t), true, dumpGap)
 	select {
 	case r := <-done:
 		t.Fatalf("Command returned during the drain: %v, %v", r.lines, r.err)
 	default:
 	}
-	drain.t.fire() // the line was quiet for the dump's gap
+	drain.Timer.Fire() // the line was quiet for the dump's gap
 	if got := s.readLine(t); got != "MCh\r\n" {
 		t.Fatalf("server got %q", got)
 	}
-	reply := next(t, ev)
+	reply := ev.Next(t)
 	expect(t, reply, false, defaultFirstLine)
 	s.write(t, "fresh\r\n")
-	expect(t, next(t, ev), true, testGap)
-	reply.t.fire()
+	expect(t, ev.Next(t), true, testGap)
+	reply.Timer.Fire()
 	r := <-done
 	if r.err != nil || !reflect.DeepEqual(r.lines, []string{"fresh"}) {
 		t.Errorf("got %q, %v; want [fresh]", r.lines, r.err)
@@ -143,19 +100,18 @@ func TestCancelledDumpDrainsWithItsGap(t *testing.T) {
 // The stream controls wait for the same drain: "MC " after a dump the
 // caller gave up goes out only once the line was quiet.
 func TestStopReportsDrainsAfterCancelledDump(t *testing.T) {
-	c, s := newPair(t)
-	ev := fakeTimers(c)
+	c, s, ev := newFakePair(t)
 	cancelMidDump(t, c, s, ev)
 	done := make(chan error, 1)
 	go func() { done <- c.StopReports(context.Background()) }()
-	drain := next(t, ev)
+	drain := ev.Next(t)
 	expect(t, drain, false, dumpGap)
 	select {
 	case err := <-done:
 		t.Fatalf("StopReports returned during the drain: %v", err)
 	default:
 	}
-	drain.t.fire()
+	drain.Timer.Fire()
 	if got := s.readLine(t); got != "MC \r\n" {
 		t.Fatalf("server got %q", got)
 	}
@@ -167,27 +123,26 @@ func TestStopReportsDrainsAfterCancelledDump(t *testing.T) {
 	if got := s.readLine(t); got != "MCh\r\n" {
 		t.Fatalf("server got %q", got)
 	}
-	expect(t, next(t, ev), false, defaultFirstLine)
+	expect(t, ev.Next(t), false, defaultFirstLine)
 }
 
 // A stream control that gives up while it waits for the drain sends
 // nothing, and the drain stays owed.
 func TestStopReportsGivesUpInDrain(t *testing.T) {
-	c, s := newPair(t)
-	ev := fakeTimers(c)
+	c, s, ev := newFakePair(t)
 	cancelMidDump(t, c, s, ev)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- c.StopReports(ctx) }()
-	expect(t, next(t, ev), false, dumpGap)
+	expect(t, ev.Next(t), false, dumpGap)
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 	go func() { _, _ = c.Command(context.Background(), "MCh") }()
-	drain := next(t, ev)
+	drain := ev.Next(t)
 	expect(t, drain, false, dumpGap)
-	drain.t.fire()
+	drain.Timer.Fire()
 	if got := s.readLine(t); got != "MCh\r\n" {
 		t.Fatalf("server got %q, want MCh (no MC  before it)", got)
 	}
@@ -196,20 +151,19 @@ func TestStopReportsGivesUpInDrain(t *testing.T) {
 // WaitQuiet returns once no command output came for the gap; output that
 // arrives meanwhile restarts the wait and is not part of the next reply.
 func TestWaitQuiet(t *testing.T) {
-	c, s := newPair(t)
-	ev := fakeTimers(c)
+	c, s, ev := newFakePair(t)
 	done := make(chan error, 1)
 	go func() { done <- c.WaitQuiet(context.Background(), dumpGap) }()
-	quiet := next(t, ev)
+	quiet := ev.Next(t)
 	expect(t, quiet, false, dumpGap)
 	s.write(t, "late dump line\r\n")
-	expect(t, next(t, ev), true, dumpGap)
+	expect(t, ev.Next(t), true, dumpGap)
 	select {
 	case err := <-done:
 		t.Fatalf("WaitQuiet returned early: %v", err)
 	default:
 	}
-	quiet.t.fire()
+	quiet.Timer.Fire()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -225,11 +179,11 @@ func TestWaitQuiet(t *testing.T) {
 	if l := s.readLine(t); l != "MCh\r\n" {
 		t.Fatalf("server got %q", l)
 	}
-	reply := next(t, ev)
+	reply := ev.Next(t)
 	expect(t, reply, false, defaultFirstLine)
 	s.write(t, "fresh\r\n")
-	expect(t, next(t, ev), true, testGap)
-	reply.t.fire()
+	expect(t, ev.Next(t), true, testGap)
+	reply.Timer.Fire()
 	if r := <-got; r.err != nil || !reflect.DeepEqual(r.lines, []string{"fresh"}) {
 		t.Errorf("got %q, %v; want [fresh]", r.lines, r.err)
 	}
@@ -237,18 +191,17 @@ func TestWaitQuiet(t *testing.T) {
 
 // WaitQuiet gives up with ctx, and with a dead connection.
 func TestWaitQuietEnds(t *testing.T) {
-	c, s := newPair(t)
-	ev := fakeTimers(c)
+	c, s, ev := newFakePair(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- c.WaitQuiet(ctx, dumpGap) }()
-	expect(t, next(t, ev), false, dumpGap)
+	expect(t, ev.Next(t), false, dumpGap)
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 	go func() { done <- c.WaitQuiet(context.Background(), dumpGap) }()
-	expect(t, next(t, ev), false, dumpGap)
+	expect(t, ev.Next(t), false, dumpGap)
 	_ = s.nc.Close()
 	if err := <-done; err == nil {
 		t.Error("WaitQuiet on a dead connection returned nil")

@@ -31,6 +31,8 @@ const readySettle = 1500 * time.Millisecond
 var (
 	// retryPause is the pause between two tries of the read-back.
 	retryPause = 2 * time.Second
+	// dumpIdleGap ends the MCm reply of the read-back (shrunk in tests).
+	dumpIdleGap = leva.DumpIdleGap
 	// senderLimits are the XMODEM sender's limits; zero fields get the
 	// bootloader client's defaults. Tests shorten them.
 	senderLimits xmodem.Sender
@@ -174,7 +176,7 @@ func (r *readBacker) try(ctx context.Context) ([]byte, error) {
 		r.ready = true
 		_, _ = fmt.Fprintln(r.e.stdout, "firmware is back, reading MCm")
 	}
-	lines, err := conn.CommandOpts(ctx, "MCm", leva.DumpFirstLine, leva.DumpIdleGap)
+	lines, err := conn.CommandOpts(ctx, "MCm", leva.DumpFirstLine, dumpIdleGap)
 	if err != nil {
 		return nil, fmt.Errorf("MCm: %w", err)
 	}

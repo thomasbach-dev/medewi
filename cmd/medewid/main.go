@@ -68,6 +68,10 @@ const (
 // variable so tests can point it somewhere unusable.
 var rawDefault = "/var/lib/medewid/raw"
 
+// settle is the daemon's settle time after the machine's banner; zero
+// means the daemon's default. Tests shorten it.
+var settle time.Duration
+
 func main() {
 	// SIGHUP too: a closed terminal must still stop the stream with "MC ".
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -302,6 +306,7 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 	d := daemon.New(daemon.Config{
 		Addr:           *machine,
 		BootloaderAddr: blAddr,
+		Settle:         settle,
 		Spec:           spec,
 		SpecName:       specName,
 		Store:          st,

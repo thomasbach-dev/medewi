@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/leva"
@@ -96,7 +98,10 @@ func TestRecordsShotEndToEnd(t *testing.T) {
 	cfg.Once = true
 	s := startSim(t, cfg)
 	st := openStore(t)
-	d, _ := runDaemon(t, daemonConfig(s.Addr().String(), st))
+	dcfg := daemonConfig(s.Addr().String(), st)
+	reg := prometheus.NewRegistry()
+	dcfg.Registry = reg
+	d, _ := runDaemon(t, dcfg)
 	waitSentinel(t, d)
 
 	bs := brews(t, st)
@@ -120,6 +125,18 @@ func TestRecordsShotEndToEnd(t *testing.T) {
 	status := d.Status()
 	if status.BrewOpen || status.LastBrew == nil || status.LastBrew.ID != b.ID {
 		t.Errorf("status = %+v, want closed brew and LastBrew %d", status, b.ID)
+	}
+	// The session's metrics; the shot is stored before the sentinel.
+	if val(t, reg, "medewi_machine_connected") != 1 || val(t, reg, "medewi_spec_mismatch") != 0 ||
+		val(t, reg, "medewi_reconnects_total") != 0 || val(t, reg, "medewi_fragments_total") != 0 ||
+		val(t, reg, "medewi_machine_ready") != 0 {
+		t.Error("connected/mismatch/reconnects wrong")
+	}
+	if got := val(t, reg, "medewi_shots_total"); got != 1 {
+		t.Errorf("shots = %v, want 1", got)
+	}
+	if got, want := val(t, reg, "medewi_report_lines_total"), float64(len(shotLines(9))); got != want {
+		t.Errorf("report lines = %v, want %v", got, want)
 	}
 	assertOnlyAllowed(t, s)
 }
@@ -147,14 +164,10 @@ func TestMissingFieldWarns(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	cfg := simConfig(shotLines(9))
-	cfg.Once = true
-	s := startSim(t, cfg)
 	st := openStore(t)
-	dcfg := daemonConfig(s.Addr().String(), st)
+	dcfg := daemonConfig("127.0.0.1:1", st)
 	dcfg.Spec = specWithout("Pressure SP")
-	d, _ := runDaemon(t, dcfg)
-	waitSentinel(t, d)
+	feedLines(fedDaemon(t, dcfg), shotLines(9))
 
 	bs := brews(t, st)
 	if len(bs) != 1 || bs[0].Kind != string(brew.Flush) {
@@ -303,10 +316,12 @@ func TestPumpRunningAtConnectNotRecorded(t *testing.T) {
 	lines := repeat(12, line('*', "PID", 93, 93, 5, 5, 120, 50))
 	lines = append(lines, repeat(20, line('-', "PID", 93, 93, 1, -1, 0, 51))...)
 	lines = append(lines, shotLines(9)...)
-	s := startSim(t, simConfig(lines))
 	st := openStore(t)
-	d, _ := runDaemon(t, daemonConfig(s.Addr().String(), st))
-	waitFor(t, "a brew closed", func() bool { return d.Status().LastBrew != nil })
+	d := fedDaemon(t, daemonConfig("127.0.0.1:1", st))
+	feedLines(d, lines)
+	if d.Status().LastBrew == nil {
+		t.Fatal("no brew closed")
+	}
 	bs := brews(t, st)
 	if len(bs) != 1 {
 		t.Fatalf("brews = %+v, want only the shot after the wait", bs)

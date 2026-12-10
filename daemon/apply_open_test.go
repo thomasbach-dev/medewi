@@ -28,37 +28,40 @@ import (
 // start. applySim checks at the end of each that no forbidden bootloader
 // key arrived and that the tripwire saw nothing.
 
-// openEnv is a daemon with an open apply: the transfer of setGain was
-// cut at block 5.
+// openEnv is a daemon with an open apply of setGain, as a transfer cut
+// at block 5 leaves it.
 type openEnv struct {
 	applyEnv
-	s   *sim.Server
-	id  string
-	cut *atomic.Bool // while set, the sim answers block 5 with NAK
+	s  *sim.Server
+	id string
 }
 
-// openApply makes an apply open by a cut transfer (block 5 NAKed while
-// cut is set, the sender retries twice) and waits until the daemon
-// reports again. cfg may set Switch and the like; its XmodemFault is
-// replaced.
-func openApply(t *testing.T, cfg sim.Config) openEnv {
+// openApply starts a daemon on a store that holds an open apply
+// (storeRecord: the transfer was cut after block 4) and waits until it
+// reports. Nothing went to the bootloader, and the sim holds the
+// fixture's image. The cut itself is TestApplyOutcomes' "cut transfer".
+// cfg may set Switch, XmodemFault and the like.
+func openApply(t *testing.T, cfg sim.Config, tune ...func(*tuning)) openEnv {
 	t.Helper()
-	cut := &atomic.Bool{}
-	cut.Store(true)
-	cfg.XmodemFault = func(block, _ int) xmodem.Fault {
-		if cut.Load() && block == 5 {
-			return xmodem.FaultNAK
-		}
-		return xmodem.FaultNone
-	}
 	s := applySim(t, cfg)
-	e := startApply(t, s, nil, func(k *tuning) { k.restoreOpts.Sender = xmodem.Sender{Retries: 2} })
-	a := confirmed(t, e.d, setGain)
-	if a.State != ApplyOpen || !strings.Contains(a.Result, "partly written") {
-		t.Fatalf("the apply is %q, %q; want open by a cut", a.State, a.Result)
+	st := openStore(t)
+	want := storeRecord(t, st, ApplyOpen, "apply", stepEntering, "partly written: the transfer was cut after block 4 of 91")
+	gate := make(chan struct{})
+	close(gate)
+	e := startWith(t, s, st, nil, gate, tune...)
+	waitFor(t, "reports", func() bool { st := e.d.Status(); return st.Reporting && st.SpecOK })
+	if a, ok := e.d.Apply(); !ok || a.State != ApplyOpen || a.ID != want.ID || !strings.Contains(a.Result, "partly written") {
+		t.Fatalf("the apply is %q, %q, %q, %v; want open by a cut", a.State, a.ID, a.Result, ok)
 	}
-	waitFor(t, "reports after the cut", func() bool { st := e.d.Status(); return st.Reporting && st.SpecOK })
-	return openEnv{applyEnv: e, s: s, id: a.ID, cut: cut}
+	return openEnv{applyEnv: e, s: s, id: want.ID}
+}
+
+// cutBlock5 is a sim.Config.XmodemFault that answers block 5 with NAK.
+func cutBlock5(block, _ int) xmodem.Fault {
+	if block == 5 {
+		return xmodem.FaultNAK
+	}
+	return xmodem.FaultNone
 }
 
 // bootConns fails unless the sim's bootloader port took want connections.
@@ -107,13 +110,12 @@ func TestOpenRefuses(t *testing.T) {
 	if c := count(o.s.Received(), "MCe"); c != 0 {
 		t.Errorf("MCe sent %d times", c)
 	}
-	bootConns(t, o.s, 1)
+	bootConns(t, o.s, 0)
 }
 
 func TestRetryGood(t *testing.T) {
 	t.Parallel()
 	o := openApply(t, sim.Config{})
-	o.cut.Store(false)
 	if err := o.d.RetryApply(reqCtx(t), o.id); err != nil {
 		t.Fatalf("RetryApply: %v", err)
 	}
@@ -129,13 +131,13 @@ func TestRetryGood(t *testing.T) {
 	if rec.State != "closed" {
 		t.Errorf("stored state %q", rec.State)
 	}
-	bootConns(t, o.s, 2)
+	bootConns(t, o.s, 1)
 }
 
 func TestRollbackGood(t *testing.T) {
 	t.Parallel()
 	o := openApply(t, sim.Config{})
-	o.cut.Store(false)
+	o.s.SetImage(gain30()) // the rollback has something to write
 	mcu0, _ := dumpsSent(o.s)
 	if err := o.d.RollbackApply(reqCtx(t), o.id); err != nil {
 		t.Fatalf("RollbackApply: %v", err)
@@ -150,7 +152,7 @@ func TestRollbackGood(t *testing.T) {
 	if mcu, _ := dumpsSent(o.s); mcu != mcu0 {
 		t.Errorf("MCu sent %d times during the rollback, want 0", mcu-mcu0)
 	}
-	bootConns(t, o.s, 2)
+	bootConns(t, o.s, 1)
 }
 
 func TestRetryFailsStaysOpen(t *testing.T) {
@@ -158,7 +160,9 @@ func TestRetryFailsStaysOpen(t *testing.T) {
 	for _, rollback := range []bool{false, true} {
 		t.Run(map[bool]string{false: "retry", true: "rollback"}[rollback], func(t *testing.T) {
 			t.Parallel()
-			o := openApply(t, sim.Config{})
+			// The transfer of the retry or rollback is cut at block 5.
+			o := openApply(t, sim.Config{XmodemFault: cutBlock5},
+				func(k *tuning) { k.restoreOpts.Sender = xmodem.Sender{Retries: 2} })
 			call := o.d.RetryApply
 			if rollback {
 				call = o.d.RollbackApply
@@ -171,7 +175,7 @@ func TestRetryFailsStaysOpen(t *testing.T) {
 				t.Errorf("state %q, id %q, result %q", got.State, got.ID, got.Result)
 			}
 			stillOpen(t, o.applyEnv, o.id)
-			bootConns(t, o.s, 2)
+			bootConns(t, o.s, 1)
 		})
 	}
 }
@@ -179,7 +183,6 @@ func TestRetryFailsStaysOpen(t *testing.T) {
 func TestRetryWrongID(t *testing.T) {
 	t.Parallel()
 	o := openApply(t, sim.Config{})
-	o.cut.Store(false)
 	if err := o.d.RetryApply(reqCtx(t), "zzzzzz"); !errors.Is(err, ErrNoPlan) {
 		t.Errorf("RetryApply: %v, want ErrNoPlan", err)
 	}
@@ -187,7 +190,7 @@ func TestRetryWrongID(t *testing.T) {
 		t.Errorf("RollbackApply: %v, want ErrNoPlan", err)
 	}
 	stillOpen(t, o.applyEnv, o.id)
-	bootConns(t, o.s, 1)
+	bootConns(t, o.s, 0)
 }
 
 func TestRetryNotOpen(t *testing.T) {
@@ -267,7 +270,6 @@ func TestRetryRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			o := openApply(t, tc.cfg)
-			o.cut.Store(false)
 			tc.prepare(t, o)
 			if err := o.d.RetryApply(reqCtx(t), o.id); !errors.Is(err, tc.wantErr) {
 				t.Errorf("RetryApply: %v, want %v", err, tc.wantErr)
@@ -276,7 +278,7 @@ func TestRetryRefusals(t *testing.T) {
 				t.Errorf("RollbackApply: %v, want %v", err, tc.wantErr)
 			}
 			stillOpen(t, o.applyEnv, o.id)
-			bootConns(t, o.s, 1)
+			bootConns(t, o.s, 0)
 		})
 	}
 }
@@ -332,7 +334,6 @@ func TestRetrySpecCheck(t *testing.T) {
 func TestApplyRetryRollbackRace(t *testing.T) {
 	t.Parallel()
 	o := openApply(t, sim.Config{})
-	o.cut.Store(false)
 	errs := make([]error, 2)
 	var wg sync.WaitGroup
 	wg.Go(func() { errs[0] = o.d.RetryApply(reqCtx(t), o.id) })
@@ -356,7 +357,7 @@ func TestApplyRetryRollbackRace(t *testing.T) {
 	if got.Result != ResultApplied && got.Result != ResultRolledBack {
 		t.Errorf("result %q", got.Result)
 	}
-	bootConns(t, o.s, 2)
+	bootConns(t, o.s, 1)
 }
 
 // neither is the fixture's image with three rows outside every entry
@@ -444,7 +445,7 @@ func TestCloseFindings(t *testing.T) {
 					t.Errorf("PlanApply after the close: %v", err)
 				}
 			}
-			bootConns(t, o.s, 1)
+			bootConns(t, o.s, 0)
 		})
 	}
 }
@@ -777,12 +778,7 @@ func TestStartOpen(t *testing.T) {
 
 func TestApplyMetrics(t *testing.T) {
 	t.Parallel()
-	s := applySim(t, sim.Config{XmodemFault: func(block, _ int) xmodem.Fault {
-		if block == 5 {
-			return xmodem.FaultNAK
-		}
-		return xmodem.FaultNone
-	}})
+	s := applySim(t, sim.Config{XmodemFault: cutBlock5})
 	reg := prometheus.NewRegistry()
 	e := startApply(t, s, func(c *Config) { c.Registry = reg }, func(k *tuning) {
 		k.restoreOpts.Sender = xmodem.Sender{Retries: 2}

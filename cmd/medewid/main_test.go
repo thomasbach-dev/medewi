@@ -54,6 +54,10 @@ func (s *syncBuf) String() string {
 	return s.b.String()
 }
 
+// The sim needs no settle time after its banner; the daemon's default
+// only costs every start 1.5 s.
+func init() { settle = 50 * time.Millisecond }
+
 func start(t *testing.T, args ...string) *running {
 	t.Helper()
 	r := &running{done: make(chan struct{}), exit: make(chan int, 1)}
@@ -66,7 +70,12 @@ func start(t *testing.T, args ...string) *running {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for listen address")
 	}
-	t.Cleanup(func() { r.shutdown() })
+	t.Cleanup(func() {
+		// A kept-alive client connection would make the HTTP drain wait
+		// out shutdownTimeout.
+		http.DefaultClient.CloseIdleConnections()
+		r.shutdown()
+	})
 	return r
 }
 

@@ -59,17 +59,14 @@ func storeRead(t *testing.T, st *store.Store, img []byte) store.MachineRead {
 	return r
 }
 
-// runLabelled runs a daemon with labelSpec on lines and waits for the
-// sentinel. It returns the one stored brew.
+// runLabelled feeds lines to a daemon with labelSpec (fedDaemon). It
+// returns the one stored brew.
 func runLabelled(t *testing.T, st *store.Store, lines [][]byte) store.Brew {
 	t.Helper()
-	cfg := simConfig(lines)
-	cfg.Once = true
-	s := startSim(t, cfg)
-	dcfg := daemonConfig(s.Addr().String(), st)
+	dcfg := daemonConfig("127.0.0.1:1", st)
 	dcfg.Spec = labelSpec()
-	d, _ := runDaemon(t, dcfg, func(tn *tuning) { tn.now = func() time.Time { return linkClock } })
-	waitSentinel(t, d)
+	d := fedDaemon(t, dcfg, func(tn *tuning) { tn.now = func() time.Time { return linkClock } })
+	feedLines(d, lines)
 	bs := brews(t, st)
 	if len(bs) != 1 || bs[0].EndedAt == nil {
 		t.Fatalf("brews = %+v, want one closed brew", bs)
@@ -147,15 +144,12 @@ func addRecipe(t *testing.T, st *store.Store) int64 {
 	return id
 }
 
-// runShot runs a daemon with the default config on lines and returns the
-// one stored brew.
+// runShot feeds lines to a daemon with the default config (fedDaemon)
+// and returns the one stored brew.
 func runShot(t *testing.T, st *store.Store, lines [][]byte) store.Brew {
 	t.Helper()
-	cfg := simConfig(lines)
-	cfg.Once = true
-	s := startSim(t, cfg)
-	d, _ := runDaemon(t, daemonConfig(s.Addr().String(), st), func(tn *tuning) { tn.now = func() time.Time { return linkClock } })
-	waitSentinel(t, d)
+	d := fedDaemon(t, daemonConfig("127.0.0.1:1", st), func(tn *tuning) { tn.now = func() time.Time { return linkClock } })
+	feedLines(d, lines)
 	bs := brews(t, st)
 	if len(bs) != 1 || bs[0].EndedAt == nil {
 		t.Fatalf("brews = %+v, want one closed brew", bs)
