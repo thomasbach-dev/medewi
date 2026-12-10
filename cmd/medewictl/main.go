@@ -18,6 +18,8 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/thomasbach-dev/medewi/internal/cli"
+
 	"github.com/thomasbach-dev/medewi/systime"
 )
 
@@ -191,7 +193,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		stdout:         stdout,
 		stderr:         stderr,
 		stdin:          os.Stdin,
-		stdoutTerminal: ok && isTerminal(f),
+		stdoutTerminal: ok && cli.IsTerminal(f),
 		tty: func() (io.ReadWriteCloser, error) {
 			return os.OpenFile("/dev/tty", os.O_RDWR, 0)
 		},
@@ -201,10 +203,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // isTerminal reports whether f is a character device, as a terminal is.
-func isTerminal(f *os.File) bool {
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
-}
 
 func runEnv(args []string, e env) int {
 	stdout, stderr := e.stdout, e.stderr

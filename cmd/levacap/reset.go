@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/thomasbach-dev/medewi/internal/cli"
 	"github.com/thomasbach-dev/medewi/leva"
 )
 
@@ -19,7 +20,7 @@ import (
 // devices: the protocol has no way to list clients.
 func runSessionReset(args []string, stdout, stderr io.Writer) int {
 	fs, addr := newFlagSet("session-reset", stderr)
-	if code, ok := parseFlags(fs, args, stderr); !ok {
+	if code, done := cli.Parse("levacap", fs, args, stderr); done {
 		return code
 	}
 	if *addr == "" {

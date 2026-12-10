@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -12,6 +11,8 @@ import (
 	"time"
 
 	"github.com/spf13/pflag"
+
+	"github.com/thomasbach-dev/medewi/internal/cli"
 
 	"github.com/thomasbach-dev/medewi/systime"
 )
@@ -113,18 +114,15 @@ type recordCmd struct {
 }
 
 func usageErr(e env, format string, a ...any) int {
-	_, _ = fmt.Fprintf(e.stderr, "medewictl: "+format+"\n", a...)
-	return 2
+	return cli.Fail(e.stderr, "medewictl", 2, format, a...)
 }
 
 // newAction starts a flag set for one action; line is its usage line.
 func newAction(cfg *config, e env, kind, action, line string) *recordCmd {
-	fs := pflag.NewFlagSet(kind+" "+action, pflag.ContinueOnError)
-	fs.SetOutput(e.stderr)
-	fs.Usage = func() {
+	fs := cli.NewFlagSet(kind+" "+action, e.stderr, func(fs *pflag.FlagSet) {
 		_, _ = fmt.Fprintf(e.stderr, "usage: medewictl %s\n", line)
 		fs.PrintDefaults()
-	}
+	})
 	cfg.register(fs)
 	return &recordCmd{cfg: cfg, e: e, fs: fs}
 }
@@ -132,11 +130,8 @@ func newAction(cfg *config, e env, kind, action, line string) *recordCmd {
 // parse reads the flags (anywhere among the positionals). done is true when
 // the caller returns code; wantArgs is the number of positional arguments.
 func (c *recordCmd) parse(args []string, wantArgs int) (code int, done bool) {
-	if err := c.fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return 0, true
-		}
-		return usageErr(c.e, "%v", err), true
+	if code, done := cli.Parse("medewictl", c.fs, args, c.e.stderr); done {
+		return code, true
 	}
 	c.args = c.fs.Args()
 	if len(c.args) != wantArgs {
