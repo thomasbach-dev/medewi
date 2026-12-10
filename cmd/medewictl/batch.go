@@ -4,26 +4,15 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/thomasbach-dev/medewi/apijson"
 )
 
 func init() {
 	recordCommands["batch"] = batchMain
 }
 
-type batchRec struct {
-	ID          int64      `json:"id"`
-	CoffeeID    int64      `json:"coffee_id"`
-	CoffeeName  string     `json:"coffee_name"`
-	OpenedOn    string     `json:"opened_on"`
-	GramsIn     *float64   `json:"grams_in"`
-	Basket      string     `json:"basket"`
-	DosesFrozen *int       `json:"doses_frozen"`
-	FrozenOn    *string    `json:"frozen_on"`
-	PortionedAt *time.Time `json:"portioned_at"`
-	Correction  int        `json:"correction"`
-	FinishedAt  *time.Time `json:"finished_at"`
-	DosesLeft   *int       `json:"doses_left"`
-}
+type batchRec apijson.Batch
 
 // batchBody is what PUT /api/batches/{id} takes: the whole record.
 type batchBody struct {

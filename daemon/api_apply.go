@@ -7,70 +7,29 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"time"
+
+	"github.com/thomasbach-dev/medewi/apijson"
 )
 
 // errNoApply answers GET /api/apply when there is neither plan nor record.
 var errNoApply = errors.New("no apply")
 
-// applyJSON is the apply as the API shows it. The lists are never null.
-type applyJSON struct {
-	ID       string       `json:"id"`
-	State    ApplyState   `json:"state"`
-	Action   string       `json:"action"`
-	Firmware string       `json:"firmware"`
-	Changes  []changeJSON `json:"changes"`
-	Power    PowerState   `json:"power"`
-	Blind    bool         `json:"blind"`
-	Expires  *time.Time   `json:"expires"` // null unless planned
-	Steps    []stepJSON   `json:"steps"`
-	Result   string       `json:"result"`
-	Message  string       `json:"message"`
-	Findings []string     `json:"findings"`
-	Advice   string       `json:"advice"`
-	// FirstOpen is the first reason the apply was open; a retry or
-	// rollback keeps it. "" while it never was open.
-	FirstOpen string `json:"first_open"`
-}
-
-type changeJSON struct {
-	Path       string `json:"path"`
-	Old        string `json:"old"`
-	New        string `json:"new"`
-	AlreadySet bool   `json:"already_set"`
-	// Word: the machine shows the setting as a word (old); new is the
-	// number stored.
-	Word bool `json:"word"`
-}
-
-type stepJSON struct {
-	At   time.Time `json:"at"`
-	Text string    `json:"text"`
-}
-
-// applyStatusJSON is the apply in the status: what the status page shows.
-type applyStatusJSON struct {
-	ID      string     `json:"id"`
-	State   ApplyState `json:"state"`
-	Message string     `json:"message"`
-}
-
-func toApplyJSON(a Apply) applyJSON {
-	out := applyJSON{
-		ID: a.ID, State: a.State, Action: a.Action, Firmware: a.Firmware,
-		Changes: make([]changeJSON, len(a.Changes)),
-		Power:   a.Power, Blind: a.Blind,
-		Steps:  make([]stepJSON, len(a.Steps)),
+func toApplyJSON(a Apply) apijson.Apply {
+	out := apijson.Apply{
+		ID: a.ID, State: string(a.State), Action: a.Action, Firmware: a.Firmware,
+		Changes: make([]apijson.Change, len(a.Changes)),
+		Power:   string(a.Power), Blind: a.Blind,
+		Steps:  make([]apijson.Step, len(a.Steps)),
 		Result: a.Result, Message: a.Message,
 		Findings:  append([]string{}, a.Findings...),
 		Advice:    a.Advice,
 		FirstOpen: a.FirstOpen,
 	}
 	for i, c := range a.Changes {
-		out.Changes[i] = changeJSON(c)
+		out.Changes[i] = apijson.Change(c)
 	}
 	for i, s := range a.Steps {
-		out.Steps[i] = stepJSON(s)
+		out.Steps[i] = apijson.Step(s)
 	}
 	if !a.Expires.IsZero() {
 		out.Expires = &a.Expires

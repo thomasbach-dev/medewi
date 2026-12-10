@@ -12,6 +12,8 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/thomasbach-dev/medewi/apijson"
+
 	"github.com/thomasbach-dev/medewi/internal/cli"
 
 	"github.com/thomasbach-dev/medewi/systime"
@@ -244,13 +246,7 @@ func join(sep string, parts ...string) string {
 
 // --- roasters ---
 
-type roasterRec struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Location string `json:"location"`
-	Website  string `json:"website"`
-	Notes    string `json:"notes"`
-}
+type roasterRec apijson.Roaster
 
 // roasterBody is what POST and PUT take: the record without its id.
 type roasterBody struct {
@@ -380,16 +376,7 @@ func anyChanged(fs *pflag.FlagSet, names ...string) bool {
 
 // --- coffees ---
 
-type coffeeRec struct {
-	ID            int64   `json:"id"`
-	Name          string  `json:"name"`
-	RoasterID     *int64  `json:"roaster_id"`
-	RoasterName   string  `json:"roaster_name"`
-	RoastedOn     *string `json:"roasted_on"`
-	FirstFrozenOn *string `json:"first_frozen_on"`
-	AgeAtFreezing *int    `json:"age_at_freezing_days"`
-	Notes         string  `json:"notes"`
-}
+type coffeeRec apijson.Coffee
 
 // coffeeBody is what POST and PUT take.
 type coffeeBody struct {
@@ -575,10 +562,7 @@ func coffeeSet(cfg *config, args []string, e env) int {
 
 // --- drinks ---
 
-type drinkRec struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-}
+type drinkRec apijson.Drink
 
 func (d drinkRec) line() string { return fmt.Sprintf("#%d  %s", d.ID, d.Name) }
 

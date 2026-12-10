@@ -3,8 +3,8 @@ package daemon
 import (
 	"errors"
 	"net/http"
-	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -28,26 +28,22 @@ const (
 	msgNoSuchCoffee     = "coffee_id: no such coffee"
 )
 
-type batchJSON struct {
-	ID          int64       `json:"id"`
-	CoffeeID    int64       `json:"coffee_id"`
-	CoffeeName  string      `json:"coffee_name"`
-	OpenedOn    store.Date  `json:"opened_on"`
-	GramsIn     *float64    `json:"grams_in"`
-	Basket      string      `json:"basket"`
-	DosesFrozen *int        `json:"doses_frozen"`
-	FrozenOn    *store.Date `json:"frozen_on"`
-	PortionedAt *time.Time  `json:"portioned_at"`
-	Correction  int         `json:"correction"`
-	FinishedAt  *time.Time  `json:"finished_at"`
-	DosesLeft   *int        `json:"doses_left"`
+func toBatchJSON(b store.Batch) apijson.Batch {
+	return apijson.Batch{
+		ID: b.ID, CoffeeID: b.CoffeeID, CoffeeName: b.CoffeeName, OpenedOn: string(b.OpenedOn),
+		GramsIn: b.GramsIn, Basket: b.Basket, DosesFrozen: b.DosesFrozen,
+		FrozenOn: dateString(b.FrozenOn), PortionedAt: b.PortionedAt, Correction: b.Correction,
+		FinishedAt: b.FinishedAt, DosesLeft: b.DosesLeft(),
+	}
 }
 
-func toBatchJSON(b store.Batch) batchJSON {
-	return batchJSON{
-		b.ID, b.CoffeeID, b.CoffeeName, b.OpenedOn, b.GramsIn, b.Basket, b.DosesFrozen,
-		b.FrozenOn, b.PortionedAt, b.Correction, b.FinishedAt, b.DosesLeft(),
+// dateString is a store date as the API sends it; nil stays nil.
+func dateString(d *store.Date) *string {
+	if d == nil {
+		return nil
 	}
+	s := string(*d)
+	return &s
 }
 
 // requiredDate parses a date that must be given.
@@ -95,7 +91,7 @@ func (a *api) listBatches(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "batch", "", err)
 		return
 	}
-	out := make([]batchJSON, 0, len(bs))
+	out := make([]apijson.Batch, 0, len(bs))
 	for _, b := range bs {
 		out = append(out, toBatchJSON(b))
 	}
@@ -263,7 +259,7 @@ func (a *api) finishBatch(w http.ResponseWriter, r *http.Request) {
 		Next    bool `json:"next"`
 	}
 	writeJSON(w, http.StatusOK, struct {
-		batchJSON
+		apijson.Batch
 		Cleared clearedJSON `json:"cleared"`
 	}{toBatchJSON(b), clearedJSON(cleared)})
 }

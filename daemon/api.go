@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -58,15 +59,6 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 
 type api struct{ d *Daemon }
 
-type pointJSON struct {
-	TMs      int64    `json:"t_ms"`
-	Temp     *float64 `json:"temp"`
-	Setpoint *float64 `json:"setpoint"`
-	Pressure *float64 `json:"pressure"`
-	Flow     *float64 `json:"flow"`
-	Heat     *float64 `json:"heat"`
-}
-
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -81,7 +73,7 @@ func writeErr(w http.ResponseWriter, code int, err error) {
 
 func (a *api) status(w http.ResponseWriter, r *http.Request) {
 	s := a.d.Status()
-	var last *brewJSON
+	var last *apijson.Brew
 	if s.LastBrew != nil {
 		// A store error must not hide the machine's state: the last brew
 		// is answered with what could be read.
@@ -91,36 +83,21 @@ func (a *api) status(w http.ResponseWriter, r *http.Request) {
 		}
 		last = &b
 	}
-	var display *displayJSON
+	var display *apijson.Display
 	if s.Display != nil {
-		display = &displayJSON{s.Display.Rows, s.Display.At}
+		display = &apijson.Display{Rows: s.Display.Rows, At: s.Display.At}
 	}
-	var ap *applyStatusJSON
+	var ap *apijson.ApplyStatus
 	if s.Apply != nil {
-		ap = &applyStatusJSON{s.Apply.ID, s.Apply.State, s.Apply.Message}
+		ap = &apijson.ApplyStatus{ID: s.Apply.ID, State: string(s.Apply.State), Message: s.Apply.Message}
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Connected     bool             `json:"connected"`
-		SpecOK        bool             `json:"spec_ok"`
-		Ready         bool             `json:"ready"`
-		MachineReady  bool             `json:"machine_ready"`
-		BrewOpen      bool             `json:"brew_open"`
-		Power         PowerState       `json:"power"`
-		Firmware      string           `json:"firmware"`
-		Temp          *float64         `json:"temp"`
-		Setpoint      *float64         `json:"setpoint"`
-		LastBrew      *brewJSON        `json:"last_brew"`
-		Display       *displayJSON     `json:"display"`
-		ReleasedUntil *time.Time       `json:"released_until"`
-		Apply         *applyStatusJSON `json:"apply"`
-		ReadStale     bool             `json:"machine_read_stale"`
-		StaleLabel    string           `json:"stale_label"`
-	}{s.Connected, s.SpecOK, s.Ready, s.MachineReady, s.BrewOpen, s.Power, s.Firmware, s.Temp, s.Setpoint, last, display, s.ReleasedUntil, ap, s.MachineReadStale, s.StaleLabel})
-}
-
-type displayJSON struct {
-	Rows [4]string `json:"rows"`
-	At   time.Time `json:"at"`
+	writeJSON(w, http.StatusOK, apijson.Status{
+		Connected: s.Connected, SpecOK: s.SpecOK, Ready: s.Ready, MachineReady: s.MachineReady,
+		BrewOpen: s.BrewOpen, Power: string(s.Power), Firmware: s.Firmware,
+		Temp: s.Temp, Setpoint: s.Setpoint, LastBrew: last, Display: display,
+		ReleasedUntil: s.ReleasedUntil, Apply: ap,
+		ReadStale: s.MachineReadStale, StaleLabel: s.StaleLabel,
+	})
 }
 
 // decodeJSON reads a size-bounded JSON body into v. It refuses any other
@@ -287,9 +264,11 @@ func (a *api) points(w http.ResponseWriter, r *http.Request) {
 		cw.Flush()
 		return
 	}
-	out := make([]pointJSON, len(pts))
+	out := make([]apijson.Point, len(pts))
 	for i, p := range pts {
-		out[i] = pointJSON{p.TMs, p.Temp, p.Setpoint, p.Pressure, p.Flow, p.Heat}
+		out[i] = apijson.Point{
+			TMs: p.TMs, Temp: p.Temp, Setpoint: p.Setpoint, Pressure: p.Pressure, Flow: p.Flow, Heat: p.Heat,
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

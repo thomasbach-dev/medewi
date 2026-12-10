@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -26,63 +27,6 @@ func (a *api) brewRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/brews/{id}/move", a.moveBrew)
 	mux.HandleFunc("PUT /api/brews/{id}/weights", a.brewWeights)
 	mux.HandleFunc("DELETE /api/brews/{id}/suggestion", a.dropSuggestion)
-}
-
-type brewJSON struct {
-	ID         int64           `json:"id"`
-	StartedAt  time.Time       `json:"started_at"`
-	EndedAt    *time.Time      `json:"ended_at"`
-	Kind       string          `json:"kind"`
-	DurationS  float64         `json:"duration_s"`
-	PeakBar    float64         `json:"peak_bar"`
-	VolumeML   *float64        `json:"volume_ml"` // null while open or when unknown
-	Notes      string          `json:"notes"`
-	Link       string          `json:"link"`
-	Recipe     *brewRecipeJSON `json:"recipe"`
-	Reported   reportedJSON    `json:"reported"`
-	GramsInG   *float64        `json:"grams_in_g"`
-	GramsOutG  *float64        `json:"grams_out_g"`
-	Deviation  *deviationJSON  `json:"deviation"`  // null when unlinked
-	Suggestion *suggestionJSON `json:"suggestion"` // null without one
-}
-
-type brewRecipeJSON struct {
-	RecipeID   int64  `json:"recipe_id"`
-	VersionID  int64  `json:"version_id"`
-	VersionSeq int    `json:"version_seq"`
-	CoffeeName string `json:"coffee_name"`
-	DrinkName  string `json:"drink_name"`
-	// BatchGramsInG is the grams in of the recipe's batch; null without.
-	BatchGramsInG *float64 `json:"batch_grams_in_g"`
-}
-
-type reportedJSON struct {
-	Label       string   `json:"label"`
-	SetpointC   *float64 `json:"setpoint_c"`
-	ProfileID   *int64   `json:"profile_id"`
-	ProfileName string   `json:"profile_name"` // "" without a profile id
-}
-
-type deviationJSON struct {
-	Profile     string   `json:"profile"`
-	Temperature string   `json:"temperature"`
-	Says        saysJSON `json:"says"`
-}
-
-// saysJSON is what the linked version says.
-type saysJSON struct {
-	ProfileID    *int64   `json:"profile_id"` // null for a version from before profiles
-	ProfileName  string   `json:"profile_name"`
-	ProfileLabel string   `json:"profile_label"`
-	TemperatureC float64  `json:"temperature_c"`
-	Dose         string   `json:"dose"` // "" when not given
-	DoseVolumeML *float64 `json:"dose_volume_ml"`
-}
-
-type suggestionJSON struct {
-	RecipeID   int64  `json:"recipe_id"`
-	CoffeeName string `json:"coffee_name"`
-	DrinkName  string `json:"drink_name"`
 }
 
 func matchJSON(m store.Match) string {
@@ -111,11 +55,11 @@ func newBrewView(ctx context.Context, st *store.Store) *brewView {
 
 // brew returns the JSON of b. On a store error it returns what it built so
 // far (the brew's own fields always) and the error.
-func (v *brewView) brew(b store.Brew) (brewJSON, error) {
-	out := brewJSON{
+func (v *brewView) brew(b store.Brew) (apijson.Brew, error) {
+	out := apijson.Brew{
 		ID: b.ID, StartedAt: b.StartedAt, EndedAt: b.EndedAt, Kind: b.Kind, DurationS: b.DurationS,
 		PeakBar: b.PeakBar, VolumeML: b.VolumeML, Notes: b.Notes, Link: b.Link,
-		Reported:  reportedJSON{Label: b.Reported.Label, SetpointC: b.Reported.SetpointC, ProfileID: b.Reported.ProfileID},
+		Reported:  apijson.Reported{Label: b.Reported.Label, SetpointC: b.Reported.SetpointC, ProfileID: b.Reported.ProfileID},
 		GramsInG:  b.GramsInG,
 		GramsOutG: b.GramsOutG,
 	}
@@ -127,15 +71,21 @@ func (v *brewView) brew(b store.Brew) (brewJSON, error) {
 		out.Reported.ProfileName = name
 	}
 	if b.VersionID != nil && b.RecipeID != nil {
-		out.Recipe = &brewRecipeJSON{*b.RecipeID, *b.VersionID, b.VersionSeq, b.CoffeeName, b.DrinkName, b.BatchGramsInG}
+		out.Recipe = &apijson.BrewRecipe{
+			RecipeID: *b.RecipeID, VersionID: *b.VersionID, VersionSeq: b.VersionSeq,
+			CoffeeName: b.CoffeeName, DrinkName: b.DrinkName, BatchGramsInG: b.BatchGramsInG,
+		}
 		ver, err := v.version(*b.RecipeID, *b.VersionID)
 		if err != nil {
 			return out, err
 		}
 		d := store.Compare(b.Reported, ver)
-		out.Deviation = &deviationJSON{
-			matchJSON(d.Profile), matchJSON(d.Temperature),
-			saysJSON{ver.ProfileID, ver.ProfileName, ver.ProfileLabel, ver.TemperatureC, ver.Dose, ver.DoseVolumeML},
+		out.Deviation = &apijson.Deviation{
+			Profile: matchJSON(d.Profile), Temperature: matchJSON(d.Temperature),
+			Says: apijson.Says{
+				ProfileID: ver.ProfileID, ProfileName: ver.ProfileName, ProfileLabel: ver.ProfileLabel,
+				TemperatureC: ver.TemperatureC, Dose: ver.Dose, DoseVolumeML: ver.DoseVolumeML,
+			},
 		}
 	}
 	if id := b.SuggestedRecipeID; id != nil {
@@ -143,7 +93,7 @@ func (v *brewView) brew(b store.Brew) (brewJSON, error) {
 		if err != nil {
 			return out, err
 		}
-		out.Suggestion = &suggestionJSON{r.ID, r.CoffeeName, r.DrinkName}
+		out.Suggestion = &apijson.Suggestion{RecipeID: r.ID, CoffeeName: r.CoffeeName, DrinkName: r.DrinkName}
 	}
 	return out, nil
 }
@@ -228,7 +178,7 @@ func (a *api) brews(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := newBrewView(r.Context(), a.d.Store())
-	out := make([]brewJSON, len(bs))
+	out := make([]apijson.Brew, len(bs))
 	for i, b := range bs {
 		if out[i], err = view.brew(b); err != nil {
 			storeFail(w, "brew", "", err)

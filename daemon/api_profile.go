@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -19,34 +19,11 @@ func (a *api) profileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/profiles/{id}/unarchive", a.unarchiveProfile)
 }
 
-type profileJSON struct {
-	ID         int64           `json:"id"`
-	Name       string          `json:"name"`
-	Label      string          `json:"label"`
-	Origin     string          `json:"origin"`
-	CreatedAt  time.Time       `json:"created_at"`
-	ArchivedAt *time.Time      `json:"archived_at"`
-	MadeFromID *int64          `json:"made_from_id"`
-	Fields     json.RawMessage `json:"fields"`
-}
-
-func toProfileJSON(p store.Profile) profileJSON {
-	return profileJSON{p.ID, p.Name, p.Label, p.Origin, p.CreatedAt, p.ArchivedAt, p.MadeFromID, json.RawMessage(p.Fields)}
-}
-
-type lineageJSON struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	Label     string    `json:"label"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-// profileDetail is a profile with its lineage and the slots of the last
-// machine read that hold it.
-type profileDetail struct {
-	profileJSON
-	Lineage []lineageJSON `json:"lineage"`
-	InSlots []int         `json:"in_slots"`
+func toProfileJSON(p store.Profile) apijson.Profile {
+	return apijson.Profile{
+		ID: p.ID, Name: p.Name, Label: p.Label, Origin: p.Origin, CreatedAt: p.CreatedAt,
+		ArchivedAt: p.ArchivedAt, MadeFromID: p.MadeFromID, Fields: json.RawMessage(p.Fields),
+	}
 }
 
 func (a *api) listProfiles(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +32,7 @@ func (a *api) listProfiles(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "profile", "", err)
 		return
 	}
-	out := make([]profileJSON, 0, len(ps))
+	out := make([]apijson.Profile, 0, len(ps))
 	for _, p := range ps {
 		out = append(out, toProfileJSON(p))
 	}
@@ -80,9 +57,12 @@ func (a *api) sendProfile(w http.ResponseWriter, id int64) {
 		storeFail(w, "profile", "", err)
 		return
 	}
-	out := profileDetail{toProfileJSON(p), make([]lineageJSON, 0, len(chain)), append([]int{}, slots...)}
+	out := apijson.ProfileDetail{
+		Profile: toProfileJSON(p), Lineage: make([]apijson.Lineage, 0, len(chain)),
+		InSlots: append([]int{}, slots...),
+	}
 	for _, c := range chain {
-		out.Lineage = append(out.Lineage, lineageJSON{c.ID, c.Name, c.Label, c.CreatedAt})
+		out.Lineage = append(out.Lineage, apijson.Lineage{ID: c.ID, Name: c.Name, Label: c.Label, CreatedAt: c.CreatedAt})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

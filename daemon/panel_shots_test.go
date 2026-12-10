@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/store"
 )
@@ -54,21 +55,23 @@ func strconvID(n int64) string { return id(n) }
 
 func TestRanWith(t *testing.T) {
 	t.Parallel()
-	says := saysJSON{ProfileID: i64(1), ProfileName: "soak", ProfileLabel: "SOAK 1.0", TemperatureC: 92}
-	rep := reportedJSON{Label: "TEST B", SetpointC: f64(89), ProfileID: i64(2), ProfileName: "DARK"}
-	dev := func(profile, temp string) *deviationJSON { return &deviationJSON{profile, temp, says} }
+	says := apijson.Says{ProfileID: i64(1), ProfileName: "soak", ProfileLabel: "SOAK 1.0", TemperatureC: 92}
+	rep := apijson.Reported{Label: "TEST B", SetpointC: f64(89), ProfileID: i64(2), ProfileName: "DARK"}
+	dev := func(profile, temp string) *apijson.Deviation {
+		return &apijson.Deviation{Profile: profile, Temperature: temp, Says: says}
+	}
 	for name, c := range map[string]struct {
-		b    brewJSON
+		b    apijson.Brew
 		want string
 	}{
-		"both":        {brewJSON{Reported: rep, Deviation: dev("differs", "differs")}, "ran with DARK at 89.0 °C; the recipe says soak at 92.0 °C"},
-		"profile":     {brewJSON{Reported: rep, Deviation: dev("differs", "same")}, "ran with DARK; the recipe says soak"},
-		"temperature": {brewJSON{Reported: rep, Deviation: dev("same", "differs")}, "ran at 89.0 °C; the recipe says 92.0 °C"},
-		"none":        {brewJSON{Reported: rep, Deviation: dev("same", "same")}, ""},
-		"unknown":     {brewJSON{Reported: rep, Deviation: dev("unknown", "unknown")}, ""},
-		"unlinked":    {brewJSON{Reported: rep}, ""},
+		"both":        {apijson.Brew{Reported: rep, Deviation: dev("differs", "differs")}, "ran with DARK at 89.0 °C; the recipe says soak at 92.0 °C"},
+		"profile":     {apijson.Brew{Reported: rep, Deviation: dev("differs", "same")}, "ran with DARK; the recipe says soak"},
+		"temperature": {apijson.Brew{Reported: rep, Deviation: dev("same", "differs")}, "ran at 89.0 °C; the recipe says 92.0 °C"},
+		"none":        {apijson.Brew{Reported: rep, Deviation: dev("same", "same")}, ""},
+		"unknown":     {apijson.Brew{Reported: rep, Deviation: dev("unknown", "unknown")}, ""},
+		"unlinked":    {apijson.Brew{Reported: rep}, ""},
 		"by label": {
-			brewJSON{Reported: reportedJSON{Label: "TEST B"}, Deviation: &deviationJSON{"differs", "unknown", saysJSON{ProfileID: i64(1), ProfileLabel: "SOAK 1.0"}}},
+			apijson.Brew{Reported: apijson.Reported{Label: "TEST B"}, Deviation: &apijson.Deviation{Profile: "differs", Temperature: "unknown", Says: apijson.Says{ProfileID: i64(1), ProfileLabel: "SOAK 1.0"}}},
 			"ran with TEST B; the recipe says SOAK 1.0",
 		},
 	} {

@@ -8,46 +8,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/thomasbach-dev/medewi/apijson"
 )
 
 func init() {
 	recordCommands["recipe"] = recipeMain
 }
 
-type versionRec struct {
-	Seq          int       `json:"seq"`
-	CreatedAt    time.Time `json:"created_at"`
-	TemperatureC float64   `json:"temperature_c"`
-	Grind        string    `json:"grind"`
-	TargetOutG   float64   `json:"target_out_g"`
-	Dose         string    `json:"dose"`
-	DoseVolumeML *float64  `json:"dose_volume_ml"`
-	Note         string    `json:"note"`
-	ProfileID    *int64    `json:"profile_id"`
-	ProfileName  string    `json:"profile_name"`
-}
+type versionRec apijson.Version
 
-type recipeRec struct {
-	ID         int64      `json:"id"`
-	BatchID    int64      `json:"batch_id"`
-	Finished   bool       `json:"batch_finished"`
-	CoffeeName string     `json:"coffee_name"`
-	DrinkName  string     `json:"drink_name"`
-	GramsIn    *float64   `json:"grams_in"`
-	DosesLeft  *int       `json:"doses_left"`
-	Ratio      *float64   `json:"ratio"`
-	Current    versionRec `json:"current"`
-	Default    bool       `json:"default"`
-	Next       bool       `json:"next"`
-	NextUntil  *time.Time `json:"next_until"`
-	// Description is the barista's line on the drink; "" when not given.
-	Description string `json:"description"`
-}
-
-type recipeDetail struct {
-	recipeRec
-	Versions []versionRec `json:"versions"`
-}
+type recipeRec apijson.Recipe
 
 // versionBody is what the daemon takes for a version; the ratio is never sent.
 type versionBody struct {
@@ -100,7 +71,7 @@ func (r recipeRec) mark() string {
 		return "default"
 	case r.Next:
 		return "next"
-	case r.Finished:
+	case r.BatchFinished:
 		return "finished"
 	}
 	return "open"
@@ -121,7 +92,7 @@ func (r recipeRec) lines() string {
 		left = strconv.Itoa(*r.DosesLeft)
 	}
 	batch := fmt.Sprintf("batch #%d", r.BatchID)
-	if r.Finished {
+	if r.BatchFinished {
 		batch += ", finished"
 	}
 	var until string
@@ -135,7 +106,7 @@ func (r recipeRec) lines() string {
 	pad := strings.Repeat(" ", markWidth)
 	out := fmt.Sprintf("%-*s#%d  %s / %s  (%s)   %s%s\n%s    %s\n%s    doses left: %s\n",
 		markWidth, r.mark(), r.ID, r.CoffeeName, r.DrinkName, batch, join("  ", in, "grind "+r.Current.Grind), until,
-		pad, r.Current.settings(false, ratio), pad, left)
+		pad, versionRec(r.Current).settings(false, ratio), pad, left)
 	if r.Description != "" {
 		out += fmt.Sprintf("%s    description: %s\n", pad, r.Description)
 	}
@@ -235,14 +206,14 @@ func recipeShow(cfg *config, args []string, e env) int {
 	if code, ok := c.connect(); !ok {
 		return code
 	}
-	var d recipeDetail
+	var d apijson.RecipeDetail
 	if code := c.listAll(fmt.Sprintf("/api/recipes/%d", id), &d); code != 0 {
 		return code
 	}
-	_, _ = fmt.Fprint(e.stdout, d.lines())
+	_, _ = fmt.Fprint(e.stdout, recipeRec(d.Recipe).lines())
 	sort.Slice(d.Versions, func(i, j int) bool { return d.Versions[i].Seq > d.Versions[j].Seq })
 	for _, v := range d.Versions {
-		_, _ = fmt.Fprintln(e.stdout, v.line())
+		_, _ = fmt.Fprintln(e.stdout, versionRec(v).line())
 	}
 	return 0
 }
@@ -340,7 +311,7 @@ func recipeSet(cfg *config, args []string, e env) int {
 	if code, ok := c.connect(); !ok {
 		return code
 	}
-	var cur recipeDetail
+	var cur apijson.RecipeDetail
 	if code := c.listAll(fmt.Sprintf("/api/recipes/%d", id), &cur); code != 0 {
 		return code
 	}

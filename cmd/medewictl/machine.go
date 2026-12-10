@@ -7,38 +7,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/apijson"
 )
 
 func init() {
 	recordCommands["machine"] = machineMain
 }
 
-type readSlotRec struct {
-	Slot        int    `json:"slot"`
-	Label       string `json:"label"`
-	ProfileID   *int64 `json:"profile_id"`
-	ProfileName string `json:"profile_name"`
-	Archived    bool   `json:"profile_archived"`
-}
-
-type readRec struct {
-	ID         int64         `json:"id"`
-	ReadAt     time.Time     `json:"read_at"`
-	LastSeenAt time.Time     `json:"last_seen_at"`
-	Origin     string        `json:"origin"`
-	Firmware   string        `json:"firmware"`
-	InUse      int           `json:"in_use"`
-	SetpointC  *float64      `json:"setpoint_c"`
-	Slots      []readSlotRec `json:"slots"`
-	Shared     backup.Shared `json:"shared"`
-	Doses      []backup.Dose `json:"doses"`
-}
-
-type refusalRec struct {
-	At      time.Time `json:"at"`
-	Message string    `json:"message"`
-}
+type readRec apijson.MachineRead
 
 // minute is a time as the operator reads it: local, to the minute.
 func minute(t time.Time) string { return t.In(time.Local).Format("2006-01-02 15:04") }
@@ -168,10 +144,10 @@ func machineShow(cfg *config, args []string, e env) int {
 		return 1
 	}
 	var out struct {
-		Read        readRec     `json:"read"`
-		Stale       bool        `json:"stale"`
-		StaleLabel  string      `json:"stale_label"`
-		LastRefusal *refusalRec `json:"last_refusal"`
+		Read        readRec          `json:"read"`
+		Stale       bool             `json:"stale"`
+		StaleLabel  string           `json:"stale_label"`
+		LastRefusal *apijson.Refusal `json:"last_refusal"`
 	}
 	if resp.StatusCode != http.StatusOK {
 		_, _ = fmt.Fprintf(e.stderr, "medewictl: %s\n", errorText(raw))

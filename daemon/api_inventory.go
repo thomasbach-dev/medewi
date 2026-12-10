@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -99,23 +100,15 @@ func dupMsg(what, name string) string {
 	return fmt.Sprintf("%s %q exists already", what, name)
 }
 
-type roasterJSON struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Location string `json:"location"`
-	Website  string `json:"website"`
-	Notes    string `json:"notes"`
-}
-
 func (a *api) listRoasters(w http.ResponseWriter, r *http.Request) {
 	rs, err := a.d.Store().Roasters(r.Context())
 	if err != nil {
 		storeFail(w, "roaster", "", err)
 		return
 	}
-	out := make([]roasterJSON, 0, len(rs))
+	out := make([]apijson.Roaster, 0, len(rs))
 	for _, x := range rs {
-		out = append(out, roasterJSON(x))
+		out = append(out, apijson.Roaster(x))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -167,24 +160,14 @@ func (a *api) saveRoaster(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "roaster", dup, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, roasterJSON(rec))
+	writeJSON(w, http.StatusOK, apijson.Roaster(rec))
 }
 
-type coffeeJSON struct {
-	ID            int64       `json:"id"`
-	Name          string      `json:"name"`
-	RoasterID     *int64      `json:"roaster_id"`
-	RoasterName   string      `json:"roaster_name"`
-	RoastedOn     *store.Date `json:"roasted_on"`
-	FirstFrozenOn *store.Date `json:"first_frozen_on"`
-	AgeAtFreezing *int        `json:"age_at_freezing_days"`
-	Notes         string      `json:"notes"`
-}
-
-func toCoffeeJSON(c store.Coffee) coffeeJSON {
-	return coffeeJSON{
-		c.ID, c.Name, c.RoasterID, c.RoasterName, c.RoastedOn, c.FirstFrozenOn,
-		c.AgeAtFreezingDays(), c.Notes,
+func toCoffeeJSON(c store.Coffee) apijson.Coffee {
+	return apijson.Coffee{
+		ID: c.ID, Name: c.Name, RoasterID: c.RoasterID, RoasterName: c.RoasterName,
+		RoastedOn: dateString(c.RoastedOn), FirstFrozenOn: dateString(c.FirstFrozenOn),
+		AgeAtFreezing: c.AgeAtFreezingDays(), Notes: c.Notes,
 	}
 }
 
@@ -194,7 +177,7 @@ func (a *api) listCoffees(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "coffee", "", err)
 		return
 	}
-	out := make([]coffeeJSON, 0, len(cs))
+	out := make([]apijson.Coffee, 0, len(cs))
 	for _, c := range cs {
 		out = append(out, toCoffeeJSON(c))
 	}
@@ -283,20 +266,15 @@ func (a *api) saveCoffee(w http.ResponseWriter, r *http.Request) {
 	storeFail(w, "coffee", "", store.ErrNotFound)
 }
 
-type drinkJSON struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-}
-
 func (a *api) listDrinks(w http.ResponseWriter, r *http.Request) {
 	ds, err := a.d.Store().Drinks(r.Context())
 	if err != nil {
 		storeFail(w, "drink", "", err)
 		return
 	}
-	out := make([]drinkJSON, 0, len(ds))
+	out := make([]apijson.Drink, 0, len(ds))
 	for _, d := range ds {
-		out = append(out, drinkJSON(d))
+		out = append(out, apijson.Drink(d))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -335,5 +313,5 @@ func (a *api) saveDrink(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "drink", dup, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, drinkJSON{id, name})
+	writeJSON(w, http.StatusOK, apijson.Drink{ID: id, Name: name})
 }
