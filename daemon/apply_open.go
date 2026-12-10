@@ -88,9 +88,9 @@ func (d *Daemon) resend(ctx context.Context, conn *leva.Conn, id string, rollbac
 	if err := d.refuseApply(conn, st); err != nil {
 		return err
 	}
-	action, img, verified, step := "retry", e.img, ResultApplied, "retry: sending the new image again"
+	action, img, step := "retry", e.img, "retry: sending the new image again"
 	if rollback {
-		action, img, verified, step = "rollback", e.old, ResultRolledBack, "rollback: sending the old image"
+		action, img, step = "rollback", e.old, "rollback: sending the old image"
 	}
 	d.ap.mu.Lock()
 	next := e.clone()
@@ -113,14 +113,13 @@ func (d *Daemon) resend(ctx context.Context, conn *leva.Conn, id string, rollbac
 	d.ap.mu.Unlock()
 	slog.Info("apply "+action, "id", e.ID, "power", st.Power)
 	d.startRun(&applyRun{
-		e:         e,
-		img:       img,
-		prior:     nil, // after a reset only, what the machine holds is not known
-		expectMCu: !rollback,
-		power:     st.Power,
-		verified:  verified,
-		h:         d.hold(),
-		l:         l,
+		e:        e,
+		img:      img,
+		prior:    nil, // after a reset only, what the machine holds is not known
+		rollback: rollback,
+		power:    st.Power,
+		h:        d.hold(),
+		l:        l,
 	})
 	return nil
 }
@@ -219,7 +218,7 @@ func (d *Daemon) holds(ctx context.Context, conn *leva.Conn, e *applyEntry) stri
 
 // loadApply reads the apply record at start (spec, "Restart and stop").
 // An open or closed record is kept as it is. A running record without
-// the step before the transfer sent nothing (notSentEntry): an apply is
+// the step before the transfer sent nothing (notSent): an apply is
 // closed "not applied", a retry or rollback goes back to open.
 // A running record with it is kept running and returned: the start-up
 // reads MCm once the first session reports (resume). Nothing goes to the
@@ -247,7 +246,7 @@ func (d *Daemon) loadApply(ctx context.Context) (*applyRun, error) {
 		return nil, nil
 	}
 	if !slices.ContainsFunc(e.Steps, func(s ApplyStep) bool { return s.Text == stepEntering }) {
-		d.notSentEntry(e, whyStopped)
+		d.notSent(e, whyStopped)
 		return nil, nil
 	}
 	l, ok := d.tn.layoutFor(e.Firmware)
@@ -257,9 +256,9 @@ func (d *Daemon) loadApply(ctx context.Context) (*applyRun, error) {
 		return nil, nil
 	}
 	rollback := e.Action == "rollback"
-	a := &applyRun{e: e, img: e.img, expectMCu: !rollback, verified: ResultApplied, l: l}
+	a := &applyRun{e: e, img: e.img, rollback: rollback, l: l}
 	if rollback {
-		a.img, a.verified = e.old, ResultRolledBack
+		a.img = e.old
 	}
 	return a, nil
 }

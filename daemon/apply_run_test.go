@@ -1206,7 +1206,7 @@ func TestApplyCancelInStartReports(t *testing.T) {
 	e.d.ap.mu.Lock()
 	e.d.ap.rec = rec
 	e.d.ap.mu.Unlock()
-	e.d.startRun(&applyRun{e: rec, img: rec.img, prior: img, expectMCu: true, verified: ResultApplied, h: h, l: applyLayout})
+	e.d.startRun(&applyRun{e: rec, img: rec.img, prior: img, h: h, l: applyLayout})
 	got := waitApplyEnd(t, e.d)
 	if got.State != ApplyClosed || got.Result != ResultNotApplied || got.Message != "not applied: nothing was sent (the machine did not go idle)" {
 		t.Errorf("state %q, result %q, message %q", got.State, got.Result, got.Message)
