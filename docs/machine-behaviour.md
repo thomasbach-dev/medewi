@@ -81,10 +81,18 @@ machine-wide one.
   four a day in the two weeks before. From the apply until 2026-12-09
   13:40 there is none, although the machine heated up several times:
   after the apply's restart, from cold the next morning, and out of eco.
-- Hypothesis (not tested): READY compares the temperature with the
-  machine-wide setpoint, which the boiler never reaches while the
-  profile holds it lower. A test: clear the profile's setpoint (`-`), and
-  READY should come back.
+- **READY is back when both setpoints agree.** On 2026-12-09 the barista
+  set the machine-wide setpoint and the profile's to the same value, 1 °C
+  above the old profile value (both at the encoder). The profile kept
+  its own setpoint. The next day two `[READY]` notices came, one after
+  the morning heat-up and one after a wake from eco. So a profile
+  setpoint as such does not suppress READY.
+- Hypothesis (one test, consistent): READY compares the temperature with
+  the machine-wide setpoint, which the boiler never reaches while the
+  profile holds it lower. Not tried: a profile setpoint above the
+  machine-wide one (READY then would come early, before the boiler is
+  at the profile's value). Also not checked: whether the menu still
+  blanks `PID 1/Setpoint` when both values agree (needs an `MCu` dump).
 
 ## Shots and flushes
 
