@@ -15,11 +15,11 @@ import (
 )
 
 func (a *api) recipeRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/recipes", a.listRecipes)
-	mux.HandleFunc("POST /api/recipes", a.addRecipe)
-	mux.HandleFunc("GET /api/recipes/{id}", a.getRecipe)
-	mux.HandleFunc("PUT /api/recipes/{id}", a.describeRecipe)
-	mux.HandleFunc("POST /api/recipes/{id}/versions", a.addRecipeVersion)
+	mux.HandleFunc("GET /api/recipes", serve(a.listRecipes))
+	mux.HandleFunc("POST /api/recipes", serve(a.addRecipe))
+	mux.HandleFunc("GET /api/recipes/{id}", serve(a.getRecipe))
+	mux.HandleFunc("PUT /api/recipes/{id}", serve(a.describeRecipe))
+	mux.HandleFunc("POST /api/recipes/{id}/versions", serve(a.addRecipeVersion))
 }
 
 // cleanDescription trims a recipe's description and reports whether it may
@@ -31,41 +31,37 @@ func cleanDescription(s string) (string, bool) {
 
 // describeRecipe replaces the recipe's description ({"description": text};
 // the key is required, "" clears) and answers with the recipe.
-func (a *api) describeRecipe(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) describeRecipe(w http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	var body struct {
 		Description *string `json:"description"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	if body.Description == nil {
-		fieldErr(w, "description", "required (\"\" clears)")
-		return
+		return nil, fieldError("description", "required (\"\" clears)")
 	}
 	text, ok := cleanDescription(*body.Description)
 	if !ok {
-		fieldErr(w, "description", "at most 80 bytes of text on one line, without control characters")
-		return
+		return nil, fieldError("description", "at most 80 bytes of text on one line, without control characters")
 	}
 	ctx, st := r.Context(), a.d.Store()
 	if err := st.SetRecipeDescription(ctx, id, text); err != nil {
-		storeFail(w, "recipe", "", err)
-		return
+		return nil, storeError("recipe", "", err)
 	}
 	rec, err := st.Recipe(ctx, id)
 	if err != nil {
-		storeFail(w, "recipe", "", err)
-		return
+		return nil, storeError("recipe", "", err)
 	}
-	c, ok := a.choice(w, r)
-	if !ok {
-		return
+	c, err := a.choice(r)
+	if err != nil {
+		return nil, err
 	}
-	writeJSON(w, http.StatusOK, toRecipeJSON(rec, c))
+	return toRecipeJSON(rec, c), nil
 }
 
 func toVersionJSON(v store.RecipeVersion) apijson.Version {
@@ -122,168 +118,147 @@ type versionBody struct {
 	ProfileID    *int64   `json:"profile_id"`
 }
 
-// check validates b and answers a 400 naming the first bad field. It does
-// not look the profile up: see profileOK.
-func (b versionBody) check(w http.ResponseWriter) (store.RecipeVersion, bool) {
+// check validates b; the error names the first bad field. It does not
+// look the profile up: see usableProfile.
+func (b versionBody) check() (store.RecipeVersion, error) {
 	var v store.RecipeVersion
 	if b.TemperatureC == nil || !inRange(*b.TemperatureC, 80, 105) {
-		fieldErr(w, "temperature_c", "required, want 80 to 105")
-		return v, false
+		return v, fieldError("temperature_c", "required, want 80 to 105")
 	}
 	v.TemperatureC = *b.TemperatureC
 	var ok bool
 	if v.Grind, ok = cleanName(b.Grind); !ok {
-		fieldErr(w, "grind", "required, at most 100 bytes of text on one line, without control characters")
-		return v, false
+		return v, fieldError("grind", "required, at most 100 bytes of text on one line, without control characters")
 	}
 	if b.TargetOutG == nil || !inRange(*b.TargetOutG, 1, 200) {
-		fieldErr(w, "target_out_g", "required, want 1 to 200")
-		return v, false
+		return v, fieldError("target_out_g", "required, want 1 to 200")
 	}
 	v.TargetOutG = *b.TargetOutG
 	if b.DoseVolumeML != nil {
 		if !inRange(*b.DoseVolumeML, 1, 999) {
-			fieldErr(w, "dose_volume_ml", "want 1 to 999")
-			return v, false
+			return v, fieldError("dose_volume_ml", "want 1 to 999")
 		}
 		v.DoseVolumeML = b.DoseVolumeML
 	}
 	v.Dose = strings.TrimSpace(b.Dose)
 	if !validText(v.Dose, maxName) {
-		fieldErr(w, "dose", "at most 100 bytes of text on one line, without control characters")
-		return v, false
+		return v, fieldError("dose", "at most 100 bytes of text on one line, without control characters")
 	}
 	v.Note = strings.TrimSpace(b.Note)
 	if !validText(v.Note, maxText) {
-		fieldErr(w, "note", "at most 200 bytes of text on one line, without control characters")
-		return v, false
+		return v, fieldError("note", "at most 200 bytes of text on one line, without control characters")
 	}
 	if b.ProfileID == nil || *b.ProfileID <= 0 {
-		fieldErr(w, "profile_id", "required")
-		return v, false
+		return v, fieldError("profile_id", "required")
 	}
 	v.ProfileID = b.ProfileID
-	return v, true
+	return v, nil
 }
 
-// profileOK answers a 404 for an unknown profile and a 409 for an archived
-// one; a new version may not name either. It returns the profile.
-func (a *api) profileOK(w http.ResponseWriter, id int64) (store.Profile, bool) {
+// usableProfile returns the profile id; a new version may not name an
+// unknown one (404) or an archived one (409).
+func (a *api) usableProfile(id int64) (store.Profile, error) {
 	p, err := a.d.Store().Profile(id)
 	if errors.Is(err, store.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, errors.New("profile_id: no such profile"))
-		return p, false
+		return p, refuse(http.StatusNotFound, "profile_id: no such profile")
 	}
 	if err != nil {
-		storeFail(w, "profile", "", err)
-		return p, false
+		return p, storeError("profile", "", err)
 	}
 	if p.ArchivedAt != nil {
-		writeErr(w, http.StatusConflict, fmt.Errorf("profile_id: profile #%d is archived", id))
-		return p, false
+		return p, refuse(http.StatusConflict, "profile_id: profile #%d is archived", id)
 	}
-	return p, true
+	return p, nil
 }
 
-func (a *api) listRecipes(w http.ResponseWriter, r *http.Request) {
+func (a *api) listRecipes(_ http.ResponseWriter, r *http.Request) (any, error) {
 	rs, err := a.d.Store().Recipes(r.Context(), r.URL.Query().Get("all") == "1")
 	if err != nil {
-		storeFail(w, "recipe", "", err)
-		return
+		return nil, storeError("recipe", "", err)
 	}
-	c, ok := a.choice(w, r)
-	if !ok {
-		return
+	c, err := a.choice(r)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]apijson.Recipe, 0, len(rs))
 	for _, x := range rs {
 		out = append(out, toRecipeJSON(x, c))
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
-func (a *api) getRecipe(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) getRecipe(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	ctx, st := r.Context(), a.d.Store()
 	rec, err := st.Recipe(ctx, id)
 	if err != nil {
-		storeFail(w, "recipe", "", err)
-		return
+		return nil, storeError("recipe", "", err)
 	}
 	vs, err := st.RecipeVersions(ctx, id)
 	if err != nil {
-		storeFail(w, "recipe", "", err)
-		return
+		return nil, storeError("recipe", "", err)
 	}
-	c, ok := a.choice(w, r)
-	if !ok {
-		return
+	c, err := a.choice(r)
+	if err != nil {
+		return nil, err
 	}
 	out := apijson.RecipeDetail{Recipe: toRecipeJSON(rec, c), Versions: make([]apijson.Version, 0, len(vs))}
 	for _, v := range vs {
 		out.Versions = append(out.Versions, toVersionJSON(v))
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
-func (a *api) addRecipe(w http.ResponseWriter, r *http.Request) {
+func (a *api) addRecipe(w http.ResponseWriter, r *http.Request) (any, error) {
 	var body struct {
 		BatchID int64        `json:"batch_id"`
 		DrinkID int64        `json:"drink_id"`
 		Version *versionBody `json:"version"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	if body.BatchID <= 0 {
-		fieldErr(w, "batch_id", "required")
-		return
+		return nil, fieldError("batch_id", "required")
 	}
 	if body.DrinkID <= 0 {
-		fieldErr(w, "drink_id", "required")
-		return
+		return nil, fieldError("drink_id", "required")
 	}
 	if body.Version == nil {
-		fieldErr(w, "version", "required")
-		return
+		return nil, fieldError("version", "required")
 	}
-	v, ok := body.Version.check(w)
-	if !ok {
-		return
+	v, err := body.Version.check()
+	if err != nil {
+		return nil, err
 	}
 	ctx, st := r.Context(), a.d.Store()
 	b, err := st.Batch(ctx, body.BatchID)
 	if errors.Is(err, store.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, errors.New("batch_id: no such batch"))
-		return
+		return nil, refuse(http.StatusNotFound, "batch_id: no such batch")
 	}
 	if err != nil {
-		storeFail(w, "batch", "", err)
-		return
+		return nil, storeError("batch", "", err)
 	}
 	ds, err := st.Drinks(ctx)
 	if err != nil {
-		storeFail(w, "drink", "", err)
-		return
+		return nil, storeError("drink", "", err)
 	}
 	found := false
 	for _, d := range ds {
 		found = found || d.ID == body.DrinkID
 	}
 	if !found {
-		writeErr(w, http.StatusNotFound, errors.New("drink_id: no such drink"))
-		return
+		return nil, refuse(http.StatusNotFound, "drink_id: no such drink")
 	}
-	p, ok := a.profileOK(w, *v.ProfileID)
-	if !ok {
-		return
+	p, err := a.usableProfile(*v.ProfileID)
+	if err != nil {
+		return nil, err
 	}
 	if b.FinishedAt != nil {
-		writeErr(w, http.StatusConflict, errors.New(msgBatchFinished))
-		return
+		return nil, refuse(http.StatusConflict, msgBatchFinished)
 	}
 	id, err := st.AddRecipe(ctx, body.BatchID, body.DrinkID, v, a.d.tn.now())
 	if err != nil {
@@ -297,53 +272,49 @@ func (a *api) addRecipe(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		storeFail(w, "recipe", dup, err)
-		return
+		return nil, storeError("recipe", dup, err)
 	}
 	rec, err := st.Recipe(ctx, id)
 	if err != nil {
-		storeFail(w, "recipe", "", err)
-		return
+		return nil, storeError("recipe", "", err)
 	}
-	c, ok := a.choice(w, r)
-	if !ok {
-		return
+	c, err := a.choice(r)
+	if err != nil {
+		return nil, err
 	}
-	writeJSON(w, http.StatusOK, struct {
+	return struct {
 		apijson.Recipe
 		Warnings []string `json:"warnings,omitempty"`
-	}{toRecipeJSON(rec, c), temperatureWarnings(v.TemperatureC, p)})
+	}{toRecipeJSON(rec, c), temperatureWarnings(v.TemperatureC, p)}, nil
 }
 
-func (a *api) addRecipeVersion(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) addRecipeVersion(w http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	var body versionBody
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
-	v, ok := body.check(w)
-	if !ok {
-		return
+	v, err := body.check()
+	if err != nil {
+		return nil, err
 	}
 	// The recipe first: an unknown recipe is a 404 whatever the profile.
 	if _, err := a.d.Store().Recipe(r.Context(), id); err != nil {
-		storeFail(w, "recipe", "", err)
-		return
+		return nil, storeError("recipe", "", err)
 	}
-	p, ok := a.profileOK(w, *v.ProfileID)
-	if !ok {
-		return
+	p, err := a.usableProfile(*v.ProfileID)
+	if err != nil {
+		return nil, err
 	}
 	nv, err := a.d.Store().AddRecipeVersion(r.Context(), id, v, a.d.tn.now())
 	if err != nil {
-		storeFail(w, "recipe", msgBatchFinished, err)
-		return
+		return nil, storeError("recipe", msgBatchFinished, err)
 	}
-	writeJSON(w, http.StatusOK, struct {
+	return struct {
 		apijson.Version
 		Warnings []string `json:"warnings,omitempty"`
-	}{toVersionJSON(nv), temperatureWarnings(nv.TemperatureC, p)})
+	}{toVersionJSON(nv), temperatureWarnings(nv.TemperatureC, p)}, nil
 }

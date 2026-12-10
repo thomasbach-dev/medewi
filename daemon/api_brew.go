@@ -20,13 +20,13 @@ const (
 )
 
 func (a *api) brewRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/brews", a.brews)
-	mux.HandleFunc("GET /api/brews/{id}", a.brewByID)
+	mux.HandleFunc("GET /api/brews", serve(a.brews))
+	mux.HandleFunc("GET /api/brews/{id}", serve(a.brewByID))
 	mux.HandleFunc("GET /api/brews/{id}/points", a.points)
-	mux.HandleFunc("POST /api/brews/{id}/note", a.note)
-	mux.HandleFunc("POST /api/brews/{id}/move", a.moveBrew)
-	mux.HandleFunc("PUT /api/brews/{id}/weights", a.brewWeights)
-	mux.HandleFunc("DELETE /api/brews/{id}/suggestion", a.dropSuggestion)
+	mux.HandleFunc("POST /api/brews/{id}/note", serve(a.note))
+	mux.HandleFunc("POST /api/brews/{id}/move", serve(a.moveBrew))
+	mux.HandleFunc("PUT /api/brews/{id}/weights", serve(a.brewWeights))
+	mux.HandleFunc("DELETE /api/brews/{id}/suggestion", serve(a.dropSuggestion))
 }
 
 func matchJSON(m store.Match) string {
@@ -140,200 +140,186 @@ func (v *brewView) recipe(id int64) (store.Recipe, error) {
 }
 
 // timeParam parses an optional RFC 3339 query parameter.
-func timeParam(w http.ResponseWriter, r *http.Request, name string) (*time.Time, bool) {
+func timeParam(r *http.Request, name string) (*time.Time, error) {
 	s := r.URL.Query().Get(name)
 	if s == "" {
-		return nil, true
+		return nil, nil
 	}
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, errors.New(name+": want an RFC 3339 time"))
-		return nil, false
+		return nil, refuse(http.StatusBadRequest, "%s: want an RFC 3339 time", name)
 	}
-	return &t, true
+	return &t, nil
 }
 
-func (a *api) brews(w http.ResponseWriter, r *http.Request) {
+func (a *api) brews(_ http.ResponseWriter, r *http.Request) (any, error) {
 	limit := defaultBrewLimit
 	if v := r.URL.Query().Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > maxBrewLimit {
-			writeErr(w, http.StatusBadRequest, errors.New("limit must be an integer from 1 to 500"))
-			return
+			return nil, refuse(http.StatusBadRequest, "limit must be an integer from 1 to 500")
 		}
 		limit = n
 	}
-	since, ok := timeParam(w, r, "since")
-	if !ok {
-		return
+	since, err := timeParam(r, "since")
+	if err != nil {
+		return nil, err
 	}
-	until, ok := timeParam(w, r, "until")
-	if !ok {
-		return
+	until, err := timeParam(r, "until")
+	if err != nil {
+		return nil, err
 	}
 	bs, err := a.d.Store().BrewsBetween(r.Context(), since, until, limit)
 	if err != nil {
 		slog.Warn("api: list brews", "err", err)
-		writeErr(w, http.StatusInternalServerError, errors.New("store error"))
-		return
+		return nil, refuse(http.StatusInternalServerError, "store error")
 	}
 	view := newBrewView(r.Context(), a.d.Store())
 	out := make([]apijson.Brew, len(bs))
 	for i, b := range bs {
 		if out[i], err = view.brew(b); err != nil {
-			storeFail(w, "brew", "", err)
-			return
+			return nil, storeError("brew", "", err)
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // brewPathID reads the {id} of a brew route. Like the older brew routes, an
 // id that is not a positive number is an unknown brew.
-func brewPathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+func brewPathID(r *http.Request) (int64, error) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		writeErr(w, http.StatusNotFound, errors.New(msgNoSuchBrew))
-		return 0, false
+		return 0, refuse(http.StatusNotFound, msgNoSuchBrew)
 	}
-	return id, true
+	return id, nil
 }
 
 // brewByID answers one brew.
-func (a *api) brewByID(w http.ResponseWriter, r *http.Request) {
-	if id, ok := brewPathID(w, r); ok {
-		a.sendBrew(w, r, id)
+func (a *api) brewByID(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := brewPathID(r)
+	if err != nil {
+		return nil, err
 	}
+	return a.brew(r, id)
 }
 
-// changed answers a brew the barista has just changed. If it is the last
-// brew, the status follows the change.
-func (a *api) changed(w http.ResponseWriter, r *http.Request, id int64) {
+// changed is a brew the barista has just changed. If it is the last brew,
+// the status follows the change.
+func (a *api) changed(r *http.Request, id int64) (any, error) {
 	a.d.refreshLastBrew(r.Context())
-	a.sendBrew(w, r, id)
+	return a.brew(r, id)
 }
 
-// sendBrew answers with the stored brew id.
-func (a *api) sendBrew(w http.ResponseWriter, r *http.Request, id int64) {
+// brew is the stored brew id, as the API sends it.
+func (a *api) brew(r *http.Request, id int64) (any, error) {
 	b, err := a.d.Store().Brew(r.Context(), id)
 	if err != nil {
-		storeFail(w, "brew", "", err)
-		return
+		return nil, storeError("brew", "", err)
 	}
 	out, err := newBrewView(r.Context(), a.d.Store()).brew(b)
 	if err != nil {
-		storeFail(w, "brew", "", err)
-		return
+		return nil, storeError("brew", "", err)
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // moveBrew links a brew to a recipe, unlinks it, or moves it to its
 // suggestion. The body is {"recipe_id": n}, {"recipe_id": null} or
 // {"suggested": true}.
-func (a *api) moveBrew(w http.ResponseWriter, r *http.Request) {
-	id, ok := brewPathID(w, r)
-	if !ok {
-		return
+func (a *api) moveBrew(w http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := brewPathID(r)
+	if err != nil {
+		return nil, err
 	}
 	var body struct {
 		RecipeID  json.RawMessage `json:"recipe_id"` // nil when left out
 		Suggested bool            `json:"suggested"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	ctx, st := r.Context(), a.d.Store()
 	var target *int64
 	switch {
 	case body.Suggested && body.RecipeID != nil:
-		fieldErr(w, "suggested", "give either suggested or recipe_id")
-		return
+		return nil, fieldError("suggested", "give either suggested or recipe_id")
 	case body.Suggested:
 		b, err := st.Brew(ctx, id)
 		if err != nil {
-			storeFail(w, "brew", "", err)
-			return
+			return nil, storeError("brew", "", err)
 		}
 		if b.SuggestedRecipeID == nil {
-			writeErr(w, http.StatusConflict, errors.New("the brew has no suggestion"))
-			return
+			return nil, refuse(http.StatusConflict, "the brew has no suggestion")
 		}
 		target = b.SuggestedRecipeID
 	case body.RecipeID == nil:
-		fieldErr(w, "recipe_id", "required (null unlinks), or give \"suggested\": true")
-		return
+		return nil, fieldError("recipe_id", "required (null unlinks), or give \"suggested\": true")
 	default:
-		if target, ok = recipeIDField(w, body.RecipeID); !ok {
-			return
+		if target, err = recipeIDField(body.RecipeID); err != nil {
+			return nil, err
 		}
 	}
-	err := st.MoveBrew(ctx, id, target)
+	err = st.MoveBrew(ctx, id, target)
 	switch {
 	case err == nil:
-		a.changed(w, r, id)
+		return a.changed(r, id)
 	case errors.Is(err, store.ErrNotFound) && strings.HasPrefix(err.Error(), "recipe_id:"):
-		writeErr(w, http.StatusNotFound, errors.New("recipe_id: no such recipe"))
+		return nil, refuse(http.StatusNotFound, "recipe_id: no such recipe")
 	case errors.Is(err, store.ErrConflict):
-		brewConflict(w, r, st, id)
+		return nil, brewConflict(r, st, id)
 	default:
-		storeFail(w, "brew", "", err)
+		return nil, storeError("brew", "", err)
 	}
 }
 
-// brewConflict answers the ErrConflict of MoveBrew and SetBrewWeights,
-// which refuse an open brew and a flush.
-func brewConflict(w http.ResponseWriter, r *http.Request, st *store.Store, id int64) {
+// brewConflict is the refusal for the ErrConflict of MoveBrew and
+// SetBrewWeights, which refuse an open brew and a flush.
+func brewConflict(r *http.Request, st *store.Store, id int64) error {
 	msg := "a flush belongs to no recipe"
 	if b, err := st.Brew(r.Context(), id); err == nil && b.EndedAt == nil {
 		msg = "the brew is still open"
 	}
-	writeErr(w, http.StatusConflict, errors.New(msg))
+	return refuse(http.StatusConflict, "%s", msg)
 }
 
 // brewWeights replaces a brew's grams in and out; a left-out or null
 // weight is cleared.
-func (a *api) brewWeights(w http.ResponseWriter, r *http.Request) {
-	id, ok := brewPathID(w, r)
-	if !ok {
-		return
+func (a *api) brewWeights(w http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := brewPathID(r)
+	if err != nil {
+		return nil, err
 	}
 	var body struct {
 		GramsInG  *float64 `json:"grams_in_g"`
 		GramsOutG *float64 `json:"grams_out_g"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	if body.GramsInG != nil && !inRange(*body.GramsInG, minGrams, maxGrams) {
-		fieldErr(w, "grams_in_g", "want 1 to 40 or null")
-		return
+		return nil, fieldError("grams_in_g", "want 1 to 40 or null")
 	}
 	if body.GramsOutG != nil && !inRange(*body.GramsOutG, minGramsOut, maxGramsOut) {
-		fieldErr(w, "grams_out_g", "want 1 to 200 or null")
-		return
+		return nil, fieldError("grams_out_g", "want 1 to 200 or null")
 	}
-	err := a.d.Store().SetBrewWeights(r.Context(), id, body.GramsInG, body.GramsOutG)
+	err = a.d.Store().SetBrewWeights(r.Context(), id, body.GramsInG, body.GramsOutG)
 	if errors.Is(err, store.ErrConflict) {
-		brewConflict(w, r, a.d.Store(), id)
-		return
+		return nil, brewConflict(r, a.d.Store(), id)
 	}
 	if err != nil {
-		storeFail(w, "brew", "", err)
-		return
+		return nil, storeError("brew", "", err)
 	}
-	a.changed(w, r, id)
+	return a.changed(r, id)
 }
 
 // dropSuggestion clears a brew's suggestion; a brew without one is fine.
-func (a *api) dropSuggestion(w http.ResponseWriter, r *http.Request) {
-	id, ok := brewPathID(w, r)
-	if !ok {
-		return
+func (a *api) dropSuggestion(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := brewPathID(r)
+	if err != nil {
+		return nil, err
 	}
 	if err := a.d.Store().DropSuggestion(r.Context(), id); err != nil {
-		storeFail(w, "brew", "", err)
-		return
+		return nil, storeError("brew", "", err)
 	}
-	a.changed(w, r, id)
+	return a.changed(r, id)
 }

@@ -9,12 +9,12 @@ import (
 )
 
 func (a *api) batchRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/batches", a.listBatches)
-	mux.HandleFunc("POST /api/batches", a.addBatch)
-	mux.HandleFunc("PUT /api/batches/{id}", a.updateBatch)
-	mux.HandleFunc("POST /api/batches/{id}/portion", a.portionBatch)
-	mux.HandleFunc("POST /api/batches/{id}/finish", a.finishBatch)
-	mux.HandleFunc("POST /api/batches/{id}/reopen", a.reopenBatch)
+	mux.HandleFunc("GET /api/batches", serve(a.listBatches))
+	mux.HandleFunc("POST /api/batches", serve(a.addBatch))
+	mux.HandleFunc("PUT /api/batches/{id}", serve(a.updateBatch))
+	mux.HandleFunc("POST /api/batches/{id}/portion", serve(a.portionBatch))
+	mux.HandleFunc("POST /api/batches/{id}/finish", serve(a.finishBatch))
+	mux.HandleFunc("POST /api/batches/{id}/reopen", serve(a.reopenBatch))
 }
 
 const (
@@ -47,99 +47,90 @@ func dateString(d *store.Date) *string {
 }
 
 // requiredDate parses a date that must be given.
-func requiredDate(w http.ResponseWriter, field string, s *string) (store.Date, bool) {
+func requiredDate(field string, s *string) (store.Date, error) {
 	if s == nil {
-		fieldErr(w, field, "required, want YYYY-MM-DD")
-		return "", false
+		return "", fieldError(field, "required, want YYYY-MM-DD")
 	}
-	d, ok := dateField(w, field, s)
-	if !ok {
-		return "", false
+	d, err := dateField(field, s)
+	if err != nil {
+		return "", err
 	}
-	return *d, true
+	return *d, nil
 }
 
-func gramsOK(w http.ResponseWriter, g float64) bool {
+func checkGrams(g float64) error {
 	if !inRange(g, minGrams, maxGrams) {
-		fieldErr(w, "grams_in", "want 1 to 40")
-		return false
+		return fieldError("grams_in", "want 1 to 40")
 	}
-	return true
+	return nil
 }
 
-func dosesOK(w http.ResponseWriter, field string, n int) bool {
+func checkDoses(field string, n int) error {
 	if !inRange(float64(n), minDoses, maxDoses) {
-		fieldErr(w, field, "want 1 to 500")
-		return false
+		return fieldError(field, "want 1 to 500")
 	}
-	return true
+	return nil
 }
 
-// sendBatch answers with the stored batch id.
-func (a *api) sendBatch(w http.ResponseWriter, r *http.Request, id int64) {
+// batch is the stored batch id, as the API sends it.
+func (a *api) batch(r *http.Request, id int64) (any, error) {
 	b, err := a.d.Store().Batch(r.Context(), id)
 	if err != nil {
-		storeFail(w, "batch", "", err)
-		return
+		return nil, storeError("batch", "", err)
 	}
-	writeJSON(w, http.StatusOK, toBatchJSON(b))
+	return toBatchJSON(b), nil
 }
 
-func (a *api) listBatches(w http.ResponseWriter, r *http.Request) {
+func (a *api) listBatches(_ http.ResponseWriter, r *http.Request) (any, error) {
 	bs, err := a.d.Store().Batches(r.Context(), r.URL.Query().Get("all") == "1")
 	if err != nil {
-		storeFail(w, "batch", "", err)
-		return
+		return nil, storeError("batch", "", err)
 	}
 	out := make([]apijson.Batch, 0, len(bs))
 	for _, b := range bs {
 		out = append(out, toBatchJSON(b))
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
-func (a *api) addBatch(w http.ResponseWriter, r *http.Request) {
+func (a *api) addBatch(w http.ResponseWriter, r *http.Request) (any, error) {
 	var body struct {
 		CoffeeID int64   `json:"coffee_id"`
 		OpenedOn *string `json:"opened_on"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	if body.CoffeeID <= 0 {
-		fieldErr(w, "coffee_id", "required")
-		return
+		return nil, fieldError("coffee_id", "required")
 	}
-	opened, ok := requiredDate(w, "opened_on", body.OpenedOn)
-	if !ok {
-		return
+	opened, err := requiredDate("opened_on", body.OpenedOn)
+	if err != nil {
+		return nil, err
 	}
 	ctx, st := r.Context(), a.d.Store()
 	cs, err := st.Coffees(ctx)
 	if err != nil {
-		storeFail(w, "coffee", "", err)
-		return
+		return nil, storeError("coffee", "", err)
 	}
 	found := false
 	for _, c := range cs {
 		found = found || c.ID == body.CoffeeID
 	}
 	if !found {
-		writeErr(w, http.StatusNotFound, errors.New(msgNoSuchCoffee))
-		return
+		return nil, refuse(http.StatusNotFound, msgNoSuchCoffee)
 	}
 	id, err := st.AddBatch(ctx, body.CoffeeID, opened)
 	if err != nil {
-		storeFail(w, "batch", "", err)
-		return
+		return nil, storeError("batch", "", err)
 	}
-	a.sendBatch(w, r, id)
+	return a.batch(r, id)
 }
 
-func (a *api) updateBatch(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) updateBatch(w http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	var body struct {
 		OpenedOn    *string  `json:"opened_on"`
@@ -149,28 +140,31 @@ func (a *api) updateBatch(w http.ResponseWriter, r *http.Request) {
 		DosesFrozen *int     `json:"doses_frozen"`
 		FrozenOn    *string  `json:"frozen_on"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	rec := store.Batch{ID: id, GramsIn: body.GramsIn, DosesFrozen: body.DosesFrozen, Correction: body.Correction}
-	if rec.OpenedOn, ok = requiredDate(w, "opened_on", body.OpenedOn); !ok {
-		return
+	if rec.OpenedOn, err = requiredDate("opened_on", body.OpenedOn); err != nil {
+		return nil, err
 	}
-	if rec.GramsIn != nil && !gramsOK(w, *rec.GramsIn) {
-		return
+	if rec.GramsIn != nil {
+		if err := checkGrams(*rec.GramsIn); err != nil {
+			return nil, err
+		}
 	}
-	if rec.DosesFrozen != nil && !dosesOK(w, "doses_frozen", *rec.DosesFrozen) {
-		return
+	if rec.DosesFrozen != nil {
+		if err := checkDoses("doses_frozen", *rec.DosesFrozen); err != nil {
+			return nil, err
+		}
 	}
 	if !inRange(float64(rec.Correction), -maxCorrection, maxCorrection) {
-		fieldErr(w, "correction", "want -500 to 500")
-		return
+		return nil, fieldError("correction", "want -500 to 500")
 	}
-	if rec.Basket, ok = textField(w, "basket", body.Basket); !ok {
-		return
+	if rec.Basket, err = textField("basket", body.Basket); err != nil {
+		return nil, err
 	}
-	if rec.FrozenOn, ok = dateField(w, "frozen_on", body.FrozenOn); !ok {
-		return
+	if rec.FrozenOn, err = dateField("frozen_on", body.FrozenOn); err != nil {
+		return nil, err
 	}
 	ctx, st := r.Context(), a.d.Store()
 	if err := st.UpdateBatch(ctx, rec); err != nil {
@@ -181,16 +175,15 @@ func (a *api) updateBatch(w http.ResponseWriter, r *http.Request) {
 				msg = msgPortionedNeeds
 			}
 		}
-		storeFail(w, "batch", msg, err)
-		return
+		return nil, storeError("batch", msg, err)
 	}
-	a.sendBatch(w, r, id)
+	return a.batch(r, id)
 }
 
-func (a *api) portionBatch(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) portionBatch(w http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	var body struct {
 		GramsIn  float64 `json:"grams_in"`
@@ -198,30 +191,31 @@ func (a *api) portionBatch(w http.ResponseWriter, r *http.Request) {
 		Doses    int     `json:"doses"`
 		FrozenOn *string `json:"frozen_on"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	p := store.Portion{GramsIn: body.GramsIn, Doses: body.Doses}
-	if !gramsOK(w, p.GramsIn) || !dosesOK(w, "doses", p.Doses) {
-		return
+	if err := checkGrams(p.GramsIn); err != nil {
+		return nil, err
 	}
-	if p.Basket, ok = textField(w, "basket", body.Basket); !ok {
-		return
+	if err := checkDoses("doses", p.Doses); err != nil {
+		return nil, err
 	}
-	if p.FrozenOn, ok = requiredDate(w, "frozen_on", body.FrozenOn); !ok {
-		return
+	if p.Basket, err = textField("basket", body.Basket); err != nil {
+		return nil, err
+	}
+	if p.FrozenOn, err = requiredDate("frozen_on", body.FrozenOn); err != nil {
+		return nil, err
 	}
 	ctx, st := r.Context(), a.d.Store()
 	if cur, err := st.Batch(ctx, id); err == nil {
 		cs, cerr := st.Coffees(ctx)
 		if cerr != nil {
-			storeFail(w, "coffee", "", cerr)
-			return
+			return nil, storeError("coffee", "", cerr)
 		}
 		for _, c := range cs {
 			if c.ID == cur.CoffeeID && c.RoastedOn != nil && p.FrozenOn < *c.RoastedOn {
-				writeErr(w, http.StatusBadRequest, errors.New("frozen_on is before the coffee's roast date"))
-				return
+				return nil, refuse(http.StatusBadRequest, "frozen_on is before the coffee's roast date")
 			}
 		}
 	}
@@ -233,45 +227,41 @@ func (a *api) portionBatch(w http.ResponseWriter, r *http.Request) {
 				msg = msgBatchFinished
 			}
 		}
-		storeFail(w, "batch", msg, err)
-		return
+		return nil, storeError("batch", msg, err)
 	}
-	a.sendBatch(w, r, id)
+	return a.batch(r, id)
 }
 
-func (a *api) finishBatch(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) finishBatch(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	cleared, err := a.d.Store().FinishBatch(r.Context(), id, a.d.tn.now())
 	if err != nil {
-		storeFail(w, "batch", "", err)
-		return
+		return nil, storeError("batch", "", err)
 	}
 	b, err := a.d.Store().Batch(r.Context(), id)
 	if err != nil {
-		storeFail(w, "batch", "", err)
-		return
+		return nil, storeError("batch", "", err)
 	}
 	type clearedJSON struct {
 		Default bool `json:"default"`
 		Next    bool `json:"next"`
 	}
-	writeJSON(w, http.StatusOK, struct {
+	return struct {
 		apijson.Batch
 		Cleared clearedJSON `json:"cleared"`
-	}{toBatchJSON(b), clearedJSON(cleared)})
+	}{toBatchJSON(b), clearedJSON(cleared)}, nil
 }
 
-func (a *api) reopenBatch(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
+func (a *api) reopenBatch(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
 	}
 	if err := a.d.Store().ReopenBatch(r.Context(), id); err != nil {
-		storeFail(w, "batch", "", err)
-		return
+		return nil, storeError("batch", "", err)
 	}
-	a.sendBatch(w, r, id)
+	return a.batch(r, id)
 }

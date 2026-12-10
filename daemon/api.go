@@ -35,8 +35,8 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/status", a.status)
 	mux.HandleFunc("POST /api/power", a.power)
 	mux.HandleFunc("POST /api/release", a.release)
-	mux.HandleFunc("POST /api/reclaim", a.reclaim)
-	mux.HandleFunc("POST /api/mark", a.mark)
+	mux.HandleFunc("POST /api/reclaim", serve(a.reclaim))
+	mux.HandleFunc("POST /api/mark", serve(a.mark))
 	a.brewRoutes(mux)
 	a.exportRoutes(mux)
 	a.choiceRoutes(mux)
@@ -102,44 +102,42 @@ func (a *api) status(w http.ResponseWriter, r *http.Request) {
 
 // decodeJSON reads a size-bounded JSON body into v. It refuses any other
 // content type with 415: a JSON body cannot come from a "simple"
-// cross-origin form or fetch. On failure it has written the error.
-func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+// cross-origin form or fetch.
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
 	return decodeJSONMax(w, r, v, maxBodyBytes)
 }
 
 // decodeJSONMax is decodeJSON with a body cap of limit bytes.
-func decodeJSONMax(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+func decodeJSONMax(w http.ResponseWriter, r *http.Request, v any, limit int64) error {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		writeErr(w, http.StatusUnsupportedMediaType, errors.New("content type must be application/json"))
-		return false
+		return refuse(http.StatusUnsupportedMediaType, "content type must be application/json")
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
-		writeErr(w, http.StatusBadRequest, errors.New("invalid JSON body"))
-		return false
+		return refuse(http.StatusBadRequest, "invalid JSON body")
 	}
-	return true
+	return nil
 }
 
-func (a *api) mark(w http.ResponseWriter, r *http.Request) {
+func (a *api) mark(w http.ResponseWriter, r *http.Request) (any, error) {
 	var body struct {
 		Text string `json:"text"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	if err := a.d.Mark(body.Text); err != nil {
-		writeErr(w, statusFor(err), err)
-		return
+		return nil, err
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return map[string]any{"ok": true}, nil
 }
 
 func (a *api) power(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		State PowerState `json:"state"`
 	}
-	if !decodeJSON(w, r, &body) {
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, err)
 		return
 	}
 	got, err := a.d.SetPower(r.Context(), body.State)
@@ -158,7 +156,8 @@ func (a *api) release(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Until time.Time `json:"until"`
 	}
-	if !decodeJSON(w, r, &body) {
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, err)
 		return
 	}
 	if body.Until.IsZero() {
@@ -181,21 +180,20 @@ func (a *api) release(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *api) reclaim(w http.ResponseWriter, r *http.Request) {
+func (a *api) reclaim(w http.ResponseWriter, r *http.Request) (any, error) {
 	var body struct{}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	err := a.d.Reclaim(r.Context())
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return map[string]any{"ok": true}, nil
 	case errors.Is(err, ErrReleaseStore):
 		slog.Warn("api: reclaim", "err", err)
-		writeErr(w, http.StatusInternalServerError, ErrReleaseStore)
-	default:
-		writeErr(w, statusFor(err), err)
+		return nil, refuse(http.StatusInternalServerError, "%s", ErrReleaseStore.Error())
 	}
+	return nil, err
 }
 
 // statusFor maps a daemon refusal or failure to its HTTP status.
@@ -275,35 +273,32 @@ func (a *api) points(w http.ResponseWriter, r *http.Request) {
 
 // note sets (or with "" clears) the notes of one brew. The text key is
 // required, so an empty body never clears a note by accident.
-func (a *api) note(w http.ResponseWriter, r *http.Request) {
+func (a *api) note(w http.ResponseWriter, r *http.Request) (any, error) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		writeErr(w, http.StatusNotFound, errors.New("no such brew"))
-		return
+		return nil, refuse(http.StatusNotFound, msgNoSuchBrew)
 	}
 	var body struct {
 		Text *string `json:"text"`
 	}
-	if !decodeJSON(w, r, &body) {
-		return
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
 	}
 	if body.Text == nil {
-		writeErr(w, http.StatusBadRequest, errors.New("text is required (\"\" clears the note)"))
-		return
+		return nil, refuse(http.StatusBadRequest, "text is required (\"\" clears the note)")
 	}
 	err = a.d.SetBrewNote(r.Context(), id, *body.Text)
 	switch {
 	case err == nil:
 		a.d.refreshLastBrew(r.Context())
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "notes": *body.Text})
+		return map[string]any{"ok": true, "id": id, "notes": *body.Text}, nil
 	case errors.Is(err, store.ErrNotFound):
-		writeErr(w, http.StatusNotFound, errors.New("no such brew"))
+		return nil, refuse(http.StatusNotFound, msgNoSuchBrew)
 	case errors.Is(err, ErrInvalidNote):
-		writeErr(w, http.StatusBadRequest, err)
-	default:
-		slog.Warn("api: brew note", "err", err)
-		writeErr(w, http.StatusInternalServerError, errors.New("store error"))
+		return nil, refuse(http.StatusBadRequest, "%s", err.Error())
 	}
+	slog.Warn("api: brew note", "err", err)
+	return nil, refuse(http.StatusInternalServerError, "store error")
 }
 
 // cell renders a nullable value for CSV; null is an empty cell.
