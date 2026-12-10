@@ -187,6 +187,9 @@ session. See the
   from the report stream (see "Profiles and machine reads"). Two hooks
   link shots (see "Linking shots to recipes"): `begin` records what the
   report that opened a brew said, `finish` links a closed shot.
+- `apijson/` — the replies of the JSON API, one definition that `daemon/`
+  writes and `cmd/medewictl` reads; it needs no database (dates are
+  strings). Request bodies stay with their handlers.
 - `cmd/medewid` — the daemon binary (mTLS API, plaintext health listener).
 - `cmd/medewictl` — client for status, power, release/reclaim, marks, brew notes, backups,
   `apply`, and the inventory and recipes (`roaster`, `coffee`, `drink`,

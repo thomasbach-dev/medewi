@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/thomasbach-dev/medewi/apijson"
 )
 
 // The commands that watch and steer medewid and the machine: status,
@@ -25,40 +27,6 @@ func init() {
 	recordCommands["reclaim"] = reclaimMain
 }
 
-// statusReply is the part of GET /api/status that status prints.
-type statusReply struct {
-	Connected     bool       `json:"connected"`
-	SpecOK        bool       `json:"spec_ok"`
-	Ready         bool       `json:"ready"`
-	MachineReady  bool       `json:"machine_ready"`
-	BrewOpen      bool       `json:"brew_open"`
-	ReleasedUntil *time.Time `json:"released_until"`
-	Power         string     `json:"power"`
-	Firmware      string     `json:"firmware"`
-	Temp          *float64   `json:"temp"`
-	Setpoint      *float64   `json:"setpoint"`
-	Display       *struct {
-		Rows []string `json:"rows"`
-	} `json:"display"`
-	LastBrew *struct {
-		ID        int64    `json:"id"`
-		StartedAt string   `json:"started_at"`
-		Kind      string   `json:"kind"`
-		DurationS float64  `json:"duration_s"`
-		PeakBar   float64  `json:"peak_bar"`
-		VolumeML  *float64 `json:"volume_ml"`
-		Notes     string   `json:"notes"`
-		Link      string   `json:"link"`
-	} `json:"last_brew"`
-	Apply *struct {
-		ID      string `json:"id"`
-		State   string `json:"state"`
-		Message string `json:"message"`
-	} `json:"apply"`
-	ReadStale  bool   `json:"machine_read_stale"`
-	StaleLabel string `json:"stale_label"`
-}
-
 func statusMain(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "status", "", "status")
 	if code, done := c.parse(args, 0); done {
@@ -67,7 +35,7 @@ func statusMain(cfg *config, args []string, e env) int {
 	if code, ok := c.connect(); !ok {
 		return code
 	}
-	var s statusReply
+	var s apijson.Status
 	if code := c.call(http.MethodGet, "/api/status", nil, &s); code != 0 {
 		return code
 	}
@@ -75,7 +43,7 @@ func statusMain(cfg *config, args []string, e env) int {
 	return 0
 }
 
-func printStatus(w io.Writer, s *statusReply) {
+func printStatus(w io.Writer, s *apijson.Status) {
 	num := func(f *float64) string {
 		if f == nil {
 			return "unknown"
@@ -95,7 +63,7 @@ func printStatus(w io.Writer, s *statusReply) {
 	last := "none"
 	if b := s.LastBrew; b != nil {
 		last = fmt.Sprintf("id=%d kind=%s started=%s duration_s=%g peak_bar=%g volume_ml=%s",
-			b.ID, b.Kind, b.StartedAt, b.DurationS, b.PeakBar, num(b.VolumeML))
+			b.ID, b.Kind, b.StartedAt.Format(time.RFC3339Nano), b.DurationS, b.PeakBar, num(b.VolumeML))
 		switch { // a flush belongs to no recipe
 		case b.Link != "":
 			last += " link=" + b.Link

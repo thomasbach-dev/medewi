@@ -16,6 +16,8 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/thomasbach-dev/medewi/apijson"
+
 	"github.com/thomasbach-dev/medewi/internal/cli"
 )
 
@@ -24,38 +26,6 @@ const confirmWord = "apply"
 
 // applyForms names the forms of apply, for a usage error.
 const applyForms = "apply needs exactly one of --set PATH=VALUE (or --json FILE), --confirm ID, --retry ID, --rollback ID, --close, --status"
-
-// applyRec is an apply as GET /api/apply shows it: a plan or a record.
-type applyRec struct {
-	ID       string        `json:"id"`
-	State    string        `json:"state"`
-	Action   string        `json:"action"`
-	Firmware string        `json:"firmware"`
-	Changes  []applyChange `json:"changes"`
-	Power    string        `json:"power"`
-	Blind    bool          `json:"blind"`
-	Expires  *time.Time    `json:"expires"`
-	Steps    []applyStep   `json:"steps"`
-	Result   string        `json:"result"`
-	Message  string        `json:"message"`
-	Findings []string      `json:"findings"`
-	Advice   string        `json:"advice"`
-	// FirstOpen is the first reason the apply was open; "" if never.
-	FirstOpen string `json:"first_open"`
-}
-
-type applyChange struct {
-	Path       string `json:"path"`
-	Old        string `json:"old"`
-	New        string `json:"new"`
-	AlreadySet bool   `json:"already_set"`
-	Word       bool   `json:"word"` // the menu shows a word (old); new is the number stored
-}
-
-type applyStep struct {
-	At   time.Time `json:"at"`
-	Text string    `json:"text"`
-}
 
 // applyOpts is the parsed command line of apply.
 type applyOpts struct {
@@ -269,7 +239,7 @@ func (c *applyClient) plan(o applyOpts) int {
 		}
 		return code
 	}
-	var p applyRec
+	var p apijson.Apply
 	if err := json.Unmarshal(body, &p); err != nil || p.ID == "" {
 		return c.fail("plan: cannot read the answer: %s", bytes.TrimSpace(body))
 	}
@@ -330,7 +300,7 @@ func (c *applyClient) saveBackup(id, firmware, dir, what string) (line, oldImage
 
 // planText is the plan: its id, firmware, run-out time with the time
 // left from now, and changes.
-func planText(p applyRec, now time.Time) string {
+func planText(p apijson.Apply, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "plan %s (firmware %s)", p.ID, p.Firmware)
 	if p.Expires != nil {
@@ -355,7 +325,7 @@ func leftText(d time.Duration) string {
 
 // changesText lists the changes, one per line, and says so when none of
 // them changes anything.
-func changesText(cs []applyChange) string {
+func changesText(cs []apijson.Change) string {
 	width := 0
 	for _, ch := range cs {
 		width = max(width, len([]rune(ch.Path)))
@@ -395,7 +365,7 @@ and comes back as after a power-on: it heats, and cold mode is lost.
 `
 
 // costText is what the plan costs.
-func costText(p applyRec) string {
+func costText(p apijson.Apply) string {
 	s := resetText
 	switch p.Power {
 	case "eco", "standby":
@@ -438,7 +408,7 @@ func (c *applyClient) ask(sum, noTTY string) int {
 }
 
 // getApply fetches the current or last apply; nil with a nil error for none.
-func (c *applyClient) getApply() (*applyRec, error) {
+func (c *applyClient) getApply() (*apijson.Apply, error) {
 	resp, body, err := get(c.client, c.base+"/api/apply")
 	if err != nil {
 		return nil, err
@@ -449,7 +419,7 @@ func (c *applyClient) getApply() (*applyRec, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s: %s", resp.Status, apiError(body))
 	}
-	var a applyRec
+	var a apijson.Apply
 	if err := json.Unmarshal(body, &a); err != nil {
 		return nil, fmt.Errorf("cannot read the answer: %w", err)
 	}
@@ -566,7 +536,7 @@ func (c *applyClient) follow(id, oldImage string) int {
 
 // messageLine is the closing message as a line, or "" when there is none
 // or it is the last step already (medewid stores it as one).
-func messageLine(a applyRec) string {
+func messageLine(a apijson.Apply) string {
 	if a.Message == "" || (len(a.Steps) > 0 && a.Steps[len(a.Steps)-1].Text == a.Message) {
 		return ""
 	}
@@ -574,7 +544,7 @@ func messageLine(a applyRec) string {
 }
 
 // closedEnd maps a closed apply's result to the exit code.
-func (c *applyClient) closedEnd(a applyRec) int {
+func (c *applyClient) closedEnd(a apijson.Apply) int {
 	for _, f := range a.Findings {
 		c.out("finding: " + f + "\n")
 	}
@@ -589,7 +559,7 @@ func (c *applyClient) closedEnd(a applyRec) int {
 }
 
 // openEnd says that the apply is open and what to do.
-func (c *applyClient) openEnd(w io.Writer, a applyRec, oldImage string) {
+func (c *applyClient) openEnd(w io.Writer, a apijson.Apply, oldImage string) {
 	retry := fmt.Sprintf("  medewictl apply --retry %s      send the new settings again\n", a.ID)
 	rollback := fmt.Sprintf("  medewictl apply --rollback %s   send the old settings\n", a.ID)
 	lines := retry + rollback
@@ -617,7 +587,7 @@ func (c *applyClient) closeOpen() int {
 	if resp.StatusCode != http.StatusOK {
 		return c.fail("close refused (%s): %s", resp.Status, apiError(body))
 	}
-	var a applyRec
+	var a apijson.Apply
 	if err := json.Unmarshal(body, &a); err != nil {
 		return c.fail("close: cannot read the answer: %s", bytes.TrimSpace(body))
 	}

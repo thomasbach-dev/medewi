@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -18,12 +18,6 @@ func (a *api) choiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/choice/next", func(w http.ResponseWriter, r *http.Request) {
 		a.setChoice(w, r, func(id *int64) error { return a.d.Store().SetNext(r.Context(), id, a.d.tn.now()) })
 	})
-}
-
-type choiceJSON struct {
-	DefaultRecipeID *int64     `json:"default_recipe_id"`
-	NextRecipeID    *int64     `json:"next_recipe_id"`
-	NextUntil       *time.Time `json:"next_until"` // null without a next
 }
 
 // choice reads the default and the next by the daemon's clock; a next that
@@ -42,7 +36,9 @@ func (a *api) getChoice(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, choiceJSON{c.DefaultRecipeID, c.NextRecipeID, c.NextUntil()})
+	writeJSON(w, http.StatusOK, apijson.Choice{
+		DefaultRecipeID: c.DefaultRecipeID, NextRecipeID: c.NextRecipeID, NextUntil: c.NextUntil(),
+	})
 }
 
 // recipeIDField parses a recipe_id that was given: a positive id, or null

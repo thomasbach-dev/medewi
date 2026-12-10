@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/backup"
 )
 
@@ -14,21 +15,16 @@ func init() {
 	recordCommands["profile"] = profileMain
 }
 
-type lineageRec struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-}
-
 type profileRec struct {
-	ID         int64          `json:"id"`
-	Name       string         `json:"name"`
-	Label      string         `json:"label"`
-	CreatedAt  time.Time      `json:"created_at"`
-	ArchivedAt *time.Time     `json:"archived_at"`
-	MadeFromID *int64         `json:"made_from_id"`
-	Fields     backup.Profile `json:"fields"`
-	Lineage    []lineageRec   `json:"lineage"`
-	InSlots    []int          `json:"in_slots"`
+	ID         int64             `json:"id"`
+	Name       string            `json:"name"`
+	Label      string            `json:"label"`
+	CreatedAt  time.Time         `json:"created_at"`
+	ArchivedAt *time.Time        `json:"archived_at"`
+	MadeFromID *int64            `json:"made_from_id"`
+	Fields     backup.Profile    `json:"fields"`
+	Lineage    []apijson.Lineage `json:"lineage"`
+	InSlots    []int             `json:"in_slots"`
 }
 
 // profileBody is what PUT /api/profiles/{id} takes: both fields.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/systime"
 )
 
@@ -19,56 +20,7 @@ func init() {
 // maxBrews is the most brews the daemon lists in one answer.
 const maxBrews = 500
 
-type brewRecipeRec struct {
-	RecipeID   int64  `json:"recipe_id"`
-	VersionSeq int    `json:"version_seq"`
-	CoffeeName string `json:"coffee_name"`
-	DrinkName  string `json:"drink_name"`
-	// BatchGramsInG is the grams in of the recipe's batch; nil without.
-	BatchGramsInG *float64 `json:"batch_grams_in_g"`
-}
-
-type reportedRec struct {
-	Label       string   `json:"label"`
-	SetpointC   *float64 `json:"setpoint_c"`
-	ProfileID   *int64   `json:"profile_id"`
-	ProfileName string   `json:"profile_name"`
-}
-
-type deviationRec struct {
-	Profile     string `json:"profile"`
-	Temperature string `json:"temperature"`
-	Says        struct {
-		ProfileID    *int64   `json:"profile_id"`
-		ProfileName  string   `json:"profile_name"`
-		ProfileLabel string   `json:"profile_label"`
-		TemperatureC float64  `json:"temperature_c"`
-		Dose         string   `json:"dose"`
-		DoseVolumeML *float64 `json:"dose_volume_ml"`
-	} `json:"says"`
-}
-
-type suggestionRec struct {
-	RecipeID   int64  `json:"recipe_id"`
-	CoffeeName string `json:"coffee_name"`
-	DrinkName  string `json:"drink_name"`
-}
-
-type brewRec struct {
-	ID         int64          `json:"id"`
-	StartedAt  time.Time      `json:"started_at"`
-	Kind       string         `json:"kind"`
-	DurationS  float64        `json:"duration_s"`
-	VolumeML   *float64       `json:"volume_ml"`
-	Notes      string         `json:"notes"`
-	Link       string         `json:"link"`
-	Recipe     *brewRecipeRec `json:"recipe"`
-	Reported   reportedRec    `json:"reported"`
-	GramsInG   *float64       `json:"grams_in_g"`
-	GramsOutG  *float64       `json:"grams_out_g"`
-	Deviation  *deviationRec  `json:"deviation"`
-	Suggestion *suggestionRec `json:"suggestion"`
-}
+type brewRec apijson.Brew
 
 // weights is "18.2 g in  44 g out (1:2.4)", or only the weight that is set.
 // The ratio is grams out per gram in: the brew's own grams in, else the

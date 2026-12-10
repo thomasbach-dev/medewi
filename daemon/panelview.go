@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/store"
 )
@@ -207,7 +208,7 @@ func recipeCards(recipes []store.Recipe, c store.Choice, rep store.Reported, now
 // when it did not, or when nothing could be compared. The machine's side
 // is the reported profile's name (its label without one), the recipe's
 // side its profile's name (or label).
-func ranWith(b brewJSON) string {
+func ranWith(b apijson.Brew) string {
 	d := b.Deviation
 	if d == nil {
 		return ""

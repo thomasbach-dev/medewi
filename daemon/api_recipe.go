@@ -8,8 +8,8 @@ import (
 	"math"
 	"net/http"
 	"strings"
-	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/store"
 )
@@ -68,52 +68,18 @@ func (a *api) describeRecipe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toRecipeJSON(rec, c))
 }
 
-type versionJSON struct {
-	ID           int64     `json:"id"`
-	Seq          int       `json:"seq"`
-	CreatedAt    time.Time `json:"created_at"`
-	TemperatureC float64   `json:"temperature_c"`
-	Grind        string    `json:"grind"`
-	TargetOutG   float64   `json:"target_out_g"`
-	Dose         string    `json:"dose"`
-	DoseVolumeML *float64  `json:"dose_volume_ml"`
-	Note         string    `json:"note"`
-	ProfileID    *int64    `json:"profile_id"`
-	ProfileName  string    `json:"profile_name"`
-	ProfileLabel string    `json:"profile_label"`
-}
-
-func toVersionJSON(v store.RecipeVersion) versionJSON {
-	return versionJSON(v)
-}
-
-type recipeJSON struct {
-	ID            int64       `json:"id"`
-	BatchID       int64       `json:"batch_id"`
-	DrinkID       int64       `json:"drink_id"`
-	CoffeeName    string      `json:"coffee_name"`
-	DrinkName     string      `json:"drink_name"`
-	GramsIn       *float64    `json:"grams_in"`
-	DosesLeft     *int        `json:"doses_left"`
-	BatchFinished bool        `json:"batch_finished"`
-	CreatedAt     time.Time   `json:"created_at"`
-	Ratio         *float64    `json:"ratio"`
-	Current       versionJSON `json:"current"`
-	Default       bool        `json:"default"`
-	Next          bool        `json:"next"`
-	NextUntil     *time.Time  `json:"next_until"` // null unless next
-	// Description is the barista's line on the drink; "" when not given.
-	Description string `json:"description"`
+func toVersionJSON(v store.RecipeVersion) apijson.Version {
+	return apijson.Version(v)
 }
 
 // toRecipeJSON is r with its marks from c.
-func toRecipeJSON(r store.Recipe, c store.Choice) recipeJSON {
+func toRecipeJSON(r store.Recipe, c store.Choice) apijson.Recipe {
 	var ratio *float64
 	if x := r.Ratio(); x != nil {
 		y := math.Round(*x*100) / 100
 		ratio = &y
 	}
-	out := recipeJSON{
+	out := apijson.Recipe{
 		ID: r.ID, BatchID: r.BatchID, DrinkID: r.DrinkID, CoffeeName: r.CoffeeName, DrinkName: r.DrinkName,
 		GramsIn: r.GramsIn, DosesLeft: r.DosesLeft, BatchFinished: r.BatchFinished, CreatedAt: r.CreatedAt,
 		Ratio: ratio, Current: toVersionJSON(r.Current),
@@ -229,7 +195,7 @@ func (a *api) listRecipes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out := make([]recipeJSON, 0, len(rs))
+	out := make([]apijson.Recipe, 0, len(rs))
 	for _, x := range rs {
 		out = append(out, toRecipeJSON(x, c))
 	}
@@ -256,10 +222,7 @@ func (a *api) getRecipe(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out := struct {
-		recipeJSON
-		Versions []versionJSON `json:"versions"`
-	}{toRecipeJSON(rec, c), make([]versionJSON, 0, len(vs))}
+	out := apijson.RecipeDetail{Recipe: toRecipeJSON(rec, c), Versions: make([]apijson.Version, 0, len(vs))}
 	for _, v := range vs {
 		out.Versions = append(out.Versions, toVersionJSON(v))
 	}
@@ -347,7 +310,7 @@ func (a *api) addRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
-		recipeJSON
+		apijson.Recipe
 		Warnings []string `json:"warnings,omitempty"`
 	}{toRecipeJSON(rec, c), temperatureWarnings(v.TemperatureC, p)})
 }
@@ -380,7 +343,7 @@ func (a *api) addRecipeVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
-		versionJSON
+		apijson.Version
 		Warnings []string `json:"warnings,omitempty"`
 	}{toVersionJSON(nv), temperatureWarnings(nv.TemperatureC, p)})
 }

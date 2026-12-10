@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/store"
 )
@@ -22,7 +23,7 @@ func (a *api) panelShotRoutes(mux *http.ServeMux) {
 // shotCard is one shot with everything the barista can do to it. Said is
 // what the last action did, Msg why it was refused.
 type shotCard struct {
-	brewJSON
+	apijson.Brew
 	At        time.Time // the start, in the daemon's zone
 	Deviation string    // see ranWith
 	// CanAdjust: the shot is linked to a recipe of an open batch, so a new
@@ -82,7 +83,7 @@ func (v *shotView) card(b store.Brew, said, msg string) (shotCard, error) {
 		return shotCard{}, err
 	}
 	c := shotCard{
-		brewJSON: j, At: b.StartedAt.In(v.loc), Deviation: ranWith(j),
+		Brew: j, At: b.StartedAt.In(v.loc), Deviation: ranWith(j),
 		Targets: v.targets, Said: said, Msg: msg,
 	}
 	if j.Recipe != nil {

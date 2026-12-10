@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"time"
 
+	"github.com/thomasbach-dev/medewi/apijson"
 	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/store"
 )
@@ -22,44 +22,18 @@ func (a *api) machineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/machine/reads", a.machineReads)
 }
 
-type readSlotJSON struct {
-	Slot        int    `json:"slot"`
-	Label       string `json:"label"`
-	ProfileID   *int64 `json:"profile_id"`
-	ProfileName string `json:"profile_name"` // "" for an empty slot
-	Archived    bool   `json:"profile_archived"`
-}
-
-type readJSON struct {
-	ID         int64          `json:"id"`
-	ReadAt     time.Time      `json:"read_at"`
-	LastSeenAt time.Time      `json:"last_seen_at"`
-	Origin     string         `json:"origin"`
-	Firmware   string         `json:"firmware"`
-	InUse      int            `json:"in_use"`
-	SetpointC  *float64       `json:"setpoint_c"`
-	Slots      []readSlotJSON `json:"slots"`
-	Shared     backup.Shared  `json:"shared"`
-	Doses      []backup.Dose  `json:"doses"`
-}
-
-type refusalJSON struct {
-	At      time.Time `json:"at"`
-	Message string    `json:"message"`
-}
-
 // toReadJSON gives r with the library name and archive mark of each
 // slot's profile.
-func (a *api) toReadJSON(r store.MachineRead) (readJSON, error) {
-	slots := make([]readSlotJSON, len(r.Slots))
+func (a *api) toReadJSON(r store.MachineRead) (apijson.MachineRead, error) {
+	slots := make([]apijson.ReadSlot, len(r.Slots))
 	for i, sl := range r.Slots {
-		slots[i] = readSlotJSON{Slot: sl.Slot, Label: sl.Label, ProfileID: sl.ProfileID}
+		slots[i] = apijson.ReadSlot{Slot: sl.Slot, Label: sl.Label, ProfileID: sl.ProfileID}
 		if sl.ProfileID == nil {
 			continue
 		}
 		p, err := a.d.Store().Profile(*sl.ProfileID)
 		if err != nil {
-			return readJSON{}, err
+			return apijson.MachineRead{}, err
 		}
 		slots[i].ProfileName = p.Name
 		slots[i].Archived = p.ArchivedAt != nil
@@ -68,9 +42,10 @@ func (a *api) toReadJSON(r store.MachineRead) (readJSON, error) {
 	if doses == nil {
 		doses = []backup.Dose{}
 	}
-	return readJSON{
-		r.ID, r.ReadAt, r.LastSeenAt, r.Origin, r.Firmware, r.InUse, r.SetpointC,
-		slots, r.Shared, doses,
+	return apijson.MachineRead{
+		ID: r.ID, ReadAt: r.ReadAt, LastSeenAt: r.LastSeenAt, Origin: r.Origin,
+		Firmware: r.Firmware, InUse: r.InUse, SetpointC: r.SetpointC,
+		Slots: slots, Shared: r.Shared, Doses: doses,
 	}, nil
 }
 
@@ -99,9 +74,9 @@ func (a *api) machineRead(w http.ResponseWriter, r *http.Request) {
 // machine answers the last read, whether it is stale, and the last
 // refusal. Without a read it is 404, naming the last refusal if any.
 func (a *api) machine(w http.ResponseWriter, _ *http.Request) {
-	var refusal *refusalJSON
+	var refusal *apijson.Refusal
 	if rr := a.d.Status().ReadRefusal; rr != nil {
-		refusal = &refusalJSON{rr.At, rr.Message}
+		refusal = &apijson.Refusal{At: rr.At, Message: rr.Message}
 	}
 	mr, err := a.d.Store().LastMachineRead()
 	if errors.Is(err, store.ErrNotFound) {
@@ -122,12 +97,9 @@ func (a *api) machine(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	st := a.d.Status()
-	writeJSON(w, http.StatusOK, struct {
-		Read        readJSON     `json:"read"`
-		Stale       bool         `json:"stale"`
-		StaleLabel  string       `json:"stale_label"`
-		LastRefusal *refusalJSON `json:"last_refusal"`
-	}{out, st.MachineReadStale, st.StaleLabel, refusal})
+	writeJSON(w, http.StatusOK, apijson.MachineShow{
+		Read: out, Stale: st.MachineReadStale, StaleLabel: st.StaleLabel, LastRefusal: refusal,
+	})
 }
 
 // machineReads lists the newest reads, up to limit (default 20, 1-200).
@@ -146,7 +118,7 @@ func (a *api) machineReads(w http.ResponseWriter, r *http.Request) {
 		storeFail(w, "machine reads", "", err)
 		return
 	}
-	out := make([]readJSON, len(rs))
+	out := make([]apijson.MachineRead, len(rs))
 	for i, mr := range rs {
 		if out[i], err = a.toReadJSON(mr); err != nil {
 			storeFail(w, "machine reads", "", err)
