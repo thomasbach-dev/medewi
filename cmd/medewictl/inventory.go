@@ -25,6 +25,7 @@ func init() {
 	recordCommands["roaster"] = roasterMain
 	recordCommands["coffee"] = coffeeMain
 	recordCommands["drink"] = drinkMain
+	recordCommands["apply"] = applyMain
 }
 
 // apiCall runs one request and decodes a 200 body into out (nil: ignore). For
@@ -60,14 +61,7 @@ func apiCall(e env, client *http.Client, method, url string, body, out any) int 
 // status it prints "medewictl: <the body's error text>" and returns 1.
 func decodeReply(e env, resp *http.Response, raw []byte, out any) int {
 	if resp.StatusCode != http.StatusOK {
-		var r struct {
-			Error string `json:"error"`
-		}
-		msg := fmt.Sprintf("%s: %s", resp.Status, bytes.TrimSpace(raw))
-		if json.Unmarshal(raw, &r) == nil && r.Error != "" {
-			msg = r.Error
-		}
-		_, _ = fmt.Fprintf(e.stderr, "medewictl: %s\n", msg)
+		_, _ = fmt.Fprintf(e.stderr, "medewictl: %s\n", replyError(resp, raw))
 		return 1
 	}
 	if out != nil {
@@ -77,6 +71,18 @@ func decodeReply(e env, resp *http.Response, raw []byte, out any) int {
 		}
 	}
 	return 0
+}
+
+// replyError is the message of a reply that is not 200: the daemon's
+// error text, else the status and the body.
+func replyError(resp *http.Response, raw []byte) string {
+	var r struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(raw, &r) == nil && r.Error != "" {
+		return r.Error
+	}
+	return fmt.Sprintf("%s: %s", resp.Status, bytes.TrimSpace(raw))
 }
 
 // dateArg reads a date option: "none" clears (nil), otherwise a systime
@@ -113,6 +119,12 @@ type recordCmd struct {
 	base   string
 }
 
+// runErr reports a failure at run time: exit 1.
+func runErr(e env, format string, a ...any) int {
+	return cli.Fail(e.stderr, "medewictl", 1, format, a...)
+}
+
+// usageErr reports a usage error: exit 2.
 func usageErr(e env, format string, a ...any) int {
 	return cli.Fail(e.stderr, "medewictl", 2, format, a...)
 }
@@ -127,14 +139,15 @@ func newAction(cfg *config, e env, kind, action, line string) *recordCmd {
 	return &recordCmd{cfg: cfg, e: e, fs: fs}
 }
 
-// parse reads the flags (anywhere among the positionals). done is true when
-// the caller returns code; wantArgs is the number of positional arguments.
+// parse reads the flags (anywhere among the positionals, unless the action
+// turned that off). done is true when the caller returns code; wantArgs is
+// the number of positional arguments, or -1 when the action checks them.
 func (c *recordCmd) parse(args []string, wantArgs int) (code int, done bool) {
 	if code, done := cli.Parse("medewictl", c.fs, args, c.e.stderr); done {
 		return code, true
 	}
 	c.args = c.fs.Args()
-	if len(c.args) != wantArgs {
+	if wantArgs >= 0 && len(c.args) != wantArgs {
 		c.fs.Usage()
 		return 2, true
 	}
@@ -179,6 +192,11 @@ func recordMain(kind string, cfg *config, args []string, e env, actions map[stri
 		return usageErr(e, "%s: unknown action %q (see medewictl --help)", kind, args[0])
 	}
 	return f(cfg, args[1:], e)
+}
+
+// call runs one request against path (see apiCall).
+func (c *recordCmd) call(method, path string, body, out any) int {
+	return apiCall(c.e, c.client, method, c.base+path, body, out)
 }
 
 // listAll reads the list at path into out.
