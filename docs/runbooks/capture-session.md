@@ -235,32 +235,12 @@ Record the answer in the manifest notes and fix code/simulator if wrong.
 
 ## 5. Firmware-flash gate
 
-Some firmware upgrades reset ALL settings, hence the backup first. After
-every firmware flash, before anything else talks to the machine:
-
-1. Release the machine from the medewi daemon: `medewictl release --until=+1h`
-   (long enough for the flash and the gate; `medewictl reclaim` when done;
-   fallback: `systemctl stop medewid`).
-2. **Before** flashing, back up the settings and record the pre-flash state
-   (nothing from here is committed):
-   ```sh
-   FW=3.2   # firmware now on the machine, from the banner "$id: leva! (3.2)"
-   PREFLASH_DIR="private/preflash-$FW"
-   go run ./cmd/levacap capture --commands --out "$PREFLASH_DIR"
-   ```
-   Then flash per the vendor procedure (`rancilio.org`, "Update").
-   `levacap` never goes near port 2323.
-3. Copy the new release's XML into Status Monitor's `config/` directory
-   AND update the local copy behind `MEDEWI_XML_PATH` (new file, then
-   update `.envrc`).
-4. Run `go run ./cmd/levacap conform --max readonly`; compare its output and
-   the `MC?` name against the pre-flash capture by hand. A name that does
-   not match the XML file means: fix the XML copy first.
-5. Re-run `go run ./cmd/levacap conform --max stream` so reports are decoded
-   against the new XML layout. If settings were reset, restore them from the
-   `MCu` backup (vendor procedure).
-6. When both runs pass, restart the daemon (its startup handshake re-checks
-   the XML name).
+The whole firmware update, from the backup before the flash to the gate
+after it, is in [firmware-update.md](firmware-update.md). Its gate is
+section 1 of this runbook: `conform --max readonly` and `--max stream`,
+run on the old firmware as the reference and on the new one with the
+new XML. The flash itself is the barista's, with the vendor's tool;
+`levacap` never goes near port 2323.
 
 ## 6. If something fails
 

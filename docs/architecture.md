@@ -100,7 +100,9 @@ flowchart LR
 
 The daemon can give the machine up until a given time (`medewictl
 release`, `POST /api/release`) so that another client (a conformance
-run, a firmware flash) gets a clean line. The release end is persisted in
+run, a restore) gets a clean line; for a firmware flash the service is
+stopped as well
+([runbook](runbooks/firmware-update.md)). The release end is persisted in
 the database, so it holds across a daemon restart; while it lasts the
 daemon sends nothing, not even at startup or shutdown, and the
 supervision loop does not reconnect. It ends at the stored time or on
