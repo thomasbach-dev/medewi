@@ -13,6 +13,7 @@ import (
 func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	fs := subFlags("show", stderr)
 	format := addFormat(fs)
+	newest := addNewest(fs)
 	eeprom := fs.Bool("eeprom", false, "list the EEPROM entries (needs the MCm file)")
 	prefix := addPath(fs)
 	fields := fs.String("fields", "", "only these columns, in this order (a,b,c)")
@@ -20,7 +21,7 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	if code, done := parse(fs, args, format, stderr); done {
 		return code
 	}
-	bks, code := loadBackups(fs.Args(), stderr)
+	bks, code := loadBackups(fs.Args(), *newest, stderr)
 	if code != 0 {
 		return code
 	}

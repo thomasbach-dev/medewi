@@ -307,7 +307,17 @@ backup and list it:
 D=private/backups
 medewictl backup --out "$D"
 levabak show --path 'PID 1/' "$D"    # the settings of one menu, with their paths
+levabak show --newest --hide-unset --path 'Profiles/' "$D"   # the newest backup; only what is set
 ```
+
+To check the plan's paths and values offline first, against the newest
+backup, with no image written:
+
+```sh
+levabak write --check --newest --set 'PID 1/Eco=79' "$D"
+```
+
+It prints the change rows or refuses as the apply would.
 
 Some names appear in more than one menu; the unit tells them apart
 (minutes, degrees).

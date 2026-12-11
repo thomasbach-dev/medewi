@@ -42,7 +42,7 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	if fs.Changed("limit") && *format != "text" {
 		return fail(stderr, 2, "--limit is for --format text; jsonl and csv print every row (use --section or --path to narrow them)")
 	}
-	bks, tk, code := loadBackupsTaken(fs.Args(), stderr)
+	bks, tk, code := loadBackupsTaken(fs.Args(), false, stderr)
 	if code != 0 {
 		return code
 	}

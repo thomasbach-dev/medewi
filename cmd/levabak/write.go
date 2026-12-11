@@ -17,6 +17,7 @@ import (
 func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	fs := subFlags("write", stderr)
 	format := addFormat(fs)
+	newest := addNewest(fs)
 	out := fs.String("out", "", "the MCm file to write (required, unless --check)")
 	check := fs.Bool("check", false, "do everything write does, but write no file (an offline check of the edits)")
 	sets := fs.StringArray("set", nil, "set the EEPROM entry of an MCu path: PATH=VALUE (repeatable)")
@@ -46,7 +47,7 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		seen[e.path] = true
 		edits = append(edits, e)
 	}
-	bks, code := loadBackups(fs.Args(), stderr)
+	bks, code := loadBackups(fs.Args(), *newest, stderr)
 	if code != 0 {
 		return code
 	}

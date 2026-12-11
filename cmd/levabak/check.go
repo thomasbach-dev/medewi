@@ -11,10 +11,11 @@ import (
 func checkCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	fs := subFlags("check", stderr)
 	format := addFormat(fs)
+	newest := addNewest(fs)
 	if code, done := parse(fs, args, format, stderr); done {
 		return code
 	}
-	bks, code := loadBackups(fs.Args(), stderr)
+	bks, code := loadBackups(fs.Args(), *newest, stderr)
 	if code != 0 {
 		return code
 	}

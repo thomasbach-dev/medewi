@@ -1005,7 +1005,7 @@ func TestApplyHelpTellsPaths(t *testing.T) {
 			"medewictl backup --out DIR\n",
 			"levabak show --path 'PID 1/' DIR",
 			"the unit tells them apart",
-			"levabak write --check --set 'PATH=VALUE' BACKUP",
+			"levabak write --check --newest --set 'PATH=VALUE' DIR",
 			"VALUE is a number as levabak show prints it; the unit may be left out\n",
 			"(50 or 50min); - means \"not set\" where the setting has that.\n",
 		}},

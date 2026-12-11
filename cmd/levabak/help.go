@@ -64,6 +64,16 @@ be "-") and, with no rows, no header at all: use jsonl or csv for exact
 values. Offsets print as 0x0173. All output is UTF-8 (the dumps are
 Latin-1; the degree sign arrives as °).
 
+check, show and write take --newest: of all the backups the BACKUPs
+resolve to, only the newest complete one (an MCu and an MCm file) is
+used, so "show --newest DIR" reads the last backup of DIR with no ls.
+"Newest" is the time in the file names, not the modification time, so
+a copy or a touch cannot change it; of equal times the later one. Files
+without a time in their name and backups of one kind are never picked,
+which leaves an edited image out. stderr names the pick: levabak: newest
+backup: PATH. A directory with no complete backup is an error (exit 1).
+Without --newest a directory means every backup in it, as above.
+
 show and diff take --path PREFIX: keep only rows whose path (diff: setting
 key) starts with PREFIX, a plain case-sensitive string prefix. A trailing
 "/" selects a whole menu: --path 'PID 1/'. With --eeprom (and in diff's
@@ -103,7 +113,7 @@ subcommand), the sensitive-data note and exit codes: levabak --help`
 var subHelps = []subHelp{
 	{
 		name: "check",
-		text: `usage: levabak [--firmware V] check [--format F] BACKUP ...
+		text: `usage: levabak [--firmware V] check [--format F] [--newest] BACKUP ...
 
 check asks of each backup: is it whole? It prints one row per problem:
 src, note, line, kind, problem. kind is mcu (a line breaking the menu
@@ -148,7 +158,7 @@ one.)`,
 	},
 	{
 		name: "show",
-		text: `usage: levabak [--firmware V] show [--format F] [--path PREFIX]
+		text: `usage: levabak [--firmware V] show [--format F] [--newest] [--path PREFIX]
              [--hide-unset] [--fields LIST] [--eeprom] BACKUP ...
 
 show lists the settings of each backup's MCu: one row per setting with
@@ -202,6 +212,7 @@ only when its flag byte says the test ran. There
 			"  levabak show --path 'PID 1/' --format csv BACKUP > pid1.csv  # one menu, as a spreadsheet",
 			"  levabak show --hide-unset --path 'Profiles/' x.mcu.txt   # only the points that are set",
 			"  levabak show --fields path,value x.mcu.txt              # without src and note",
+			"  levabak show --newest --hide-unset --path 'Profiles/' DIR  # the newest backup of DIR",
 			"  levabak show --eeprom --format csv private/backups/ | grep 0x0173  # Kc over time",
 		},
 	},
@@ -286,8 +297,8 @@ first; the block moves, so their offset counts from its start
 	{
 		name: "write",
 		text: `usage: levabak [--firmware V] write (--out FILE | --check)
-             [--set PATH=VALUE ...] [--standard-eof] [--force] [--format F]
-             BACKUP
+             [--newest] [--set PATH=VALUE ...] [--standard-eof] [--force]
+             [--format F] BACKUP
 
 write takes the EEPROM image of exactly one backup (its MCm file) and
 writes it as a new MCm file to --out FILE. It writes that file and
@@ -332,6 +343,7 @@ backup (TIMESTAMP_FIRMWARE_NOTE.mcm.hex) and check, show --eeprom and
 diff read it.`,
 		examples: []string{
 			"  levabak write --check --set 'Eco/Eco=50' x.mcm.hex       # check a plan for medewictl apply; no file",
+			"  levabak write --check --newest --set 'Eco/Eco=50' DIR    # the same against DIR's newest backup",
 			"  levabak write --out copy.mcm.hex x.mcm.hex               # the same image again",
 			"  levabak write --out \"$D\"/2026-11-10T094200Z_3.2_edit.mcm.hex --set 'Eco/Eco=50' \"$D\"/2026-11-10T094200Z_3.2.mcm.hex",
 		},

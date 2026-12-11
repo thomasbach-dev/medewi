@@ -95,8 +95,8 @@ func fwOf(b *backup.Backup, override string) string {
 
 // loadBackups resolves and loads the BACKUP arguments. Resolve notes go to
 // stderr as warnings. A non-zero code means the caller returns it.
-func loadBackups(args []string, stderr io.Writer) (bks []backup.Backup, code int) {
-	bks, _, code = loadBackupsTaken(args, stderr)
+func loadBackups(args []string, newest bool, stderr io.Writer) (bks []backup.Backup, code int) {
+	bks, _, code = loadBackupsTaken(args, newest, stderr)
 	return bks, code
 }
 
@@ -106,7 +106,7 @@ type taken struct{ mcm, mcu []string }
 
 // loadBackupsTaken is loadBackups that also says which files it took
 // along from next to a file named alone (backup.AddSiblings).
-func loadBackupsTaken(args []string, stderr io.Writer) (bks []backup.Backup, tk taken, code int) {
+func loadBackupsTaken(args []string, newest bool, stderr io.Writer) (bks []backup.Backup, tk taken, code int) {
 	if len(args) == 0 {
 		return nil, tk, fail(stderr, 2, "no BACKUP given (a *.mcu.txt or *.mcm.hex file, or a directory)")
 	}
@@ -127,8 +127,38 @@ func loadBackupsTaken(args []string, stderr io.Writer) (bks []backup.Backup, tk 
 			tk.mcu = append(tk.mcu, bks[i].MCuPath)
 		}
 	}
+	if newest {
+		var ok bool
+		if bks, ok = newestOf(bks); !ok {
+			for _, n := range notes {
+				warn(stderr, "%s", shortNote(n))
+			}
+			return nil, tk, fail(stderr, 1, "no complete backup (an MCu and an MCm file) in %v", args)
+		}
+		warn(stderr, "newest backup: %s", shortSrc(bks[0].Src))
+	}
 	bks, code = loadResolved(bks, notes, args, stderr)
 	return bks, tk, code
+}
+
+// newestOf picks the newest complete backup (both an MCu and an MCm
+// file) by the time in its file names, which a copy or a touch does not
+// change; of equal times the later one. Backups without a time in their
+// names are never picked. ok is false when there is none.
+func newestOf(bks []backup.Backup) (picked []backup.Backup, ok bool) {
+	best := -1
+	for i, b := range bks {
+		if b.MCuPath == "" || b.MCmPath == "" || b.Time.IsZero() {
+			continue
+		}
+		if best < 0 || !b.Time.Before(bks[best].Time) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return nil, false
+	}
+	return bks[best : best+1], true
 }
 
 // loadResolved warns the notes and loads the files of bks.
@@ -212,6 +242,11 @@ func shortNote(n string) string {
 // noMatch warns that --path PREFIX selected nothing.
 func noMatch(stderr io.Writer, prefix string) {
 	warn(stderr, "no rows match --path %q", prefix)
+}
+
+// addNewest registers --newest on fs.
+func addNewest(fs *pflag.FlagSet) *bool {
+	return fs.Bool("newest", false, "only the newest complete backup")
 }
 
 // addPath registers --path on fs.
