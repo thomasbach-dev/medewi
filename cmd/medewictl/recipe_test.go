@@ -25,7 +25,7 @@ const (
 )
 
 const recipeOneLines = "open     #1  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4\n" +
-	"             92.0 °C, profile \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
+	"             92.0 °C, profile #1 \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
 	"             doses left: 14\n"
 
 // local is the text of a UTC time as the test machine's zone shows it.
@@ -83,7 +83,7 @@ func TestRecipeSetProfile(t *testing.T) {
 	if _, m := srv.lastWrite(t); m["profile_id"] != float64(2) || m["grind"] != "2.4" {
 		t.Errorf("body %v", m)
 	}
-	if !strings.Contains(out, `92.0 °C, profile "soak, 2 s shorter", grind 2.4`) {
+	if !strings.Contains(out, `92.0 °C, profile #2 "soak, 2 s shorter", grind 2.4`) {
 		t.Errorf("stdout %q", out)
 	}
 
@@ -169,7 +169,7 @@ func TestRecipeListAndShow(t *testing.T) {
 		t.Fatalf("show: exit %d, %s", code, errs)
 	}
 	wantShow := recipeOneLines +
-		"    v2  " + local(t, "2026-12-07T08:10:00Z") + "  93.0 °C, profile \"TEST A\", grind 2.2, 45 g out, Dbl Espresso 62 ml  — a bit sour\n" +
+		"    v2  " + local(t, "2026-12-07T08:10:00Z") + "  93.0 °C, profile #1 \"TEST A\", grind 2.2, 45 g out, Dbl Espresso 62 ml  — a bit sour\n" +
 		"    v1  " + local(t, "2026-12-05T07:02:00Z") + "  92.0 °C, grind 2.4, 45 g out, Dbl Espresso 62 ml\n"
 	if out != wantShow {
 		t.Errorf("show stdout %q, want %q", out, wantShow)

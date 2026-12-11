@@ -98,6 +98,8 @@ func usage(w io.Writer) {
   batch finish ID
   batch reopen ID            a batch is one portioning of a coffee; --opened and
                              --frozen take a DATE too
+                             add and open print the new record; its id is the
+                             first #N on the first line
   recipe [list] [--all]
   recipe add --batch ID --drink ID --temp C --grind TEXT --out G
              --profile ID [--dose NAME] [--dose-ml ML] [--note TEXT]
@@ -113,7 +115,8 @@ func usage(w io.Writer) {
 
   brews [--since T] [--until T] [--limit N]
                              the newest brews (default 20) with their recipe
-  brew show ID               one brew, with what it reported
+  brew show ID               one brew, with what it reported and a
+                             levalog -s/-u line (UTC) for its raw log
   brew move ID (--to RECIPE | --suggested | --none)
   brew weigh ID [--in G|none] [--out G|none]
                              the one not given is kept

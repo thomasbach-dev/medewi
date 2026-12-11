@@ -257,7 +257,7 @@ medewictl recipe default 1                                  # new shots link to 
 medewictl recipe next 2                                     # the next shot only, for 30 minutes
 medewictl recipe describe 1 "spicy, dark chocolate"         # how the drink tastes: the line on the panel's button
 medewictl brews --limit 5                                   # the newest brews with their recipe
-medewictl brew show 42                                      # one brew, with what it reported
+medewictl brew show 42                                      # one brew: what it reported, and a levalog line for its raw log
 medewictl brew move 42 --to 2                               # a shot is linked once, when it ends; move it by hand
 medewictl brew weigh 42 --in 18.2 --out 44                  # grams in and out of this shot
 medewictl export --output export.json                       # everything as one JSON document, for an agent

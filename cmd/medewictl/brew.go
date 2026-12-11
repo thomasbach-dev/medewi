@@ -121,6 +121,19 @@ func (b brewRec) reportedLine() string {
 	return "reported: " + strings.Join(parts, " ")
 }
 
+// rawLogLine is a levalog line that selects the brew's raw log: -s is the
+// start rounded down and -u the end rounded up to whole seconds (-u is
+// exclusive), in UTC so that it means the same instant wherever levalog
+// runs. A brew still open has only -s.
+func (b brewRec) rawLogLine() string {
+	const layout = "2006-01-02 15:04:05"
+	line := "raw log: levalog events -s '" + b.StartedAt.UTC().Truncate(time.Second).Format(layout) + " UTC'"
+	if b.EndedAt != nil {
+		line += " -u '" + b.EndedAt.UTC().Add(time.Second-1).Truncate(time.Second).Format(layout) + " UTC'"
+	}
+	return line
+}
+
 func sameDay(a, b time.Time) bool {
 	ay, am, ad := a.Date()
 	by, bm, bd := b.Date()
@@ -255,6 +268,7 @@ func brewShow(cfg *config, args []string, e env) int {
 		_, _ = fmt.Fprintln(e.stdout, "     "+dl)
 	}
 	_, _ = fmt.Fprintln(e.stdout, "     "+b.reportedLine())
+	_, _ = fmt.Fprintln(e.stdout, "     "+b.rawLogLine())
 	return 0
 }
 
