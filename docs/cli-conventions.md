@@ -55,6 +55,22 @@ hand-written format. The supported subset:
 Examples: `medewictl release --until +1h30min`,
 `levalog events --since=-10min`, `levalog events -s '2026-11-10 10:40 UTC'`.
 
+## New ids
+
+A command that creates a record (`roaster add`, `coffee add`, `drink add`,
+`batch open`, `recipe add`) prints the record on stdout, and its **first
+`#N` on the first line is the new id**. The line may start with a word
+before it (`recipe add` starts with the mark column: `open     #4  …`).
+`apply --dry-run` prints `plan ID (firmware …` as its first line; `ID` is
+the word after `plan `. Warnings go to stderr, so they never come first.
+`recipe set` makes a version, not a record with an id: it prints
+`vN …`, the number of the new version of the recipe you gave.
+
+```sh
+ID=$(medewictl batch open 1 | sed -n '1s/^[^#]*#\([0-9]*\).*/\1/p')
+PLAN=$(medewictl apply --dry-run --set 'Eco/Eco=50' | sed -n '1s/^plan \([^ ]*\) .*/\1/p')
+```
+
 ## Environment variables
 
 Environment variables are defaults; a flag always wins. The help text of

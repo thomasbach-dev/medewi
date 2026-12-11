@@ -98,6 +98,8 @@ func usage(w io.Writer) {
   batch finish ID
   batch reopen ID            a batch is one portioning of a coffee; --opened and
                              --frozen take a DATE too
+                             add and open print the new record; its id is the
+                             first #N on the first line
   recipe [list] [--all]
   recipe add --batch ID --drink ID --temp C --grind TEXT --out G
              --profile ID [--dose NAME] [--dose-ml ML] [--note TEXT]

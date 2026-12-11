@@ -377,6 +377,9 @@ func TestApplyDryRun(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
+	if !strings.HasPrefix(stdout, "plan "+testID+" (firmware ") {
+		t.Errorf("the first line is not the plan id's line: %q", stdout)
+	}
 	inOrder(t, stdout, "plan "+testID, "PID 1/Eco   77.0° -> 79.0°",
 		"pre-apply backup (the settings as they are now): "+filepath.Join(out, stem)+".{mcu.txt,mcm.hex}\n", "This resets the controller.",
 		"medewictl apply --confirm "+testID+" (asks at the terminal)",
