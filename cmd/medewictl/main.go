@@ -148,6 +148,12 @@ func usage(w io.Writer) {
   (minutes, degrees).
   VALUE is a number as levabak show prints it; the unit may be left out
   (50 or 50min); - means "not set" where the setting has that.
+  Times take minutes and seconds (03m:30s or 3:30) or seconds (2.5s);
+  a pump power is a phase angle (88 or 88°), not a flow rate; a
+  Ramp & Soak target is PID, -, an output (40%) or a setpoint (105.0°).
+  The warm-up flushes and the Ramp & Soak points stay as the menu keeps
+  them: active ones first, sorted by time; a plan that breaks that order
+  is refused (set Duration 0 to switch a flush off).
 
 Defaults come from $MEDEWID_URL (e.g. https://brewhost:8443),
 $MEDEWICTL_CERT, $MEDEWICTL_KEY and $MEDEWICTL_CA; unset cert,

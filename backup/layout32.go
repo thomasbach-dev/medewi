@@ -35,7 +35,73 @@ var layout32 = Layout{Firmware: "3.2", Entries: sorted(
 	},
 	profileEntries32(),
 	doseEntries32(),
-), State: state32, Tables: tables32(), Checksum: checksum32}
+	warmUpEntries32(),
+), State: state32, Tables: tables32(), Checksum: checksum32, Ordered: ordered32}
+
+// The warm-up program (menu Warm-Up) and its Ramp & Soak profile (menu
+// PID 1/Ramp&Soak/Warm-Up), mapped on 2026-12-10: one round of menu
+// edits read back in one backup, then restored. The firmware keeps both
+// tables sorted (ordered32).
+const (
+	warmUpEnd32      = 0x06B9
+	warmUpSignal32   = 0x06BB
+	warmUpVentRead32 = 0x06C0
+	warmUpVentDur32  = 0x06C2
+	warmUpFlush32    = 0x06C4 // 16 records: u16 time, u16 duration, u8 phase angle
+	warmUpFlushes    = 16
+	warmUpFlushSize  = 5
+	rsWarmUp32       = 0x01AF // the Ramp & Soak profile: Enabled, then the points
+	rsPoints         = 8
+	rsPointSize      = 4 // u16 time, u16 target
+	rsFeedFwrd32     = 0x01D1
+	rsSafety32       = 0x01DD
+)
+
+var ordered32 = []Ordered{
+	{Name: "Warm-Up flush", Base: warmUpFlush32, Stride: warmUpFlushSize, Count: warmUpFlushes, Time: 0, Active: 2, Width: 2},
+	{Name: "PID 1/Ramp&Soak/Warm-Up point", Base: rsWarmUp32 + 1, Stride: rsPointSize, Count: rsPoints, Time: 0, Active: 2, Width: 2},
+}
+
+func warmUpEntries32() []Entry {
+	const probe = "set in the menu, read back at the predicted bytes (2026-12-10)"
+	out := []Entry{
+		{warmUpEnd32, "mmss16", 0.1, 0, "warm-up end", "Warm-Up/End", true, "confirmed", probe},
+		{warmUpSignal32, "u8", 1, 0, "warm-up signal (1 BUZZER, 2 LED, 3 BUZZ+LED)", "Warm-Up/Signal", false, "confirmed", "all three seen"},
+		{warmUpVentRead32, "u16", 0.1, 0, "warm-up vent reading (°)", "Warm-Up/Vent/Reading", true, "confirmed", probe},
+		{warmUpVentDur32, "u16", 0.1, 0, "warm-up vent duration (s; 0 is -)", "Warm-Up/Vent/Duration", true, "confirmed", probe},
+		{rsWarmUp32, "u8", 1, 0, "Ramp & Soak warm-up enabled (0 off, 1 on)", "PID 1/Ramp&Soak/Warm-Up/Enabled", false, "confirmed", "on -> off -> on"},
+		{rsFeedFwrd32, "u8", 1, 0, "Ramp & Soak warm-up feed forward (%)", "PID 1/Ramp&Soak/Warm-Up/Feed Fwrd", true, "confirmed", probe},
+		{rsSafety32, "u16", 0.1, 0, "Ramp & Soak warm-up safety (°)", "PID 1/Ramp&Soak/Warm-Up/Safety", true, "confirmed", probe},
+	}
+	// Flushes 1-13 and points 1-3 changed in the mapping backups; the
+	// rest follow by the stride.
+	conf := func(n, seen int) (string, string) {
+		if n <= seen {
+			return "confirmed", probe
+		}
+		return "likely", "same stride as the records before it"
+	}
+	for n := 1; n <= warmUpFlushes; n++ {
+		base := warmUpFlush32 + (n-1)*warmUpFlushSize
+		path := fmt.Sprintf("Warm-Up/%d/", n)
+		c, ev := conf(n, 13)
+		out = append(out,
+			Entry{base, "mmss16", 0.1, 0, fmt.Sprintf("warm-up flush %d time", n), path + "Time", true, c, ev},
+			Entry{base + 2, "mmss16", 0.1, 0, fmt.Sprintf("warm-up flush %d duration (0: off)", n), path + "Duration", true, c, ev},
+			Entry{base + 4, "angle8", 1, 0, fmt.Sprintf("warm-up flush %d pump power (phase angle)", n), path + "PumpPwr", false, c, ev},
+		)
+	}
+	for n := 1; n <= rsPoints; n++ {
+		base := rsWarmUp32 + 1 + (n-1)*rsPointSize
+		path := fmt.Sprintf("PID 1/Ramp&Soak/Warm-Up/%d/", n)
+		c, ev := conf(n, 3)
+		out = append(out,
+			Entry{base, "mmss16", 0.1, 0, fmt.Sprintf("Ramp & Soak warm-up point %d time", n), path + "Time", true, c, ev},
+			Entry{base + 2, "target16", 1, 0, fmt.Sprintf("Ramp & Soak warm-up point %d target", n), path + "Target", true, c, ev},
+		)
+	}
+	return out
+}
 
 // The test tables (issue #73): after Run › Test flow and Run › Test
 // pressure the firmware stores the curve it measured, the values MCf and

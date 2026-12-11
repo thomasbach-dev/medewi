@@ -624,6 +624,90 @@ func TestEditWord(t *testing.T) {
 	}
 }
 
+// typedLayout: an invented table of two records (u16 time, u16 duration,
+// u8 angle) the firmware keeps sorted, and one target, all under a
+// checksum at 0x0F over [0x10, 0x20).
+var typedLayout = backup.Layout{
+	Firmware: "t",
+	Entries: []backup.Entry{
+		{Offset: 0x10, Type: "mmss16", Scale: 0.1, Name: "time 1", MCuPath: "Beta/1/Time", Compare: true, Confidence: "confirmed"},
+		{Offset: 0x12, Type: "mmss16", Scale: 0.1, Name: "duration 1", MCuPath: "Beta/1/Duration", Compare: true, Confidence: "confirmed"},
+		{Offset: 0x14, Type: "angle8", Scale: 1, Name: "power 1", MCuPath: "Beta/1/Power", Confidence: "confirmed"},
+		{Offset: 0x15, Type: "mmss16", Scale: 0.1, Name: "time 2", MCuPath: "Beta/2/Time", Compare: true, Confidence: "confirmed"},
+		{Offset: 0x17, Type: "mmss16", Scale: 0.1, Name: "duration 2", MCuPath: "Beta/2/Duration", Compare: true, Confidence: "confirmed"},
+		{Offset: 0x19, Type: "angle8", Scale: 1, Name: "power 2", MCuPath: "Beta/2/Power", Confidence: "confirmed"},
+		{Offset: 0x1A, Type: "target16", Scale: 1, Name: "target", MCuPath: "Beta/Target", Compare: true, Confidence: "confirmed"},
+	},
+	Checksum: backup.Checksum{Offset: 0x0F, From: 0x10, To: 0x20},
+	Ordered:  []backup.Ordered{{Name: "Beta record", Base: 0x10, Stride: 5, Count: 2, Time: 0, Active: 2, Width: 2}},
+}
+
+// typedImage: record 1 at 1:00 for 2 s, angle 40; record 2 inactive;
+// the target PID.
+func typedImage() []byte {
+	img := make([]byte, 0x40)
+	copy(img[0x10:], []byte{0x58, 0x02, 0x14, 0x00, 40})
+	img[0x1A] = 1
+	for _, b := range img[0x10:0x20] {
+		img[0x0F] ^= b
+	}
+	return img
+}
+
+// A typed entry's New is its own text: the old value's unit is not
+// added ("4.7ML/S" is a flow rate, the new value an angle).
+func TestEditTyped(t *testing.T) {
+	t.Parallel()
+	u := &backup.MCu{Settings: []backup.Setting{
+		{Path: "Beta/1/Time", Value: "01m:00s", Line: 1},
+		{Path: "Beta/1/Power", Value: "4.7ML/S", Line: 2},
+		{Path: "Beta/2/Time", Value: "00m:00s", Line: 3},
+		{Path: "Beta/2/Duration", Value: "00m:00s", Line: 4},
+		{Path: "Beta/Target", Value: "PID", Line: 5},
+	}}
+	_, changes, err := edit(typedLayout, u, typedImage(), []ApplySet{
+		{Path: "Beta/1/Time", Value: "1:30"},
+		{Path: "Beta/1/Power", Value: "88"},
+		{Path: "Beta/2/Time", Value: "02m:00s"},
+		{Path: "Beta/2/Duration", Value: "2.5s"},
+		{Path: "Beta/Target", Value: "105.0°"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ApplyChange{
+		{Path: "Beta/1/Time", Old: "01m:00s", New: "01m:30s"},
+		{Path: "Beta/1/Power", Old: "4.7ML/S", New: "88°"},
+		{Path: "Beta/2/Time", Old: "00m:00s", New: "02m:00s"},
+		{Path: "Beta/2/Duration", Old: "00m:00s", New: "00m:02.5s"},
+		{Path: "Beta/Target", Old: "PID", New: "105.0°"},
+	}
+	if !slices.Equal(changes, want) {
+		t.Errorf("changes %+v, want %+v", changes, want)
+	}
+}
+
+// A plan that leaves an ordered table in another order than the
+// firmware keeps is refused, naming the record.
+func TestEditTableOrder(t *testing.T) {
+	t.Parallel()
+	u := &backup.MCu{}
+	for _, sets := range [][]ApplySet{
+		{{Path: "Beta/2/Time", Value: "00m:30s"}, {Path: "Beta/2/Duration", Value: "1s"}}, // earlier than record 1
+		{{Path: "Beta/1/Duration", Value: "0"}, {Path: "Beta/2/Time", Value: "2:00"}, {Path: "Beta/2/Duration", Value: "1s"}},
+	} {
+		if _, _, err := edit(typedLayout, u, typedImage(), sets); err == nil || !strings.Contains(err.Error(), "Beta record 2") {
+			t.Errorf("%+v: %v, want an error naming Beta record 2", sets, err)
+		}
+	}
+	// Later is fine.
+	if _, _, err := edit(typedLayout, u, typedImage(), []ApplySet{
+		{Path: "Beta/2/Time", Value: "2:00"}, {Path: "Beta/2/Duration", Value: "1s"},
+	}); err != nil {
+		t.Errorf("a later record: %v", err)
+	}
+}
+
 func TestNewApplyID(t *testing.T) {
 	t.Parallel()
 	seen := map[rune]bool{}

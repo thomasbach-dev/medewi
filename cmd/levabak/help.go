@@ -284,7 +284,11 @@ record ":00000001FF" instead.
 MCu path, as show --eeprom --path PATH lists it, and fixes the settings
 checksum (it XORs the change into the checksum byte). VALUE is a number
 in the entry's unit; a unit after it is ignored ("3.3b"), and "-" means
-not set where the entry knows that (profile points). The result differs
+not set where the entry knows that (profile points). Some entries have
+a text form of their own (show --eeprom's type column): mmss16 a time,
+"03m:30s", "3:30" or seconds "2.5s"; angle8 a pump power as a phase
+angle, "88" or "88°" (a flow rate is refused); target16 a Ramp & Soak
+target, "PID", "-", an output "40%" or a setpoint "105.0°". The result differs
 from the source only in the entries' bytes and the checksum byte; write
 prints these changes like diff does (section, key, a, b, note).
 
@@ -292,7 +296,9 @@ write refuses (exit 1, no file written): a path without an EEPROM
 entry, an entry of confidence guess, a value that is no multiple of the
 entry's scale, is negative or does not fit, a change to a byte outside
 the region the checksum is known to cover (the state block with the
-current setpoints lies outside), a damaged MCm dump, and an existing
+current setpoints lies outside), a table left in another order than
+the firmware keeps it (warm-up flushes, Ramp & Soak points: the active
+ones first, sorted by time), a damaged MCm dump, and an existing
 --out file unless --force. It does not check that a value makes sense
 to the firmware (a range, a profile point with a time but no pressure):
 compare with show --eeprom of a backup where the menu set such a value.
