@@ -207,6 +207,47 @@ func TestSlowClientDroppedHealthyClientGetsEverything(t *testing.T) {
 	}
 }
 
+// A command that arrived before the client hung up is handled, also when
+// the sim's writer to that client fails first (the peer is gone) and its
+// reader comes late: medewid's last "MC " was lost that way under load.
+func TestCommandBeforeHangupSurvivesWriteFailure(t *testing.T) {
+	s := New(Config{})
+	hungUp := make(chan struct{})
+	s.beforeInput = func(c *client, p []byte) {
+		if !strings.Contains(string(p), "MC ") {
+			return
+		}
+		<-hungUp
+		// Writes to the gone peer until the writer gives up.
+		for {
+			s.mu.Lock()
+			s.fanOutLocked([]byte("x\r\n"))
+			s.mu.Unlock()
+			select {
+			case <-c.writerDone:
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Stop() })
+	c, r := dial(t, s)
+	readLine(t, r, c)
+	send(t, c, "MC \r\n")
+	_ = c.(*net.TCPConn).SetLinger(0) // the close resets, like medewid's with unread data
+	_ = c.Close()
+	close(hungUp)
+	for s.Clients() > 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if got := s.Received(); len(got) != 1 || got[0] != "MC " {
+		t.Fatalf("Received = %q, want [\"MC \"]", got)
+	}
+}
+
 func TestSwitchReplacesStream(t *testing.T) {
 	cfg := Config{
 		Speed:       10000,

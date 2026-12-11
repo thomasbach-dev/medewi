@@ -181,6 +181,9 @@ type Server struct {
 	// can tell when all of them wait on clk.
 	clk        clock
 	clockUsers atomic.Int32
+	// beforeInput, if set (tests, before Start), runs in a client's reader
+	// after each read, before the bytes are handled.
+	beforeInput func(c *client, p []byte)
 
 	received []string // every command line from any client, in order
 
@@ -220,6 +223,14 @@ func New(cfg Config) *Server {
 		stream: cfg.Stream, lcd: firstFrame(cfg.Stream), clk: realClock{},
 		image: initialImage(cfg.Responses["MCm"]),
 	}
+}
+
+// Clients returns how many clients are connected. A client counts until
+// the sim has handled everything it read from it.
+func (s *Server) Clients() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.clients)
 }
 
 // Received returns a copy of every command line received from any client so
@@ -369,7 +380,10 @@ func (s *Server) acceptLoop(ln net.Listener, boot bool) {
 			_ = conn.Close()
 			continue
 		}
-		c := &client{conn: conn, out: make(chan []byte, outQueueLen), done: make(chan struct{}), boot: boot}
+		c := &client{
+			conn: conn, out: make(chan []byte, outQueueLen), done: make(chan struct{}),
+			writerDone: make(chan struct{}), boot: boot,
+		}
 		// The banner is firmware output: none while a stream is on (like
 		// the real machine) or while the firmware does not run.
 		if !s.reporting && s.line == lineFirmware {
@@ -397,7 +411,8 @@ func (s *Server) tripwireLoop(ln net.Listener) {
 	}
 }
 
-// readLoop reads raw bytes and hands each chunk to inputLocked.
+// readLoop reads raw bytes and hands each chunk to inputLocked. It alone
+// removes c, once its connection has ended.
 func (s *Server) readLoop(c *client) {
 	defer s.wg.Done()
 	defer s.remove(c)
@@ -405,6 +420,9 @@ func (s *Server) readLoop(c *client) {
 	for {
 		_ = c.conn.SetReadDeadline(time.Now().Add(s.cfg.IdleTimeout))
 		n, err := c.conn.Read(buf)
+		if n > 0 && s.beforeInput != nil {
+			s.beforeInput(c, buf[:n])
+		}
 		if n > 0 {
 			s.mu.Lock()
 			ok := s.inputLocked(c, buf[:n])
@@ -581,9 +599,13 @@ func (s *Server) fanOutLocked(msg []byte) {
 	}
 }
 
+// writeLoop sends c's queue. A failed write ends it but leaves c to its
+// reader: bytes c sent before it hung up still reach the firmware, as on
+// the machine. A client that stops reading fills its queue and is closed
+// by fanOutLocked.
 func (s *Server) writeLoop(c *client) {
 	defer s.wg.Done()
-	defer s.remove(c)
+	defer close(c.writerDone)
 	for {
 		select {
 		case <-c.done:
@@ -613,6 +635,8 @@ type client struct {
 	out  chan []byte
 	done chan struct{}
 	once sync.Once
+	// writerDone is closed when the client's writer has ended.
+	writerDone chan struct{}
 
 	// Under Server.mu: boot says the client came in on the bootloader
 	// port, sent that it has sent data, programming that its first data
