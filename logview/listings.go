@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -105,6 +106,21 @@ type RunsOptions struct {
 	Loc *time.Location
 	// Stats, when set, appends its columns after SRC.
 	Stats *RunStats
+	// Dir, when set, shortens SRC in text to the path relative to it for a
+	// source under it; jsonl and csv keep the path as it is.
+	Dir string
+}
+
+// relTo returns path relative to dir when it lies under it, else path.
+func relTo(dir, path string) string {
+	if dir == "" {
+		return path
+	}
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	return rel
 }
 
 // WriteRuns lists runs: RUN KIND START T DURATION PEAK_BAR VOLUME_ML
@@ -149,6 +165,9 @@ func WriteRuns(w io.Writer, f Format, runs []Run, opt RunsOptions) error {
 			vol = ""
 		}
 		src := srcRef(e.Path, e.Src)
+		if tw != nil {
+			src = srcRef(relTo(opt.Dir, e.Path), e.Src)
+		}
 		var stats []AggValue
 		if opt.Stats != nil {
 			stats = opt.Stats.Values(r.N)

@@ -225,3 +225,43 @@ func TestNoHeader(t *testing.T) {
 		}
 	}
 }
+
+// TestRunsSrcRelativeToDir: runs prints a source under --dir relative to
+// it in text, any other source in full; csv and jsonl keep the full path.
+func TestRunsSrcRelativeToDir(t *testing.T) {
+	noEnv(t)
+	dir, _ := exampleDir(t)
+	xml := runXML(t)
+	srcOf := func(args ...string) string {
+		t.Helper()
+		code, out, errs := runCmd(t, append([]string{"--xml", xml, "runs"}, args...)...)
+		if code != 0 || errs != "" {
+			t.Fatalf("%q: exit %d, stderr %q", args, code, errs)
+		}
+		ls := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		return ls[len(ls)-1]
+	}
+	last := func(s string) string { f := strings.Fields(s); return f[len(f)-1] }
+
+	files, err := filepath.Glob(filepath.Join(dir, "*.jsonl.gz"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files %q, %v", files, err)
+	}
+	name := filepath.Base(files[0])
+
+	if got := last(srcOf("--dir", dir)); !strings.HasPrefix(got, name+":") {
+		t.Errorf("text, from --dir: SRC %q, want %s:N", got, name)
+	}
+	if got := last(srcOf("--dir", dir, files[0])); !strings.HasPrefix(got, name+":") {
+		t.Errorf("text, FILE under --dir: SRC %q, want %s:N", got, name)
+	}
+	if got := last(srcOf("--dir", t.TempDir(), files[0])); !strings.HasPrefix(got, dir) {
+		t.Errorf("text, FILE outside --dir: SRC %q, want the full path", got)
+	}
+	if got := srcOf("--dir", dir, "--format", "csv"); !strings.Contains(got, ","+dir+"/") {
+		t.Errorf("csv: src %q, want the full path", got)
+	}
+	if got := srcOf("--dir", dir, "--format", "jsonl"); !strings.Contains(got, `"src":"`+dir) {
+		t.Errorf("jsonl: %s, want the full path", got)
+	}
+}

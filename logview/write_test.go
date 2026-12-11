@@ -600,3 +600,20 @@ func TestWriteRunsStats(t *testing.T) {
 		t.Errorf("csv %q", ls)
 	}
 }
+
+func TestRelTo(t *testing.T) {
+	for _, tc := range []struct{ dir, path, want string }{
+		{"/var/raw", "/var/raw/a.jsonl.gz", "a.jsonl.gz"},
+		{"/var/raw", "/var/raw/sub/a.jsonl.gz", "sub/a.jsonl.gz"},
+		{"/var/raw", "/var/other/a.jsonl.gz", "/var/other/a.jsonl.gz"},
+		{"/var/raw", "/var/raw-2/a.jsonl.gz", "/var/raw-2/a.jsonl.gz"},
+		{"raw", "raw/a.jsonl.gz", "a.jsonl.gz"},
+		{"raw", "/var/raw/a.jsonl.gz", "/var/raw/a.jsonl.gz"}, // not comparable
+		{"", "/var/raw/a.jsonl.gz", "/var/raw/a.jsonl.gz"},
+		{"/var/raw", "-", "-"},
+	} {
+		if got := relTo(tc.dir, tc.path); got != tc.want {
+			t.Errorf("relTo(%q, %q) = %q, want %q", tc.dir, tc.path, got, tc.want)
+		}
+	}
+}

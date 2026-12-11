@@ -69,7 +69,7 @@ func runsCmd(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.W
 		return fail(stderr, 1, "%v", err)
 	}
 	runs := slices.DeleteFunc(sc.runs, func(r logview.Run) bool { return !keep(r) })
-	opt := logview.RunsOptions{Loc: time.Local}
+	opt := logview.RunsOptions{Loc: time.Local, Dir: in.dir}
 	var textNotes []string
 	if len(statKeys) > 0 {
 		if code := checkStats("--stats", statKeys, sc.specs, cat, stderr); code != 0 {

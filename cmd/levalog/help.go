@@ -91,8 +91,9 @@ reads the raw log just before and after the window, and a selected run is
 printed whole. It needs the XML.
 
 runs prints RUN KIND START T DURATION PEAK_BAR VOLUME_ML TRUNCATED XML SRC,
-all of the run's first sample (PEAK_BAR is empty for draws). START is its
-wall time; for a capture, the manifest's recorded time (taken when levacap
+all of the run's first sample (PEAK_BAR is empty for draws). In text, SRC is
+relative to --dir for a file under it; csv and jsonl keep the path. START is
+its wall time; for a capture, the manifest's recorded time (taken when levacap
 wrote it, just after its last event) less the time from the run to the
 capture's last event; empty for a capture without one. runs --stats KEYS
 [--agg LIST] appends key_agg columns aggregated over the non-standby
