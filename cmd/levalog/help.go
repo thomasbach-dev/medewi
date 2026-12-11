@@ -214,8 +214,11 @@ fields from the XML, frame fields, or the raw text of other lines):
 Report values are parsed (XML factor applied, --raw-values for the raw
 text); masked is ? in text, null in jsonl, empty in csv.`,
 		examples: []string{
-			"  levalog events --event notice captures/warmup-ready            # find [READY]",
-			"  levalog events --run 2 --every 1s --fields pressure,pressure_sp  # a shot per second",
+			"  levalog events --event notice captures/warmup-ready            # one event kind: the notices",
+			"  levalog events --event notice --match ready                    # the [READY] notices",
+			"  levalog events --event report --fields pressure_sp             # only the reports",
+			"  levalog events --run 2 --every 0.5s --fields pressure,pressure_sp  # the curve of shot 2, twice a second",
+			"  levalog events --run 2 --margin 5s --event report --fields pressure  # the reports 5 s around shot 2",
 			"  levalog events --run 2 --format csv --fields pressure | awk -F, 'NR>1 && $6>=8.5{print $5; exit}'  # time to 8.5 bar",
 		},
 	},

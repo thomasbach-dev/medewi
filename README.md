@@ -154,6 +154,15 @@ levalog events -s yesterday --run 2 --margin 5s --format csv \
   --fields run_t,pump,pressure,pressure_sp,temperature_pid1,heat_pid,volume
 ```
 
+The common questions are flags, so no `grep` or `awk` is needed:
+
+```sh
+levalog events -s yesterday --run 2 --every 0.5s --fields pressure,pressure_sp   # the curve of shot 2, twice a second
+levalog events -s yesterday --run 2 --margin 5s --event report --fields pressure # the reports 5 s around shot 2
+levalog events -s yesterday --event report --fields pressure_sp                  # only the reports
+levalog events -s yesterday --event notice --match ready                         # the [READY] notices
+```
+
 `levalog programs` lists the machine program runs (warm-up, autotune,
 pressure and flow test, backflush, descale, purge) with how sure each is
 (`STATUS`) and how it ended (`OUTCOME`); `--settings BACKUP` checks them
@@ -177,7 +186,7 @@ the working tree's `./cmd/levalog` (cached per repo path; run it inside
 the repo or set `MEDEWI_REPO`) and runs it, so there is no need to build
 it yourself. The `data` of raw logs and captures
 is base64, so `grep` on a `log.jsonl` finds no machine text; use
-`levalog events` (e.g. `--event notice` for `[READY]`).
+`levalog events` (e.g. `--event notice --match ready` for `[READY]`).
 
 `--xml` also takes a directory of `NAME.xml` files; each session uses the
 XML it names, so logs from before a firmware update still decode.

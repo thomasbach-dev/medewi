@@ -1525,7 +1525,7 @@ func TestUsageExamples(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	for _, w := range []string{"Examples:", "summary captures/", "--event notice", "--stats pressure", "--every 1s"} {
+	for _, w := range []string{"Examples:", "summary captures/", "--event notice", "--stats pressure", "--every 0.5s"} {
 		if !strings.Contains(errs, w) {
 			t.Errorf("help does not mention %q", w)
 		}
@@ -1556,8 +1556,8 @@ func TestUsageExamples(t *testing.T) {
 			}
 		}
 	}
-	if lines < 6 || lines > 9 {
-		t.Errorf("%d example command lines, want 6 to 9", lines)
+	if lines < 6 || lines > 12 {
+		t.Errorf("%d example command lines, want 6 to 12", lines)
 	}
 }
 
