@@ -83,6 +83,116 @@ func TestDisplaySampling(t *testing.T) {
 	assertOnlyAllowed(t, s, "MC@")
 }
 
+// lcdFrame renders four ASCII rows as a display frame.
+func lcdFrame(rows [4]string) []byte {
+	b := []byte("<102")
+	for _, r := range rows {
+		b = append(b, fmt.Sprintf("%-16s", r)...)
+	}
+	return append(b, '>')
+}
+
+// withFrame puts frame after each line.
+func withFrame(lines [][]byte, frame []byte) [][]byte {
+	out := make([][]byte, 0, 2*len(lines))
+	for _, l := range lines {
+		out = append(out, l, frame)
+	}
+	return out
+}
+
+// manualTicks makes the display sampler tick only when the returned
+// function is called; it returns whether that tick took a sample.
+func manualTicks(t *testing.T) (func(*tuning), func() bool) {
+	ticks, taken := make(chan time.Time), make(chan bool)
+	tune := func(k *tuning) {
+		k.displayTicks = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
+		k.displayTicked = func(sampled bool) { taken <- sampled }
+	}
+	tick := func() bool {
+		t.Helper()
+		select {
+		case ticks <- time.Now():
+		case <-time.After(waitLong):
+			t.Fatal("the sampler took no tick")
+		}
+		select {
+		case s := <-taken:
+			return s
+		case <-time.After(waitLong):
+			t.Fatal("the tick was not handled")
+		}
+		return false
+	}
+	return tune, tick
+}
+
+// While a shot or a flush runs, a sample would cut report lines out of
+// its curve; a program pulses the pump too, and only the LCD names it.
+// A brew starts with the LCD showing before; the tick during it samples
+// if want, and the tick after it always.
+func TestDisplaySampleDuringBrew(t *testing.T) {
+	t.Parallel()
+	idle := [4]string{"MY PROFILE", "1: 90.0  90.0", "  4%", " 9.0b  20s  40ml"}
+	for _, c := range []struct {
+		name   string
+		before [4]string
+		psp    float64
+		want   bool
+	}{
+		{"shot", idle, 9, false},
+		{"flush", [4]string{"FLUSH", "00m:07s", " 86%", ""}, -1, false},
+		{"warm-up pulse", warmUpFrame, -1, true},
+		{"backflush pulse", [4]string{">Run", " Purge", " PUMP", " Autotune..."}, -1, true},
+		// A program's first pulse, before a frame named it.
+		{"from the run menu", [4]string{">Run", " Warm-Up", " Flush", " Descale"}, -1, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			frame := lcdFrame(c.before)
+			pump := append(idleLines(1), repeat(40, line('*', "PID", 93, 93, 9, c.psp, 120, 10))...)
+			cfg := simConfig(withFrame(idleLines(40), frame))
+			cfg.Switch = map[string][]fixture.Event{
+				"test-brew": stream(withFrame(pump, frame)...),
+				"test-idle": stream(withFrame(idleLines(40), frame)...),
+			}
+			s := startSim(t, cfg)
+			dcfg := daemonConfig(s.Addr().String(), openStore(t))
+			dcfg.DisplayEvery = time.Hour // the ticks are manual
+			tune, tick := manualTicks(t)
+			d, _ := runDaemon(t, dcfg, tune)
+			waitActive(t, d)
+
+			if !tick() {
+				t.Fatal("no sample before the brew")
+			}
+			waitFor(t, "the frame before the brew", func() bool {
+				ds := d.Status().Display
+				return ds != nil && strings.TrimSpace(ds.Rows[0]) == strings.TrimSpace(c.before[0])
+			})
+			sendLine(t, s, "test-brew")
+			waitFor(t, "brew open", func() bool { return d.Status().BrewOpen })
+			if got := tick(); got != c.want {
+				t.Errorf("sample during the brew: %v, want %v", got, c.want)
+			}
+			sendLine(t, s, "test-idle")
+			waitFor(t, "brew closed", func() bool { return !d.Status().BrewOpen })
+			if !tick() {
+				t.Error("no sample after the brew")
+			}
+			want := 2
+			if c.want {
+				want = 3
+			}
+			waitFor(t, "the samples' MC@", func() bool { return count(s.Received(), "MC@") >= want })
+			if n := count(s.Received(), "MC@"); n != want {
+				t.Errorf("MC@ sent %d times, want %d", n, want)
+			}
+			assertOnlyAllowed(t, s, "MC@", "test-brew", "test-idle")
+		})
+	}
+}
+
 // A raw-log fixture holds frames only where the recording client sampled.
 // Here the one frame is recorded before medewid's first sample, while the
 // replay emits reports, and the Once replay (15 s) outlasts the test, so
