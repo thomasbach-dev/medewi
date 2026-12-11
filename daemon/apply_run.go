@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -598,7 +600,8 @@ func (d *Daemon) checkMCu(ctx context.Context, a *applyRun, img []byte) {
 // the layout compares the entry, a backup.CrossCheck problem of the new
 // MCu against img is a finding too (a wrong number). The MCu's words are
 // never compared with the asked value as text. Every other setting that
-// differs is a finding as well. Each names path, asked and shown; one
+// differs is a finding as well, but for a PID 1/Setpoint that img
+// predicts (setpointExpected). Each names path, asked and shown; one
 // line per path.
 func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.MCu, img []byte) []string {
 	changed := map[string]ApplyChange{}
@@ -636,11 +639,40 @@ func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.M
 		}
 	}
 	for _, c := range backup.Diff(&backup.Backup{MCu: before}, &backup.Backup{MCu: after}, l, true) {
-		if _, ok := changed[c.Key]; !ok && c.Section == "setting" {
+		if _, ok := changed[c.Key]; !ok && c.Section == "setting" && !setpointExpected(l, img, c) {
 			add(c.Key, fmt.Sprintf("%s: asked no change (%s), shown %s", c.Key, c.A, c.B))
 		}
 	}
 	return out
+}
+
+// setpointExpected reports whether c, a change of PID 1/Setpoint the plan
+// did not ask for, is what img predicts: the menu shows the setpoint
+// without a number ("°") while the profile in use has its own PID 1
+// setpoint that differs from it (docs/machine-behaviour.md, "A profile's
+// own setpoint"). A blank after is expected when img predicts it; a
+// blank before and img's number after when img does not. PID 2 was not
+// seen doing the same.
+func setpointExpected(l backup.Layout, img []byte, c backup.Change) bool {
+	if c.Key != "PID 1/Setpoint" {
+		return false
+	}
+	m, err := l.Machine(img)
+	if err != nil || m.SetpointC == nil || m.InUse == 0 {
+		return false
+	}
+	own := m.Slots[m.InUse-1].Profile.PID1C
+	hidden := own != nil && math.Abs(*own-*m.SetpointC) > 0.05
+	blank := func(v string) bool { return strings.TrimSpace(v) == "°" }
+	if hidden {
+		return blank(c.B)
+	}
+	n, _, ok := backup.SplitNumber(strings.TrimSpace(c.B))
+	if !blank(c.A) || !ok {
+		return false
+	}
+	v, err := strconv.ParseFloat(n, 64)
+	return err == nil && math.Abs(v-*m.SetpointC) < 0.05
 }
 
 // mcuShows is the value m shows for path, trimmed; "nothing" when m
