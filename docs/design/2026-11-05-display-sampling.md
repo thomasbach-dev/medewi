@@ -35,10 +35,17 @@ also runs during brews. It is configurable and can be turned off.
   `DisplayFor` (default 500 ms) and sends `MCr`. `DisplayEvery` 0 disables
   sampling (flags `-display-every`, `-display-for`; env
   `MEDEWID_DISPLAY_EVERY`, `MEDEWID_DISPLAY_FOR`).
-- Cost: about 10 % of the report lines, also during shots (the brew
-  recorder tolerates a 0.5 s gap; its thresholds are 2 s and more). The
-  stream setting is global, so other clients (the phone's Status Monitor)
-  see frames instead of reports during a sample.
+- Cost: about 10 % of the report lines (the brew recorder tolerates a
+  0.5 s gap; its thresholds are 2 s and more). The stream setting is
+  global, so other clients (the phone's Status Monitor) see frames
+  instead of reports during a sample.
+- No sample while a shot or a flush runs (issue #121): a tick with a brew
+  open is skipped, and sampling goes on at the first tick after the brew
+  closes. Programs (warm-up, descale, backflush, the tests) pulse the pump
+  too, and only the LCD names them, so a tick with a brew open still
+  samples when the latest frame, younger than the apply's 30 s, names a
+  program or shows the run menu, where programs start. Wand draws open
+  no brew and are sampled.
 - The switch commands run on the command worker, so they never interleave
   with a power change or a settings dump.
 - Frames reach the daemon through `leva.Conn.DisplayFrames`, fed only

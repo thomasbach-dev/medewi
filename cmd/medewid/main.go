@@ -106,7 +106,7 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 	fset.Var(systime.NewSpan(&rawRetention), "raw-retention", "raw traffic log retention, 0 disables it (env MEDEWID_RAW_RETENTION)")
 	rawMaxMB := fset.Int64("raw-max-mb", defaultRawMaxMB, "raw traffic log size cap in MiB (env MEDEWID_RAW_MAX_MB)")
 	displayEvery := defaultDisplayEvery
-	fset.Var(systime.NewSpan(&displayEvery), "display-every", "sample the machine's display this often, 0 disables it (env MEDEWID_DISPLAY_EVERY)")
+	fset.Var(systime.NewSpan(&displayEvery), "display-every", "sample the machine's display this often, not during a shot or flush; 0 disables it (env MEDEWID_DISPLAY_EVERY)")
 	displayFor := defaultDisplayFor
 	fset.Var(systime.NewSpan(&displayFor), "display-for", "length of one display sample (env MEDEWID_DISPLAY_FOR)")
 	reconnectMax := defaultReconnectMax

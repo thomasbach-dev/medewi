@@ -187,7 +187,10 @@ XML it names, so logs from before a firmware update still decode.
 switches the machine to its LCD mirror for `--display-for`, then back to
 reports, so the raw log also shows what the display shows (programs, menus,
 keys) at the cost of about 10 % of the report lines; other clients see the
-same switch. `/api/status` carries the latest LCD rows (`display`) and
+same switch. It skips the samples while a shot or a flush runs, so their
+curves keep every report line, but not while a program pulses the pump:
+the latest frame naming the program, or showing the run menu, tells them
+apart. `/api/status` carries the latest LCD rows (`display`) and
 `machine_ready`, the machine's own `[READY]` announcement (cleared by eco,
 standby or a disconnect); `ready` is medewid's earlier "boiler at
 temperature". `[READY]` runs the event hook with `MEDEWI_EVENT=MACHINE_READY`

@@ -119,6 +119,11 @@ type tuning struct {
 	// waitQuiet waits until the line was quiet for gap after a damaged
 	// dump (leva.Conn.WaitQuiet); tests watch it.
 	waitQuiet func(ctx context.Context, conn *leva.Conn, gap time.Duration) error
+	// displayTicks gives the display sampler's ticks and their stop;
+	// displayTicked runs after each tick with whether it tried a sample.
+	// Tests tick by hand.
+	displayTicks  func(every time.Duration) (<-chan time.Time, func())
+	displayTicked func(sampled bool)
 }
 
 func defaultTuning() tuning {
@@ -148,6 +153,11 @@ func defaultTuning() tuning {
 		waitQuiet:            func(ctx context.Context, conn *leva.Conn, gap time.Duration) error { return conn.WaitQuiet(ctx, gap) },
 		backWait:             3 * time.Minute,
 		applyStoreWrite:      func(ctx context.Context, write func(context.Context) error) error { return write(ctx) },
+		displayTicks: func(every time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(every)
+			return t.C, t.Stop
+		},
+		displayTicked: func(bool) {},
 	}
 }
 
@@ -178,7 +188,8 @@ type Config struct {
 	// power-on is noticed: a cold boiler reaches its setpoint in 3–4 min.
 	BackoffMin, BackoffMax time.Duration
 	// DisplayEvery, if positive, samples the LCD mirror this often for
-	// DisplayFor (default 500 ms) between reports; zero disables sampling.
+	// DisplayFor (default 500 ms) between reports, not during a shot or a
+	// flush; zero disables sampling.
 	DisplayEvery, DisplayFor time.Duration
 	// Registry receives the Prometheus metrics; nil disables them.
 	Registry prometheus.Registerer

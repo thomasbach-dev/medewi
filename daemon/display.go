@@ -5,9 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/thomasbach-dev/medewi/leva"
+	"github.com/thomasbach-dev/medewi/program"
 	"github.com/thomasbach-dev/medewi/watch"
 )
 
@@ -55,29 +55,58 @@ func (d *Daemon) frame(raw []byte) {
 // sampleDisplay switches conn to the LCD mirror for DisplayFor every
 // DisplayEvery, on the command worker so that it never interleaves with a
 // power change or a dump, until ctx ends. A failed switch is retried at the
-// next tick; a dead connection ends the session elsewhere.
+// next tick; a dead connection ends the session elsewhere. A tick during
+// a shot or a flush is skipped (skipSample).
 func (d *Daemon) sampleDisplay(ctx context.Context, conn *leva.Conn) {
-	t := time.NewTicker(d.cfg.DisplayEvery)
-	defer t.Stop()
+	ticks, stop := d.tn.displayTicks(d.cfg.DisplayEvery)
+	defer stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-ticks:
 		}
 		_ = d.do(ctx, func(rctx context.Context, cur *leva.Conn) {
 			if cur != conn {
 				return // the session this sampler belongs to is over
 			}
-			if err := cur.StartDisplay(rctx); err != nil {
-				slog.Debug("display sample failed", "err", err)
+			if d.skipSample(d.Status()) {
+				d.tn.displayTicked(false)
 				return
 			}
-			sleepCtx(rctx, d.cfg.DisplayFor)
-			if _, err := cur.StartReports(rctx); err != nil {
-				slog.Debug("switching back to reports failed", "err", err)
-			}
+			d.sample(rctx, cur)
+			d.tn.displayTicked(true)
 		})
+	}
+}
+
+// skipSample reports whether a sample now would cut report lines out of a
+// shot or a flush: a brew is open and the LCD frame of st (freshFrame)
+// names no program and is not the run menu, where programs start. A
+// program pulses the pump too, and only the LCD names it.
+func (d *Daemon) skipSample(st Status) bool {
+	if !st.BrewOpen {
+		return false
+	}
+	f := d.freshFrame(st)
+	if f == nil {
+		return true
+	}
+	if _, ok := program.Running(f.Rows); ok {
+		return false
+	}
+	return strings.TrimSpace(f.Rows[0]) != ">Run"
+}
+
+// sample takes one display sample on conn.
+func (d *Daemon) sample(ctx context.Context, conn *leva.Conn) {
+	if err := conn.StartDisplay(ctx); err != nil {
+		slog.Debug("display sample failed", "err", err)
+		return
+	}
+	sleepCtx(ctx, d.cfg.DisplayFor)
+	if _, err := conn.StartReports(ctx); err != nil {
+		slog.Debug("switching back to reports failed", "err", err)
 	}
 }
 
