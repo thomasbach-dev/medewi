@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -23,8 +24,9 @@ var (
 
 // WriteColumns lists cols of the XML named xml: KEY NAME UNIT FACTOR AT LEN
 // SOURCE (text, after a "# xml: NAME" line), or the same lowercase keys plus
-// xml per object or row (jsonl, csv).
-func WriteColumns(w io.Writer, f Format, xml string, cols []Column) error {
+// xml per object or row (jsonl, csv). noHeader (text only) leaves out the
+// "# xml:" line and the header row.
+func WriteColumns(w io.Writer, f Format, xml string, cols []Column, noHeader bool) error {
 	type colRow struct{ key, name, unit, factor, at, len, source string }
 	rows := make([]colRow, 0, len(cols))
 	for _, c := range cols {
@@ -71,13 +73,15 @@ func WriteColumns(w io.Writer, f Format, xml string, cols []Column) error {
 		cw.Flush()
 		return cw.Error()
 	}
-	if xml != "" {
+	if xml != "" && !noHeader {
 		if _, err := fmt.Fprintf(w, "# xml: %s\n", xml); err != nil {
 			return err
 		}
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "KEY\tNAME\tUNIT\tFACTOR\tAT\tLEN\tSOURCE")
+	if !noHeader {
+		_, _ = fmt.Fprintln(tw, "KEY\tNAME\tUNIT\tFACTOR\tAT\tLEN\tSOURCE")
+	}
 	for _, r := range rows {
 		factor := r.factor
 		if factor == "1" {
@@ -102,6 +106,21 @@ type RunsOptions struct {
 	Loc *time.Location
 	// Stats, when set, appends its columns after SRC.
 	Stats *RunStats
+	// Dir, when set, shortens SRC in text to the path relative to it for a
+	// source under it; jsonl and csv keep the path as it is.
+	Dir string
+}
+
+// relTo returns path relative to dir when it lies under it, else path.
+func relTo(dir, path string) string {
+	if dir == "" {
+		return path
+	}
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	return rel
 }
 
 // WriteRuns lists runs: RUN KIND START T DURATION PEAK_BAR VOLUME_ML
@@ -146,6 +165,9 @@ func WriteRuns(w io.Writer, f Format, runs []Run, opt RunsOptions) error {
 			vol = ""
 		}
 		src := srcRef(e.Path, e.Src)
+		if tw != nil {
+			src = srcRef(relTo(opt.Dir, e.Path), e.Src)
+		}
 		var stats []AggValue
 		if opt.Stats != nil {
 			stats = opt.Stats.Values(r.N)

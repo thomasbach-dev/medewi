@@ -24,8 +24,9 @@ type BucketWriter interface {
 // line (with "# notes: ..." for a capture with notes) when the source
 // changes and "# xml: NAME" when the XML does start a new table, header
 // repeated. csv has a header row; jsonl one object per row. jsonl and csv
-// carry wall in UTC, null or empty without.
-func NewBucketWriter(w io.Writer, f Format, cols []BucketCol, runCols bool, loc *time.Location) BucketWriter {
+// carry wall in UTC, null or empty without. noHeader (text only) leaves out
+// the comment lines and the header row: the rows alone.
+func NewBucketWriter(w io.Writer, f Format, cols []BucketCol, runCols bool, loc *time.Location, noHeader bool) BucketWriter {
 	if loc == nil {
 		loc = time.Local
 	}
@@ -37,7 +38,7 @@ func NewBucketWriter(w io.Writer, f Format, cols []BucketCol, runCols bool, loc 
 	for _, c := range cols {
 		header = append(header, c.Name())
 	}
-	bw := &bucketWriter{f: f, w: w, header: header, runCols: runCols, loc: loc}
+	bw := &bucketWriter{f: f, w: w, header: header, runCols: runCols, loc: loc, noHeader: noHeader}
 	switch f {
 	case FormatJSONL:
 	case FormatCSV:
@@ -50,22 +51,27 @@ func NewBucketWriter(w io.Writer, f Format, cols []BucketCol, runCols bool, loc 
 }
 
 type bucketWriter struct {
-	f       Format
-	w       io.Writer
-	tw      *tabwriter.Writer
-	cw      *csv.Writer
-	header  []string
-	runCols bool
-	loc     *time.Location
-	started bool   // text: a table is open
-	path    string // text: the source and XML announced last
-	xml     string
+	f        Format
+	w        io.Writer
+	tw       *tabwriter.Writer
+	cw       *csv.Writer
+	header   []string
+	runCols  bool
+	loc      *time.Location
+	noHeader bool   // text: no comment lines, no header row
+	started  bool   // text: a table is open
+	path     string // text: the source and XML announced last
+	xml      string
 }
 
 // textHead starts a new text table when r's source or XML differs from
 // the last row's: the comment lines, then the header.
 func (b *bucketWriter) textHead(r BucketRow) error {
 	if b.started && r.Source.Path == b.path && r.XML == b.xml {
+		return nil
+	}
+	if b.noHeader {
+		b.started, b.path, b.xml = true, r.Source.Path, r.XML
 		return nil
 	}
 	if err := b.tw.Flush(); err != nil { // the comments end a table
@@ -158,7 +164,7 @@ func (b *bucketWriter) Write(r BucketRow) error {
 
 func (b *bucketWriter) Close() error {
 	if b.tw != nil {
-		if !b.started { // no row: the header alone
+		if !b.started && !b.noHeader { // no row: the header alone
 			_, _ = fmt.Fprintln(b.tw, strings.Join(b.header, "\t"))
 		}
 		return b.tw.Flush()

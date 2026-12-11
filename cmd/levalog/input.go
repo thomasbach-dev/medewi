@@ -35,11 +35,17 @@ type input struct {
 	notes        []string // directories skipped while resolving the input
 	stdin        io.Reader
 	stdinData    []byte // stdin's capture, read by readStdin for an argument -
+	noHeader     bool   // --no-header, registered by the subcommands that print comment lines
 }
 
 func (in *input) register(fs *pflag.FlagSet) {
 	in.registerWindow(fs)
 	fs.StringVar(&in.format, "format", "text", "output format: text, jsonl or csv")
+}
+
+// registerNoHeader registers --no-header.
+func (in *input) registerNoHeader(fs *pflag.FlagSet) {
+	fs.BoolVar(&in.noHeader, "no-header", false, "text: omit the # comment lines and the column header row")
 }
 
 // registerWindow registers --dir, -s/--since and -u/--until: the input
@@ -56,6 +62,9 @@ func (in *input) check(fs *pflag.FlagSet, stderr io.Writer) int {
 	f, err := logview.ParseFormat(in.format)
 	if err != nil {
 		return fail(stderr, 2, "--format: %v", err)
+	}
+	if in.noHeader && f != logview.FormatText {
+		return fail(stderr, 2, "--no-header applies to --format text only")
 	}
 	in.f, in.args = f, fs.Args()
 	return 0

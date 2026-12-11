@@ -43,6 +43,9 @@ type WriterOptions struct {
 	HideMasked bool
 	// RunCols adds RUN and RUN_T after EVENT (text only).
 	RunCols bool
+	// NoHeader leaves the "# PATH", "# notes:" and "# xml:" lines out
+	// (text only).
+	NoHeader bool
 	// Loc is the zone of wall times in text; nil means time.Local.
 	Loc *time.Location
 }

@@ -387,7 +387,7 @@ func TestWriteColumnsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	if err := WriteColumns(&b, FormatText, "x1", cols); err != nil {
+	if err := WriteColumns(&b, FormatText, "x1", cols, false); err != nil {
 		t.Fatal(err)
 	}
 	ls := lines(b.String())
@@ -406,7 +406,7 @@ func TestWriteColumnsText(t *testing.T) {
 		}
 	}
 	b.Reset()
-	if err := WriteColumns(&b, FormatJSONL, "x1", cols); err != nil {
+	if err := WriteColumns(&b, FormatJSONL, "x1", cols, false); err != nil {
 		t.Fatal(err)
 	}
 	m := decodeJSON(t, lines(b.String())[12])
@@ -414,7 +414,7 @@ func TestWriteColumnsText(t *testing.T) {
 		t.Errorf("jsonl: %v", m)
 	}
 	b.Reset()
-	if err := WriteColumns(&b, FormatCSV, "x1", cols); err != nil {
+	if err := WriteColumns(&b, FormatCSV, "x1", cols, false); err != nil {
 		t.Fatal(err)
 	}
 	if ls := lines(b.String()); ls[0] != "key,name,unit,factor,at,len,source,xml" || ls[1] != "t,(offset),s,1,,,medewi,x1" {
@@ -598,5 +598,22 @@ func TestWriteRunsStats(t *testing.T) {
 	ls = lines(b.String())
 	if !strings.HasSuffix(ls[0], ",src,pressure_n,pressure_max") || !strings.HasSuffix(ls[1], ",src0:5,3,9") || !strings.HasSuffix(ls[2], ",0,") {
 		t.Errorf("csv %q", ls)
+	}
+}
+
+func TestRelTo(t *testing.T) {
+	for _, tc := range []struct{ dir, path, want string }{
+		{"/var/raw", "/var/raw/a.jsonl.gz", "a.jsonl.gz"},
+		{"/var/raw", "/var/raw/sub/a.jsonl.gz", "sub/a.jsonl.gz"},
+		{"/var/raw", "/var/other/a.jsonl.gz", "/var/other/a.jsonl.gz"},
+		{"/var/raw", "/var/raw-2/a.jsonl.gz", "/var/raw-2/a.jsonl.gz"},
+		{"raw", "raw/a.jsonl.gz", "a.jsonl.gz"},
+		{"raw", "/var/raw/a.jsonl.gz", "/var/raw/a.jsonl.gz"}, // not comparable
+		{"", "/var/raw/a.jsonl.gz", "/var/raw/a.jsonl.gz"},
+		{"/var/raw", "-", "-"},
+	} {
+		if got := relTo(tc.dir, tc.path); got != tc.want {
+			t.Errorf("relTo(%q, %q) = %q, want %q", tc.dir, tc.path, got, tc.want)
+		}
 	}
 }

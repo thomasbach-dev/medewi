@@ -57,6 +57,7 @@ means the TCP side works and the controller does not answer.
 
 ```sh
 sudo levalog events -s "$SINCE" -u "$UNTIL"
+sudo levalog events -s "$SINCE" -u "$UNTIL" --event banner,cmd,notice,note   # without the reports
 ```
 
 `sudo` is needed because the raw-log directory (`/var/lib/medewid/raw`) is

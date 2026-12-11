@@ -68,6 +68,7 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 	var o eventsOpts
 	fs := subFlags("events", stderr)
 	in.register(fs)
+	in.registerNoHeader(fs)
 	fs.StringVar(&o.run, "run", "", "only the windows of these runs, by number: 12, 3,5 or 7-9")
 	fs.StringVar(&o.runKind, "run-kind", "", "only the windows of runs of these kinds: shot, flush, draw")
 	fs.StringVar(&o.program, "program", "", "only the windows of these programs, by number as programs lists them: 1, 1,3 or 2-4 (not with --run or --run-kind)")
@@ -227,12 +228,12 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 		if code != 0 {
 			return code
 		}
-		return eventsEvery(paths, in.stdinData, cat, sc, sel, o, cols, byRun, in.f, append(in.notes, textNotes...), noRun, stdout, stderr)
+		return eventsEvery(paths, in.stdinData, cat, sc, sel, o, cols, byRun, in.f, in.noHeader, append(in.notes, textNotes...), noRun, stdout, stderr)
 	}
 
 	out := bufio.NewWriter(stdout)
 	w := logview.NewWriter(out, in.f, logview.WriterOptions{
-		Fields: keys, RawValues: o.rawValues, HideMasked: o.hideMasked, RunCols: byRun, Loc: time.Local,
+		Fields: keys, RawValues: o.rawValues, HideMasked: o.hideMasked, RunCols: byRun, NoHeader: in.noHeader, Loc: time.Local,
 	})
 	selector := logview.NewSelector(sc.runs, sel)
 	problems := sc.problems
@@ -429,10 +430,10 @@ func bucketCols(keys []string, aggs []logview.Agg, aggGiven bool, sc scanned, ca
 
 // eventsEvery streams the input into buckets and writes them.
 func eventsEvery(paths []string, stdin []byte, cat *logview.Catalog, sc scanned, sel logview.Selection, o eventsOpts,
-	cols []logview.BucketCol, byRun bool, f logview.Format, notes, noRun []string, stdout, stderr io.Writer,
+	cols []logview.BucketCol, byRun bool, f logview.Format, noHeader bool, notes, noRun []string, stdout, stderr io.Writer,
 ) int {
 	out := bufio.NewWriter(stdout)
-	w := logview.NewBucketWriter(out, f, cols, byRun, time.Local)
+	w := logview.NewBucketWriter(out, f, cols, byRun, time.Local, noHeader)
 	b := logview.NewBucketer(o.every, cols, byRun)
 	n := 0
 	write := func(rows []logview.BucketRow) error {
