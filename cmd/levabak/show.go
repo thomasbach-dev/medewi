@@ -15,6 +15,7 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	format := addFormat(fs)
 	eeprom := fs.Bool("eeprom", false, "list the EEPROM entries (needs the MCm file)")
 	prefix := addPath(fs)
+	fields := fs.String("fields", "", "only these columns, in this order (a,b,c)")
 	hideUnset := fs.Bool("hide-unset", false, "leave out settings that are not set")
 	if code, done := parse(fs, args, format, stderr); done {
 		return code
@@ -78,6 +79,12 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	}
 	if !*eeprom {
 		t.textHide = map[string]bool{"number": true, "unit": true, "flag": !flagged}
+	}
+	if *fields != "" {
+		var bad []string
+		if t, bad = t.pick(strings.Split(*fields, ",")); len(bad) > 0 {
+			return fail(stderr, 2, "--fields: unknown columns %s (this output has: %s)", strings.Join(bad, ", "), strings.Join(t.cols, ", "))
+		}
 	}
 	if err := t.write(stdout, *format); err != nil {
 		return fail(stderr, 1, "%v", err)

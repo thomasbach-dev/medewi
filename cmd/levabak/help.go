@@ -149,7 +149,7 @@ one.)`,
 	{
 		name: "show",
 		text: `usage: levabak [--firmware V] show [--format F] [--path PREFIX]
-             [--hide-unset] [--eeprom] BACKUP ...
+             [--hide-unset] [--fields LIST] [--eeprom] BACKUP ...
 
 show lists the settings of each backup's MCu: one row per setting with
 src, note, line, path, label, value, number, unit, flag, raw. path is the
@@ -173,6 +173,13 @@ most are not set, so --path 'Profiles/' with --hide-unset lists the ones
 in use. With --eeprom it leaves out the entries that read as not set.
 Menus are not listed anyway, so no heading is left standing alone.
 
+--fields LIST keeps only the named columns, comma-separated, in the
+order given, in every format ("path,value": the settings and nothing
+else). Without it the columns are the ones above, as always. Naming a
+column prints it also when text would leave it out (number, unit, flag).
+With --eeprom the names are that listing's columns. An unknown name is a
+usage error that lists the columns there are.
+
 The settings come from the MCu file and --eeprom reads the MCm file:
 give a backup that has the file needed (a file alone is paired with
 its other half next to it). A backup without it gets a warning; if no
@@ -194,6 +201,7 @@ only when its flag byte says the test ran. There
 			"  levabak show x.mcu.txt                                  # the settings of one backup",
 			"  levabak show --path 'PID 1/' --format csv BACKUP > pid1.csv  # one menu, as a spreadsheet",
 			"  levabak show --hide-unset --path 'Profiles/' x.mcu.txt   # only the points that are set",
+			"  levabak show --fields path,value x.mcu.txt              # without src and note",
 			"  levabak show --eeprom --format csv private/backups/ | grep 0x0173  # Kc over time",
 		},
 	},
