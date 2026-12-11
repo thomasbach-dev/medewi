@@ -79,6 +79,9 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			return fail(stderr, 1, "%v", err)
 		}
 	}
+	if err := l.CheckOrder(b.MCm.Image, img); err != nil {
+		return fail(stderr, 1, "%v", err)
+	}
 
 	data := backup.EncodeMCm(img, *standardEOF)
 	// Read our own output back before it reaches the disk.

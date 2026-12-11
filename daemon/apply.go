@@ -396,9 +396,11 @@ func problemText(p backup.Problem) string {
 // edit applies sets to a copy of img and returns it with the change list.
 // The changes come in the order of the MCu's menu (the paths' lines in u);
 // a path u lacks comes last, by path. Old is the MCu's value; New is the
-// edited entry formatted with the old value's unit. A set Layout.Set
-// refuses returns Set's error as is: the plan words it as ErrApplyInvalid,
-// the confirm as ErrApplyNotStarted.
+// edited entry formatted with the old value's unit (a typed entry's own
+// text form, see backup.Entry.OwnUnit). A set Layout.Set refuses, and an
+// edit Layout.CheckOrder refuses (a table left in another order than the
+// firmware keeps), return that error as is: the plan words it as
+// ErrApplyInvalid, the confirm as ErrApplyNotStarted.
 func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []byte, changes []ApplyChange, err error) {
 	out = slices.Clone(img)
 	changes = make([]ApplyChange, 0, len(sets))
@@ -417,8 +419,11 @@ func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []by
 			Old:        old,
 			New:        printed(e, out, old),
 			AlreadySet: bytes.Equal(img[e.Offset:end], out[e.Offset:end]),
-			Word:       isWord(old),
+			Word:       !e.OwnUnit() && isWord(old),
 		})
+	}
+	if err := l.CheckOrder(img, out); err != nil {
+		return nil, nil, err
 	}
 	line := func(path string) int {
 		if set, ok := u.Lookup(path); ok {
@@ -444,11 +449,16 @@ func isWord(v string) bool {
 
 // printed is the entry's value in img as the MCu prints it: formatted by
 // the entry with the unit of old, or "-" when it is not set. An old value
-// that was not set ("-°") gives its unit too.
+// that was not set ("-°") gives its unit too. A typed entry prints its own
+// text form, unit included: old may show another unit (a pump power as a
+// flow rate).
 func printed(e backup.Entry, img []byte, old string) string {
 	_, v, _ := e.Decode(img)
 	if math.IsNaN(v) {
 		return "-"
+	}
+	if e.OwnUnit() {
+		return e.Format(v)
 	}
 	_, unit, ok := backup.SplitNumber(old)
 	if rest, unset := strings.CutPrefix(strings.TrimSpace(old), "-"); !ok && unset {

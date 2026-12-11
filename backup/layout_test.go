@@ -172,9 +172,10 @@ func TestLayout32(t *testing.T) {
 		}
 	}
 	// The checksum, 12 fixed entries, 4 profile slots of 46 entries, 11 doses of 4,
-	// 6 more in the PID 1 block, 2 eco timers, 2 test flags. The counters are in the
-	// state block (TestLayout32State).
-	if got, want := len(l.Entries), 1+12+4*46+11*4+6+2+2; got != want {
+	// 6 more in the PID 1 block, 2 eco timers, 2 test flags, the warm-up
+	// program (4, 16 flushes of 3) and its Ramp & Soak profile (3, 8 points
+	// of 2). The counters are in the state block (TestLayout32State).
+	if got, want := len(l.Entries), 1+12+4*46+11*4+6+2+2+4+16*3+3+8*2; got != want {
 		t.Errorf("got %d entries, want %d", got, want)
 	}
 	if _, ok := LayoutFor("unknown"); ok {

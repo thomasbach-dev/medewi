@@ -554,6 +554,35 @@ Tray 250 ml, Purge 2000 ml.
     0x0136 reset setpoint, 0x0138/0x013A/0x013C user setpoints 1-3,
     0x013E safety limit (all u16, 0.1 deg; 0 = not set).
   - **Eco timers:** 0x08AA time to eco, 0x08AC time to standby (u16, min).
+  - **Warm-up program** (menu `Warm-Up`): 0x06B9 end (u16, 0.1 s),
+    0x06BB signal (u8: 1 BUZZER, 2 LED, 3 BUZZ+LED), 0x06C0 vent reading
+    (u16, 0.1 deg), 0x06C2 vent duration (u16, 0.1 s; 0 = `-`). From
+    0x06C4 sixteen flush records of 5 bytes: time (u16, 0.1 s), duration
+    (u16, 0.1 s; 0 = the flush is off), pump power (u8, the phase angle
+    in degrees; the menu takes 1-180, 0 is stored as well; after a flow
+    test the MCu shows it as a flow rate). The menu shows times and
+    durations in whole seconds and cuts the tenths off: 2.5 s shows as
+    `00m:02s`.
+  - **Ramp & Soak warm-up profile** (menu `PID 1/Ramp&Soak/Warm-Up`):
+    0x01AF enabled (u8), from 0x01B0 eight points of 4 bytes: time (u16,
+    0.1 s) and target (u16: 0 `-`, 1 `PID`, 2-102 a heat output of
+    0-100 %, from 103 a setpoint, 103 + tenths of a degree), 0x01D1
+    feed forward (u8, %), 0x01DD safety (u16, 0.1 deg). The other Ramp &
+    Soak profiles (Flush, Preinfusion, ...) seem to repeat every 0x30
+    bytes; not mapped.
+
+    Mapped on 2026-12-10 in one round: every field above set to a
+    distinct value in the menu, one backup, then the earlier image
+    restored. Flushes 1-13 and points 1-3 were seen to change; flushes
+    14-16 and points 4-8 follow by the stride.
+
+    **The menu keeps both tables sorted:** after an edit the active
+    flushes (duration above 0) come first, by time, then the others; the
+    set points come first, by time. A flush entered as number 13 with
+    the latest time showed up as number 9. `levabak write` and
+    `medewictl apply` refuse an edit that leaves either table in another
+    order (`backup.Layout.CheckOrder`); what the firmware does with an
+    unsorted table is not known.
   - **Test tables:** 0x0F54 and 0x0F55 are the flags of the flow and
     the pressure test (u8, 1 once the test ran). The flow table at
     0x0F56 and the pressure table at 0x0FA0 hold one u16 per phase

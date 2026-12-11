@@ -10,7 +10,7 @@ import (
 // Entry is one known value in the EEPROM image (MCm).
 type Entry struct {
 	Offset     int
-	Type       string // "u8", "u16", "u24"
+	Type       string // "u8", "u16", "u24", or a typed entry (typed.go)
 	Scale      float64
 	Sub        uint32 // value = (raw - Sub) * Scale; with Sub > 0, raw 0 means "not set"
 	Name       string // our words
@@ -30,6 +30,7 @@ type Layout struct {
 	State    Block
 	Tables   []Table
 	Checksum Checksum
+	Ordered  []Ordered
 }
 
 // Table is the curve a test program stores: one entry per phase angle,
@@ -143,7 +144,7 @@ func (e Entry) Width() int {
 	case "u24":
 		return 3
 	}
-	return 0
+	return typedWidth(e.Type)
 }
 
 // Decode reads the entry little-endian from img. ok is false when the
@@ -178,7 +179,8 @@ func leadingNumber(s string) (float64, bool) {
 
 // CrossCheck compares the MCu value of each entry that has an MCuPath
 // with the value decoded from the EEPROM image. Entries missing from
-// either side, or with a non-numeric MCu value, are skipped.
+// either side, or with a non-numeric MCu value, are skipped; a typed
+// entry compares the MCu's text with its own form (typed.go).
 func CrossCheck(u *MCu, m *MCm, l Layout) []Problem {
 	var probs []Problem
 	for _, e := range l.At(m.Image) {
@@ -189,15 +191,25 @@ func CrossCheck(u *MCu, m *MCm, l Layout) []Problem {
 		if !ok {
 			continue
 		}
-		want, ok := leadingNumber(s.Value)
-		if !ok {
-			continue
-		}
 		raw, got, ok := e.Decode(m.Image)
 		if !ok || math.IsNaN(got) && raw != 0 {
 			continue
 		}
-		if math.IsNaN(got) || math.Abs(want-got) > e.Scale/2+1e-9 {
+		var bad bool
+		if e.OwnUnit() {
+			match, known := e.matchesTyped(s.Value, got)
+			if !known {
+				continue
+			}
+			bad = !match
+		} else {
+			want, ok := leadingNumber(s.Value)
+			if !ok {
+				continue
+			}
+			bad = math.IsNaN(got) || math.Abs(want-got) > e.Scale/2+1e-9
+		}
+		if bad {
 			probs = append(probs, Problem{Line: s.Line, Kind: KindPair, Text: fmt.Sprintf(
 				"%s: MCu says %s, EEPROM %#04x says %s", e.MCuPath, strings.TrimSpace(s.Value),
 				e.Offset, orNotSet(e.Format(got)))})
@@ -211,6 +223,9 @@ func CrossCheck(u *MCu, m *MCm, l Layout) []Problem {
 func (e Entry) Format(value float64) string {
 	if math.IsNaN(value) {
 		return ""
+	}
+	if s, ok := e.formatTyped(value); ok {
+		return s
 	}
 	dec := 0
 	for s := e.Scale; s > 0 && s < 1-1e-9 && dec < 6; s *= 10 {

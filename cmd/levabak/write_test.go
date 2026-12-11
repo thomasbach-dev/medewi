@@ -124,6 +124,7 @@ func TestWriteRefuses(t *testing.T) {
 		"bad set":        {[]string{"--out", out, "--set", "Eco/Eco", src}, 2, "PATH=VALUE"},
 		"unknown path":   {[]string{"--out", out, "--set", "Eco/Nope=1", src}, 1, "no EEPROM entry"},
 		"bad value":      {[]string{"--out", out, "--set", "Eco/Eco=x", src}, 1, "not a number"},
+		"out of order":   {[]string{"--out", out, "--set", "Warm-Up/2/Duration=1s", src}, 1, "Warm-Up flush 2 is active"},
 		"state block":    {[]string{"--out", out, "--set", "PID 1/Setpoint=90", src}, 1, "no EEPROM entry"},
 		"same path":      {[]string{"--out", out, "--set", "Eco/Eco=46", "--set", "Eco/Eco=47", src}, 2, "twice"},
 		"out is source":  {[]string{"--out", src, src}, 2, "source"},

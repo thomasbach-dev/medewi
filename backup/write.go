@@ -38,13 +38,17 @@ func EncodeMCm(img []byte, standardEOF bool) []byte {
 }
 
 // Encode turns a value as the MCu prints it (a number, a unit after it
-// is ignored) into the entry's raw integer. "-" is "not set" (raw 0) for
+// is ignored; a typed entry takes its own text form, see typed.go) into
+// the entry's raw integer. "-" is "not set" (raw 0) for
 // an entry with a Sub. The value must be a multiple of Scale, not
 // negative, and fit the entry's width.
 func (e Entry) Encode(value string) (uint32, error) {
 	w := e.Width()
 	if w == 0 {
 		return 0, fmt.Errorf("unknown type %q", e.Type)
+	}
+	if raw, ok, err := e.encodeTyped(value); ok {
+		return raw, err
 	}
 	value = strings.TrimSpace(value)
 	if value == "-" {
