@@ -98,16 +98,31 @@ machine-wide one.
   pulses of the warm-up program. `brew` classifies by it.
 - `Selected profile` names the profile (e.g. `SOAK 1.0b`); the dose buttons
   (`[1] DBL ESPR`, `[2] ESPRESSO` in the menu) do not show in the reports.
-- A long press on the encoder during pre-infusion skips to the shot
-  segment (`SKIP`, manual p. 130; the barista's encoder setup does not
-  apply during a shot). The machine then sends an unsolicited line
-  **`[NEXT]`** in the stream, in report mode too (not a report, not a
-  reply). Seen once, 2026-12-08: the `MC@` frames showed `key=9` (encoder
-  held) 0.3 s before `[NEXT]`, and the next report had `Pressure SP` at
-  the first shot point instead of the pre-infusion value; the pump kept
-  running. None of the 118 other shots in the raw logs since 2026-11-01,
-  whose pre-infusion ended on its own, has a `[NEXT]`: it marks the
-  skip, not every change from pre-infusion to shot.
+- A long press on the encoder during a shot skips to the next point of
+  the pressure profile (`SKIP`, "skip to next step in pressure profile",
+  manual p. 130, p. 231; the barista's encoder setup does not apply
+  during a shot), not to the shot segment as such: in a pre-infusion
+  with several points it takes one press per point left. The machine
+  then sends an unsolicited line **`[NEXT]`** in the stream, in report
+  mode too (not a report, not a reply). The pump keeps running.
+  - 2026-12-08, a short pre-infusion: the `MC@` frames showed `key=9`
+    (encoder held) 0.3 s before `[NEXT]`, and the next report had
+    `Pressure SP` at the first shot point.
+  - 2026-12-11, a pre-infusion ramp of 8 points 2 s apart (0.0 → 2.1
+    bar over 14 s), two presses: at the first `[NEXT]` `Pressure SP`
+    went 1.23 → 1.5 (the next PI point, 6 s 1.5 bar), at the second
+    2.07 → 2.1 (the 12 s point); the ramp went on from there, and the
+    shot segment (9.0) began 2 s later, on its own. `key=9` again
+    0.35 s before the first `[NEXT]`.
+  - None of the 118 shots in the raw logs from 2026-11-01 to 2026-12-08
+    whose pre-infusion ended on its own has a `[NEXT]`: it marks a
+    skip, not every change from pre-infusion to shot.
+- The profile starts at the flood pressure (manual p. 132; 0.7 bar
+  here): from pump start until the pressure reaches it, `Pressure SP`
+  reads `?` and the pump fills the headspace at full flow (about
+  7.7 ml/s). Seen 2026-12-11: `?` for the first 3.0 s, then 0.7, the
+  profile's times counting from there. A large headspace (a low dose)
+  shows as a longer `?` phase and more ml before the profile begins.
 
 ## Pressure band
 
