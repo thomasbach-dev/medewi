@@ -45,7 +45,7 @@ func num(x float64) string { return strconv.FormatFloat(x, 'f', -1, 64) }
 func (v versionRec) settings(withGrind bool, outSuffix string) string {
 	parts := []string{fmt.Sprintf("%.1f °C", v.TemperatureC)}
 	if v.ProfileID != nil {
-		parts = append(parts, fmt.Sprintf("profile %q", v.ProfileName))
+		parts = append(parts, fmt.Sprintf("profile #%d %q", *v.ProfileID, v.ProfileName))
 	}
 	if withGrind {
 		parts = append(parts, "grind "+v.Grind)

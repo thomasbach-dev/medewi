@@ -409,10 +409,10 @@ func TestRecipeListMarksAndOrder(t *testing.T) {
 	code, out, errs := execAt(t, srv, "recipe", "--all")
 	pad := strings.Repeat(" ", markWidth)
 	want := "default  #1  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4  next until 10:30\n" +
-		pad + "    92.0 °C, profile \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
+		pad + "    92.0 °C, profile #1 \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
 		pad + "    doses left: 14\n" +
 		"open     #3  medium roast A / cappuccino  (batch #3)   18.0 g in  grind 2.4\n" +
-		pad + "    92.0 °C, profile \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
+		pad + "    92.0 °C, profile #1 \"TEST A\", 45 g out (1:2.5), Dbl Espresso 62 ml\n" +
 		pad + "    doses left: 14\n" +
 		"finished #2  dark roast B / espresso  (batch #4, finished)   grind 1.9\n" +
 		pad + "    89.0 °C, 32 g out, Espresso 41 ml\n" +
