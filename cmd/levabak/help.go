@@ -20,7 +20,8 @@ MCm file from one, with edited entries. It never talks to the machine.
   show    the settings as PATH and VALUE; --eeprom: the known EEPROM entries
   diff    A B: changed settings, then changed EEPROM bytes
   layout  the known EEPROM entries: offset, type, scale, name, confidence
-  write   a new MCm file from a backup's EEPROM image; --set edits entries
+  write   a new MCm file from a backup's EEPROM image; --set edits entries;
+          --check: the same refusals and rows, no file
 
 To send an image to the machine, see levarestore --help.
 
@@ -269,8 +270,9 @@ first; the block moves, so their offset counts from its start
 	},
 	{
 		name: "write",
-		text: `usage: levabak [--firmware V] write --out FILE [--set PATH=VALUE ...]
-             [--standard-eof] [--force] [--format F] BACKUP
+		text: `usage: levabak [--firmware V] write (--out FILE | --check)
+             [--set PATH=VALUE ...] [--standard-eof] [--force] [--format F]
+             BACKUP
 
 write takes the EEPROM image of exactly one backup (its MCm file) and
 writes it as a new MCm file to --out FILE. It writes that file and
@@ -303,11 +305,18 @@ ones first, sorted by time), a damaged MCm dump, and an existing
 to the firmware (a range, a profile point with a time but no pressure):
 compare with show --eeprom of a backup where the menu set such a value.
 
+--check does everything write does (the same edits, refusals, change
+rows and exit codes) and writes no file, not even a temporary one. It is
+the offline check of the plan for medewictl apply: the --set paths and
+values the plan will take, against a backup. --check with --out is a
+usage error (exit 2); without --check, --out is required.
+
 The image holds everything the source holds, the license key included:
 keep FILE out of the repo. It is created with mode 0600. Name it like a
 backup (TIMESTAMP_FIRMWARE_NOTE.mcm.hex) and check, show --eeprom and
 diff read it.`,
 		examples: []string{
+			"  levabak write --check --set 'Eco/Eco=50' x.mcm.hex       # check a plan for medewictl apply; no file",
 			"  levabak write --out copy.mcm.hex x.mcm.hex               # the same image again",
 			"  levabak write --out \"$D\"/2026-11-10T094200Z_3.2_edit.mcm.hex --set 'Eco/Eco=50' \"$D\"/2026-11-10T094200Z_3.2.mcm.hex",
 		},

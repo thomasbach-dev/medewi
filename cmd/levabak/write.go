@@ -17,15 +17,19 @@ import (
 func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	fs := subFlags("write", stderr)
 	format := addFormat(fs)
-	out := fs.String("out", "", "the MCm file to write (required)")
+	out := fs.String("out", "", "the MCm file to write (required, unless --check)")
+	check := fs.Bool("check", false, "do everything write does, but write no file (an offline check of the edits)")
 	sets := fs.StringArray("set", nil, "set the EEPROM entry of an MCu path: PATH=VALUE (repeatable)")
 	standardEOF := fs.Bool("standard-eof", false, "end with the Intel HEX end record instead of the firmware's")
 	force := fs.Bool("force", false, "overwrite an existing --out file")
 	if code, done := parse(fs, args, format, stderr); done {
 		return code
 	}
-	if *out == "" {
-		return fail(stderr, 2, "write needs --out FILE")
+	if *check && *out != "" {
+		return fail(stderr, 2, "--check writes no file: it takes no --out")
+	}
+	if *out == "" && !*check {
+		return fail(stderr, 2, "write needs --out FILE (or --check)")
 	}
 	type edit struct{ path, value string }
 	var edits []edit
@@ -56,10 +60,12 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	if len(b.MCm.Problems) > 0 {
 		return fail(stderr, 1, "%s: the MCm dump is damaged (see levabak check): not written", shortSrc(b.MCmPath))
 	}
-	if same, err := sameFile(*out, b.MCmPath); err != nil {
-		return fail(stderr, 1, "%v", err)
-	} else if same {
-		return fail(stderr, 2, "--out is the source file %s", shortSrc(b.MCmPath))
+	if *out != "" {
+		if same, err := sameFile(*out, b.MCmPath); err != nil {
+			return fail(stderr, 1, "%v", err)
+		} else if same {
+			return fail(stderr, 2, "--out is the source file %s", shortSrc(b.MCmPath))
+		}
 	}
 
 	img := append([]byte(nil), b.MCm.Image...)
@@ -88,27 +94,31 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	if back := backup.ParseMCm(backup.SplitLines(data)); len(back.Problems) > 0 || !bytes.Equal(back.Image, img) {
 		return fail(stderr, 1, "internal error: the encoded image does not read back")
 	}
-	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
-	if *force {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-	}
-	f, err := os.OpenFile(*out, flags, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return fail(stderr, 1, "%s exists (use --force to overwrite)", *out)
-	}
-	if err != nil {
-		return fail(stderr, 1, "%v", err)
-	}
-	_, err = f.Write(data)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return fail(stderr, 1, "%v", err)
+	done := "nothing written (--check)"
+	if !*check {
+		flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+		if *force {
+			flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+		}
+		f, err := os.OpenFile(*out, flags, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			return fail(stderr, 1, "%s exists (use --force to overwrite)", *out)
+		}
+		if err != nil {
+			return fail(stderr, 1, "%v", err)
+		}
+		_, err = f.Write(data)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return fail(stderr, 1, "%v", err)
+		}
+		done = "wrote " + *out
 	}
 
 	if len(edits) == 0 {
-		warn(stderr, "no --set: the image is unchanged; wrote %s", *out)
+		warn(stderr, "no --set: the image is unchanged; %s", done)
 		return 0
 	}
 	t := table{cols: []string{"section", "key", "a", "b", "note"}}
@@ -122,7 +132,7 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	if len(t.rows) == 0 {
 		warn(stderr, "every --set value is already in the image: it is unchanged")
 	}
-	warn(stderr, "wrote %s", *out)
+	warn(stderr, "%s", done)
 	return 0
 }
 

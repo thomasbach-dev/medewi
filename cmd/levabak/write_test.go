@@ -169,3 +169,70 @@ func TestWriteRefuses(t *testing.T) {
 		t.Error("--force did not write the image")
 	}
 }
+
+// dirNames lists the entries of dir.
+func dirNames(t *testing.T, dir string) string {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	return strings.Join(names, " ")
+}
+
+func TestWriteCheck(t *testing.T) {
+	d := t.TempDir()
+	src, _ := image32(t, d, "2026-11-10T094200Z_3.2.mcm.hex")
+	before := dirNames(t, d)
+	sets := []string{"--set", "Eco/Eco=46", "--set", "Profiles/Edit/4/Edit shot.../1/Time=7.0"}
+
+	// Same rows on stdout as the write, and no file.
+	out := filepath.Join(t.TempDir(), "o.mcm.hex")
+	wcode, wout, _ := run0(t, append(append([]string{"write", "--out", out}, sets...), src)...)
+	code, stdout, errs := run0(t, append(append([]string{"write", "--check"}, sets...), src)...)
+	if code != 0 || wcode != 0 || stdout != wout || stdout == "" {
+		t.Fatalf("code %d (write %d) out %q (write %q) err %q", code, wcode, stdout, wout, errs)
+	}
+	if strings.Contains(errs, "wrote") || !strings.Contains(errs, "nothing written") {
+		t.Errorf("err %q", errs)
+	}
+	if got := dirNames(t, d); got != before {
+		t.Errorf("directory changed: %q, was %q", got, before)
+	}
+
+	// No --set: the image is unchanged, still nothing written.
+	code, _, errs = run0(t, "write", "--check", src)
+	if code != 0 || !strings.Contains(errs, "no --set: the image is unchanged") || dirNames(t, d) != before {
+		t.Errorf("no set: code %d err %q", code, errs)
+	}
+
+	// --out is a usage error with --check.
+	if code, _, errs := run0(t, "write", "--check", "--out", out, src); code != 2 || !strings.Contains(errs, "--check") || !strings.Contains(errs, "--out") {
+		t.Errorf("--check --out: code %d err %q", code, errs)
+	}
+
+	// The refusals of write stand, with the same codes.
+	for name, c := range map[string]struct {
+		args []string
+		code int
+		want string
+	}{
+		"unknown path": {[]string{"--set", "Eco/Nope=1", src}, 1, "no EEPROM entry"},
+		"bad value":    {[]string{"--set", "Eco/Eco=x", src}, 1, "not a number"},
+		"out of order": {[]string{"--set", "Warm-Up/2/Duration=1s", src}, 1, "Warm-Up flush 2 is active"},
+		"bad set":      {[]string{"--set", "Eco/Eco", src}, 2, "PATH=VALUE"},
+		"same path":    {[]string{"--set", "Eco/Eco=46", "--set", "Eco/Eco=47", src}, 2, "twice"},
+	} {
+		code, _, errs := run0(t, append([]string{"write", "--check"}, c.args...)...)
+		if code != c.code || !strings.Contains(errs, c.want) {
+			t.Errorf("%s: code %d (want %d), err %q (want %q)", name, code, c.code, errs, c.want)
+		}
+	}
+	if got := dirNames(t, d); got != before {
+		t.Errorf("directory changed: %q, was %q", got, before)
+	}
+}
