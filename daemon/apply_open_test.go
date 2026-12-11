@@ -45,7 +45,7 @@ func openApply(t *testing.T, cfg sim.Config, tune ...func(*tuning)) openEnv {
 	t.Helper()
 	s := applySim(t, cfg)
 	st := openStore(t)
-	want := storeRecord(t, st, ApplyOpen, "apply", stepEntering, "partly written: the transfer was cut after block 4 of 91")
+	want := storeRecord(t, st, ApplyOpen, stepEntering, "partly written: the transfer was cut after block 4 of 91")
 	gate := make(chan struct{})
 	close(gate)
 	e := startWith(t, s, st, nil, gate, tune...)
@@ -314,7 +314,7 @@ func TestRetrySpecCheck(t *testing.T) {
 			t.Parallel()
 			s := applySim(t, sim.Config{Responses: map[string][]string{"MC?": tc.mcq}})
 			st := openStore(t)
-			want := storeRecord(t, st, ApplyOpen, "apply", stepEntering)
+			want := storeRecord(t, st, ApplyOpen, stepEntering)
 			gate := make(chan struct{})
 			close(gate)
 			e := startWith(t, s, st, nil, gate, tc.tune...)
@@ -540,7 +540,13 @@ func TestAdviceRollback(t *testing.T) {
 // state, the steps, the old image the fixture's and the new one gain30.
 // A retry or rollback carries the advice "rollback", as after a
 // transfer the bootloader refused.
-func storeRecord(t *testing.T, st *store.Store, state ApplyState, action string, steps ...string) Apply {
+func storeRecord(t *testing.T, st *store.Store, state ApplyState, steps ...string) Apply {
+	t.Helper()
+	return storeRecordWith(t, st, state, "apply", nil, steps...)
+}
+
+// storeRecordWith is storeRecord; fn, if not nil, changes the Apply last.
+func storeRecordWith(t *testing.T, st *store.Store, state ApplyState, action string, fn func(*Apply), steps ...string) Apply {
 	t.Helper()
 	f := applyFixture(t)
 	a := Apply{
@@ -560,6 +566,9 @@ func storeRecord(t *testing.T, st *store.Store, state ApplyState, action string,
 	}
 	if action == "retry" || action == "rollback" {
 		a.Advice = "rollback"
+	}
+	if fn != nil {
+		fn(&a)
 	}
 	doc, err := json.Marshal(applyDoc{Apply: a, Sets: []ApplySet{setGain}, MCu: f.MCu, MCm: f.MCm})
 	if err != nil {
@@ -611,6 +620,7 @@ func TestStartRunning(t *testing.T) {
 		message string
 		mcm     int    // MCm sent
 		advice  string // Advice afterwards
+		entered bool   // the record carries the marker Entered
 	}{
 		{
 			name: "nothing was sent", action: "apply", image: gain30(),
@@ -632,21 +642,29 @@ func TestStartRunning(t *testing.T) {
 			message: "rollback not sent: medewid stopped; the apply is still open",
 			advice:  "rollback",
 		},
+		// Records from before the marker: the step's text counts.
 		{
-			name: "the new image", action: "apply", steps: []string{stepEntering}, image: gain30(),
+			name: "the new image", action: "apply", steps: []string{stepEnteredBefore}, image: gain30(),
 			state: ApplyClosed, result: ResultApplied, message: msgApplied, mcm: 1,
 		},
 		{
-			name: "the old image", action: "apply", steps: []string{stepEntering}, image: applyImage(),
+			name: "the old image", action: "apply", steps: []string{stepEnteredBefore}, image: applyImage(),
 			state: ApplyOpen, result: "MCm: ", message: "MCm: ", mcm: 1,
 		},
 		{
-			name: "partly written", action: "apply", steps: []string{stepEntering}, image: partly,
+			name: "partly written", action: "apply", steps: []string{stepEnteredBefore}, image: partly,
 			state: ApplyOpen, result: "MCm: ", message: "MCm: ", mcm: 1,
 		},
 		{
-			name: "a rollback that ended", action: "rollback", steps: []string{stepEntering}, image: applyImage(),
+			name: "a rollback that ended", action: "rollback", steps: []string{stepEnteredBefore}, image: applyImage(),
 			state: ApplyClosed, result: ResultRolledBack, message: msgRolledBack, mcm: 1,
+		},
+		{
+			// The marker counts, not the step's words: a later medewid
+			// may word the step otherwise.
+			name: "the step worded otherwise", action: "apply", steps: []string{"entering the bootloader"},
+			entered: true, image: gain30(),
+			state: ApplyClosed, result: ResultApplied, message: msgApplied, mcm: 1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -654,7 +672,7 @@ func TestStartRunning(t *testing.T) {
 			s := applySim(t, sim.Config{})
 			s.SetImage(tc.image)
 			st := openStore(t)
-			storeRecord(t, st, ApplyRunning, tc.action, tc.steps...)
+			storeRecordWith(t, st, ApplyRunning, tc.action, func(a *Apply) { a.Entered = tc.entered }, tc.steps...)
 			gate := make(chan struct{})
 			e := startWith(t, s, st, nil, gate)
 			waitFor(t, "the record", func() bool { _, ok := e.d.Apply(); return ok })
@@ -698,7 +716,7 @@ func TestStartRunningRefuses(t *testing.T) {
 	s := applySim(t, sim.Config{})
 	s.SetImage(gain30())
 	st := openStore(t)
-	storeRecord(t, st, ApplyRunning, "apply", stepEntering)
+	storeRecord(t, st, ApplyRunning, stepEntering)
 	gate := make(chan struct{})
 	e := startWith(t, s, st, nil, gate)
 	waitFor(t, "the record", func() bool { _, ok := e.d.Apply(); return ok })
@@ -724,7 +742,7 @@ func TestStartRunningNotBack(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	st := openStore(t)
-	storeRecord(t, st, ApplyRunning, "apply", stepEntering)
+	storeRecord(t, st, ApplyRunning, stepEntering)
 	var (
 		clk    atomic.Pointer[testClock]
 		failed atomic.Bool
@@ -751,7 +769,7 @@ func TestStartOpen(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	st := openStore(t)
-	want := storeRecord(t, st, ApplyOpen, "apply", stepEntering, "partly written: the transfer was cut after block 4 of 91")
+	want := storeRecord(t, st, ApplyOpen, stepEntering, "partly written: the transfer was cut after block 4 of 91")
 	reg := prometheus.NewRegistry()
 	gate := make(chan struct{})
 	close(gate)
@@ -908,7 +926,7 @@ func TestStartOpenOldRecord(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	st := openStore(t)
-	want := storeRecord(t, st, ApplyOpen, "apply", stepEntering, "partly written: the transfer was cut after block 4 of 91")
+	want := storeRecord(t, st, ApplyOpen, stepEntering, "partly written: the transfer was cut after block 4 of 91")
 	rec, ok, err := st.Apply(context.Background())
 	if err != nil || !ok {
 		t.Fatalf("Apply: %v, %v", ok, err)
@@ -951,7 +969,7 @@ func TestRollbackNoBanner(t *testing.T) {
 	// Only the banner on connect: after "MC " no idle banner comes.
 	s := applySim(t, sim.Config{BannerInterval: time.Hour})
 	st := openStore(t)
-	want := storeRecord(t, st, ApplyOpen, "apply", stepEntering, "partly written: the transfer was cut after block 4 of 91")
+	want := storeRecord(t, st, ApplyOpen, stepEntering, "partly written: the transfer was cut after block 4 of 91")
 	gate := make(chan struct{})
 	close(gate)
 	e := startWith(t, s, st, nil, gate, func(k *tuning) { k.releaseBannerTimeout = 300 * time.Millisecond })
@@ -1002,7 +1020,7 @@ func TestCloseNoReport(t *testing.T) {
 	// Another XML name: the daemon connects but never starts reports.
 	s := applySim(t, sim.Config{Responses: map[string][]string{"MC?": {"XML=other"}}})
 	st := openStore(t)
-	storeRecord(t, st, ApplyOpen, "apply", stepEntering)
+	storeRecord(t, st, ApplyOpen, stepEntering)
 	gate := make(chan struct{})
 	close(gate)
 	e := startWith(t, s, st, nil, gate)
@@ -1025,7 +1043,7 @@ func TestCloseStoreFails(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	st := openStore(t)
-	want := storeRecord(t, st, ApplyOpen, "apply", stepEntering)
+	want := storeRecord(t, st, ApplyOpen, stepEntering)
 	var failing atomic.Bool
 	reg := prometheus.NewRegistry()
 	gate := make(chan struct{})
@@ -1088,5 +1106,55 @@ func TestStartBadRecord(t *testing.T) {
 	}
 	if n := dials.Load(); n != 0 {
 		t.Errorf("%d dials", n)
+	}
+}
+
+// In every write of the record the marker Entered is set exactly when
+// the steps hold stepEntering: a retry clears both, the transfer sets
+// both in one write.
+func TestEnteredMarker(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	s.SetImage(applyImage())
+	st := openStore(t)
+	storeRecordWith(t, st, ApplyOpen, "apply", func(a *Apply) { a.Entered = true }, stepEntering)
+	type write struct {
+		state         string
+		entered, step bool
+	}
+	var (
+		mu     sync.Mutex
+		writes []write
+	)
+	gate := make(chan struct{})
+	close(gate)
+	e := startWith(t, s, st, nil, gate, func(k *tuning) {
+		k.applyStoreWrite = func(ctx context.Context, w func(context.Context) error) error {
+			if err := w(ctx); err != nil {
+				return err
+			}
+			a, rec := storedApply(t, st)
+			mu.Lock()
+			writes = append(writes, write{rec.State, a.Entered, slices.Contains(stepTexts(a), stepEntering)})
+			mu.Unlock()
+			return nil
+		}
+	})
+	waitFor(t, "reports", func() bool { return e.d.Status().Reporting })
+	if err := e.d.RetryApply(reqCtx(t), "abc234"); err != nil {
+		t.Fatalf("RetryApply: %v", err)
+	}
+	if got := waitApplyEnd(t, e.d); got.State != ApplyClosed || got.Result != ResultApplied {
+		t.Errorf("state %q, result %q", got.State, got.Result)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(writes) < 2 || writes[0].state != "running" || writes[0].entered || !writes[len(writes)-1].entered {
+		t.Errorf("writes %+v: want the retry's first unmarked, the last marked", writes)
+	}
+	for i, w := range writes {
+		if w.entered != w.step {
+			t.Errorf("write %d %+v: the marker and the step disagree", i, w)
+		}
 	}
 }

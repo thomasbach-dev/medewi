@@ -102,7 +102,7 @@ func (d *Daemon) resend(ctx context.Context, conn *leva.Conn, id string, rollbac
 	// The advice stays until bytes may reach the bootloader (runApply):
 	// a retry that sends nothing leaves the apply as open as it was.
 	next.Result, next.Message, next.Findings = "", "", nil
-	next.Steps = []ApplyStep{{At: d.tn.now(), Text: step}}
+	next.Steps, next.Entered = []ApplyStep{{At: d.tn.now(), Text: step}}, false
 	// Stored first: a failed write leaves the apply open and sends nothing.
 	if err := d.saveApply(e, next); err != nil {
 		return fmt.Errorf("%w: %w", ErrApplyStore, err)
@@ -218,8 +218,9 @@ func (d *Daemon) holds(ctx context.Context, conn *leva.Conn, e *applyEntry) stri
 
 // loadApply reads the apply record at start (spec, "Restart and stop").
 // An open or closed record is kept as it is. A running record without
-// the step before the transfer sent nothing (notSent): an apply is
-// closed "not applied", a retry or rollback goes back to open.
+// the marker Entered (or, stored before it, the step stepEnteredBefore)
+// sent nothing (notSent): an apply is closed "not applied", a retry or
+// rollback goes back to open.
 // A running record with it is kept running and returned: the start-up
 // reads MCm once the first session reports (resume). Nothing goes to the
 // bootloader here.
@@ -245,7 +246,7 @@ func (d *Daemon) loadApply(ctx context.Context) (*applyRun, error) {
 	if e.State != ApplyRunning {
 		return nil, nil
 	}
-	if !slices.ContainsFunc(e.Steps, func(s ApplyStep) bool { return s.Text == stepEntering }) {
+	if !e.Entered && !slices.ContainsFunc(e.Steps, func(s ApplyStep) bool { return s.Text == stepEnteredBefore }) {
 		d.notSent(e, whyStopped)
 		return nil, nil
 	}
