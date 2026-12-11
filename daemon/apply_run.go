@@ -49,9 +49,14 @@ const (
 	whyNotSaved = "the record could not be saved before the transfer"
 )
 
-// stepEntering is the step stored before the first byte goes to the
-// bootloader. A record left running without it sent nothing.
+// stepEntering is the step stored, with the marker Apply.Entered, before
+// the first byte goes to the bootloader. Its words may change.
 const stepEntering = "session ended, entering the bootloader"
+
+// stepEnteredBefore is stepEntering as medewid stored it before
+// Apply.Entered: such a record counts as entered by this step's text.
+// Never change it.
+const stepEnteredBefore = "session ended, entering the bootloader"
 
 // applyDoc is the record's Doc in the store: the Apply and what the
 // record keeps beside it (the images are columns of their own).
@@ -278,11 +283,12 @@ func (d *Daemon) runApply(a *applyRun) {
 		d.notSent(a.e, why)
 		return
 	}
-	// The start-up reads a running record without this step as "nothing
-	// was sent": without it in the store, nothing is sent, and the step
-	// is not kept in memory either.
+	// The start-up reads a running record without the marker as "nothing
+	// was sent": without it in the store, nothing is sent, and neither
+	// the marker nor the step is kept in memory either.
 	slog.Info("apply", "id", a.e.ID, "step", stepEntering)
 	if err := d.commitEntry(a.e, func(x *Apply) {
+		x.Entered = true
 		x.Steps = append(x.Steps, ApplyStep{At: d.tn.now(), Text: stepEntering})
 	}); err != nil {
 		d.unhold()

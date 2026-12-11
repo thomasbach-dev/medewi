@@ -71,6 +71,11 @@ type Apply struct {
 	// open. A record stored before this field takes its result here when
 	// it is read open.
 	FirstOpen string
+	// Entered is set in the same write as the step stepEntering, before
+	// the first byte goes to the bootloader, and cleared with the steps
+	// when a retry or rollback starts. A running record with it may have
+	// sent bytes: the start-up resumes it (loadApply). Not in the API.
+	Entered bool
 }
 
 // The results of a closed apply.

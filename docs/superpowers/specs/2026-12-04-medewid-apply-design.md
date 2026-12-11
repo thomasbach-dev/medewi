@@ -427,7 +427,10 @@ Close:
   (`levarestore`'s). The module sets `TimeoutStopSec` to 6 minutes.
 - **At start, a record in state "running" without the step "session
   ended, entering the bootloader"** sent nothing: that step is stored
-  before the first byte goes out. A first apply is closed as "not
+  before the first byte goes out, in the same write as the record's
+  marker `Entered`, and the start-up reads the marker (the step's text
+  only in records stored before the marker existed), so the step's
+  words may change. A first apply is closed as "not
   applied: nothing was sent (medewid stopped)"; a retry or rollback
   goes back to open, with the same id.
 - **At start, a record in state "running" with that step** means
