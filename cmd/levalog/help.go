@@ -74,7 +74,8 @@ var subHelps = []subHelp{
 fields lists the report fields of the XML in effect at the end of the
 input (with --xml FILE and no readable input, that file): key, name, unit,
 factor, offset, source. Its keys are what events --fields, runs --stats
-and the report columns use. It needs the XML.`,
+and the report columns use. It needs the XML. In text, a "# xml: NAME"
+line and a header row come first; --no-header leaves them out.`,
 		examples: []string{
 			"  levalog fields captures/warmup-ready                           # the keys --fields takes",
 		},
@@ -190,10 +191,11 @@ src=, src_end=, xml= when --fields names them, then report fields as
 key=value (pump and mode first) or the line's text. Comment lines: "# PATH"
 when the source changes, followed by "# notes: ..." for a capture with
 manifest notes (one comment line per line of notes), and "# xml: NAME"
-when the XML changes. --fields selects the data columns; csv and jsonl
-always start with t wall src run run_t
-(run and run_t empty or null outside a run window), naming them in
---fields does not repeat them. jsonl: one object per event, always with
+when the XML changes. --no-header (text only) leaves them out, and with
+--every the header row of the table too. --fields selects the data columns;
+csv and jsonl always start with t wall src run run_t (run and run_t empty or
+null outside a run window), naming them in --fields does not repeat them.
+jsonl: one object per event, always with
 event and glued too; csv: reports only, with a header row.
 
 Columns medewi adds; everything after them is the machine's data (report
@@ -219,6 +221,7 @@ text); masked is ? in text, null in jsonl, empty in csv.`,
 			"  levalog events --event report --fields pressure_sp             # only the reports",
 			"  levalog events --run 2 --every 0.5s --fields pressure,pressure_sp  # the curve of shot 2, twice a second",
 			"  levalog events --run 2 --margin 5s --event report --fields pressure  # the reports 5 s around shot 2",
+			"  levalog events --run 2 --every 0.5s --fields pressure --no-header  # the same, rows only, no # lines",
 			"  levalog events --run 2 --format csv --fields pressure | awk -F, 'NR>1 && $6>=8.5{print $5; exit}'  # time to 8.5 bar",
 		},
 	},

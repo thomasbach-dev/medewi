@@ -1556,8 +1556,8 @@ func TestUsageExamples(t *testing.T) {
 			}
 		}
 	}
-	if lines < 6 || lines > 12 {
-		t.Errorf("%d example command lines, want 6 to 12", lines)
+	if lines < 6 || lines > 13 {
+		t.Errorf("%d example command lines, want 6 to 13", lines)
 	}
 }
 

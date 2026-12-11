@@ -52,7 +52,7 @@ func TestWriteBucket(t *testing.T) {
 		}},
 	} {
 		var b bytes.Buffer
-		w := NewBucketWriter(&b, tc.f, cols, true, time.UTC)
+		w := NewBucketWriter(&b, tc.f, cols, true, time.UTC, false)
 		for _, r := range []BucketRow{capture, raw, raw} {
 			if err := w.Write(r); err != nil {
 				t.Fatal(err)
@@ -81,7 +81,7 @@ func TestWriteBucketNoRunCols(t *testing.T) {
 		FormatJSONL: "",
 	} {
 		var b bytes.Buffer
-		w := NewBucketWriter(&b, f, cols, false, time.UTC)
+		w := NewBucketWriter(&b, f, cols, false, time.UTC, false)
 		if err := w.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func TestTextNotesMultiline(t *testing.T) {
 	}
 
 	b.Reset()
-	bw := NewBucketWriter(&b, FormatText, []BucketCol{{Key: "pressure", Agg: Agg{Name: "max"}}}, false, time.UTC)
+	bw := NewBucketWriter(&b, FormatText, []BucketCol{{Key: "pressure", Agg: Agg{Name: "max"}}}, false, time.UTC, false)
 	if err := bw.Write(BucketRow{Source: src, Values: []AggValue{{}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -137,5 +137,42 @@ func TestAggTextCell(t *testing.T) {
 		if got := aggTextCell(tc.v); got != tc.want {
 			t.Errorf("aggTextCell(%+v) = %q, want %q", tc.v, got, tc.want)
 		}
+	}
+}
+
+// TestTextNoHeader: with NoHeader the text writers print no comment lines
+// and the bucket writer no header row either; WriteColumns neither.
+func TestTextNoHeader(t *testing.T) {
+	src := SourceInfo{Path: "c/log.jsonl", Notes: "first\nsecond"}
+	var b bytes.Buffer
+	w := NewWriter(&b, FormatText, WriterOptions{NoHeader: true})
+	w.Source(src)
+	if err := w.Write(Row{Entry: &Entry{Path: src.Path, XML: "x1", Kind: KindBanner, Raw: []byte("x")}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := b.String(), "     0.000 -      banner   x\n"; got != want {
+		t.Errorf("events text: %q, want %q", got, want)
+	}
+
+	b.Reset()
+	bw := NewBucketWriter(&b, FormatText, []BucketCol{{Key: "pressure", Agg: Agg{Name: "max"}}}, false, time.UTC, true)
+	for range 2 {
+		if err := bw.Write(BucketRow{Source: src, XML: "x1", Values: []AggValue{{}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(strings.Fields(b.String()), " "); got != "0.000 - 0 ? 0.000 - 0 ?" {
+		t.Errorf("bucket text: %q", b.String())
+	}
+
+	b.Reset()
+	if err := WriteColumns(&b, FormatText, "x1", []Column{{Key: "t", Source: "medewi", At: -1, Len: -1}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(strings.Fields(b.String()), " "); got != "t (offset) s - - - medewi" {
+		t.Errorf("columns text: %q", b.String())
 	}
 }

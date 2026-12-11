@@ -134,7 +134,8 @@ levalog events /var/lib/medewid/raw/20261110T094200.000Z.jsonl.gz
 
 Without FILE it reads the raw logs in `--dir` (default `$MEDEWID_RAW_DIR`,
 then `/var/lib/medewid/raw`) that overlap the window, in time order, each
-after a `# <path>` header (captures add `# notes: …` from their manifest).
+after a `# <path>` header (captures add `# notes: …` from their manifest;
+`--no-header` leaves them out).
 `--xml` defaults to `$MEDEWID_XML_PATH`, then `$MEDEWI_XML_PATH`; without
 it `events` prints reports raw after one warning; `fields` and `runs` need
 the XML (exit 2 without it). Times are `systemd.time(7)`
@@ -162,6 +163,10 @@ levalog events -s yesterday --run 2 --margin 5s --event report --fields pressure
 levalog events -s yesterday --event report --fields pressure_sp                  # only the reports
 levalog events -s yesterday --event notice --match ready                         # the [READY] notices
 ```
+
+In text output, `--no-header` leaves out the `# <path>`, `# notes:` and `# xml:`
+lines and the column header row (`events --every`, `fields`), so the rows can
+go straight into a script.
 
 `levalog programs` lists the machine program runs (warm-up, autotune,
 pressure and flow test, backflush, descale, purge) with how sure each is

@@ -387,7 +387,7 @@ func TestWriteColumnsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	if err := WriteColumns(&b, FormatText, "x1", cols); err != nil {
+	if err := WriteColumns(&b, FormatText, "x1", cols, false); err != nil {
 		t.Fatal(err)
 	}
 	ls := lines(b.String())
@@ -406,7 +406,7 @@ func TestWriteColumnsText(t *testing.T) {
 		}
 	}
 	b.Reset()
-	if err := WriteColumns(&b, FormatJSONL, "x1", cols); err != nil {
+	if err := WriteColumns(&b, FormatJSONL, "x1", cols, false); err != nil {
 		t.Fatal(err)
 	}
 	m := decodeJSON(t, lines(b.String())[12])
@@ -414,7 +414,7 @@ func TestWriteColumnsText(t *testing.T) {
 		t.Errorf("jsonl: %v", m)
 	}
 	b.Reset()
-	if err := WriteColumns(&b, FormatCSV, "x1", cols); err != nil {
+	if err := WriteColumns(&b, FormatCSV, "x1", cols, false); err != nil {
 		t.Fatal(err)
 	}
 	if ls := lines(b.String()); ls[0] != "key,name,unit,factor,at,len,source,xml" || ls[1] != "t,(offset),s,1,,,medewi,x1" {

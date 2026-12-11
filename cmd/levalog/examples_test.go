@@ -179,3 +179,49 @@ func TestHelpEventsExamplesRun(t *testing.T) {
 		}
 	}
 }
+
+// TestNoHeader: --no-header leaves the "# PATH", "# notes:" and "# xml:"
+// lines and the column header row out of text output, in events, events
+// --every and fields; machine formats refuse it.
+func TestNoHeader(t *testing.T) {
+	noEnv(t)
+	dir, reports := exampleDir(t)
+	xml := runXML(t)
+	base := []string{"--xml", xml, "events", "--dir", dir}
+	count := func(args ...string) (rows int, out string) {
+		t.Helper()
+		code, out, errs := runCmd(t, append(append([]string{}, base...), args...)...)
+		if code != 0 || errs != "" {
+			t.Fatalf("%q: exit %d, stderr %q", args, code, errs)
+		}
+		return len(strings.Split(strings.TrimRight(out, "\n"), "\n")), out
+	}
+
+	if _, out := count(); !strings.HasPrefix(out, "# ") {
+		t.Fatalf("without --no-header: want a # line first:\n%.200s", out)
+	}
+	rows, out := count("--no-header")
+	if strings.Contains(out, "#") || rows != reports+2 { // the reports and two notices
+		t.Errorf("events --no-header: %d lines, want %d without #:\n%.300s", rows, reports+2, out)
+	}
+
+	rows, out = count("--run", "2", "--every", "0.5s", "--fields", "pressure", "--no-header")
+	first := strings.Fields(out)[0]
+	if strings.Contains(out, "#") || strings.Contains(out, "run_t") || first == "t" || rows < 10 {
+		t.Errorf("events --every --no-header: %d lines, want rows only:\n%.300s", rows, out)
+	}
+
+	code, out, errs := runCmd(t, "--xml", xml, "fields", "--no-header")
+	if code != 0 || errs != "" || strings.Contains(out, "#") || strings.Contains(out, "KEY") || !strings.HasPrefix(out, "t ") {
+		t.Errorf("fields --no-header: exit %d, stderr %q:\n%.300s", code, errs, out)
+	}
+
+	for _, args := range [][]string{
+		append(append([]string{}, base...), "--no-header", "--format", "jsonl"),
+		{"--xml", xml, "fields", "--no-header", "--format", "csv"},
+	} {
+		if code, _, errs := runCmd(t, args...); code != 2 || !strings.Contains(errs, "--no-header applies to --format text only") {
+			t.Errorf("%q: exit %d, stderr %q; want 2", args, code, errs)
+		}
+	}
+}

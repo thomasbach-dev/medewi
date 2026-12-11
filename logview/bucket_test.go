@@ -212,7 +212,7 @@ func TestBucketDefaultLast(t *testing.T) {
 	b := NewBucketer(time.Second, cols, false)
 	rows := bucketAll(b, []SourceInfo{{Index: 0, Path: "src0"}}, es)
 	var buf bytes.Buffer
-	w := NewBucketWriter(&buf, FormatText, cols, false, time.UTC)
+	w := NewBucketWriter(&buf, FormatText, cols, false, time.UTC, false)
 	for _, r := range rows {
 		if err := w.Write(r); err != nil {
 			t.Fatal(err)

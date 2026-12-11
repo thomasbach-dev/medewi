@@ -19,6 +19,7 @@ func fields(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 	in := input{stdin: stdin}
 	fs := subFlags("fields", stderr)
 	in.register(fs)
+	in.registerNoHeader(fs)
 	if code, done := parse(fs, args, stderr); done {
 		return code
 	}
@@ -103,7 +104,7 @@ func fields(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 		return fail(stderr, 1, "%v", err)
 	}
 	w := bufio.NewWriter(stdout)
-	err = logview.WriteColumns(w, in.f, name, cols)
+	err = logview.WriteColumns(w, in.f, name, cols, in.noHeader)
 	if ferr := w.Flush(); err == nil {
 		err = ferr
 	}

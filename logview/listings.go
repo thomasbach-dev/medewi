@@ -23,8 +23,9 @@ var (
 
 // WriteColumns lists cols of the XML named xml: KEY NAME UNIT FACTOR AT LEN
 // SOURCE (text, after a "# xml: NAME" line), or the same lowercase keys plus
-// xml per object or row (jsonl, csv).
-func WriteColumns(w io.Writer, f Format, xml string, cols []Column) error {
+// xml per object or row (jsonl, csv). noHeader (text only) leaves out the
+// "# xml:" line and the header row.
+func WriteColumns(w io.Writer, f Format, xml string, cols []Column, noHeader bool) error {
 	type colRow struct{ key, name, unit, factor, at, len, source string }
 	rows := make([]colRow, 0, len(cols))
 	for _, c := range cols {
@@ -71,13 +72,15 @@ func WriteColumns(w io.Writer, f Format, xml string, cols []Column) error {
 		cw.Flush()
 		return cw.Error()
 	}
-	if xml != "" {
+	if xml != "" && !noHeader {
 		if _, err := fmt.Fprintf(w, "# xml: %s\n", xml); err != nil {
 			return err
 		}
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "KEY\tNAME\tUNIT\tFACTOR\tAT\tLEN\tSOURCE")
+	if !noHeader {
+		_, _ = fmt.Fprintln(tw, "KEY\tNAME\tUNIT\tFACTOR\tAT\tLEN\tSOURCE")
+	}
 	for _, r := range rows {
 		factor := r.factor
 		if factor == "1" {

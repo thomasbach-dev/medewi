@@ -74,7 +74,8 @@ func writeNotes(b *strings.Builder, notes string) {
 // textWriter writes T WALL DIR EVENT [RUN RUN_T], then src, src_end and xml
 // when Fields names them, then the entry's text; reports as key=value. A
 // "# PATH" line precedes a change of source, followed by "# notes: …" for
-// a capture with notes; "# xml: NAME" precedes a change of XML.
+// a capture with notes; "# xml: NAME" precedes a change of XML (none of
+// them with NoHeader).
 type textWriter struct {
 	base
 	w       io.Writer
@@ -90,14 +91,18 @@ func (t *textWriter) Write(r Row) error {
 	e := r.Entry
 	var b strings.Builder
 	if !t.started || e.Path != t.path {
-		fmt.Fprintf(&b, "# %s\n", e.Path)
-		t.path = e.Path
-		if t.src.Path == e.Path && t.src.Notes != "" {
-			writeNotes(&b, t.src.Notes)
+		if !t.opt.NoHeader {
+			fmt.Fprintf(&b, "# %s\n", e.Path)
+			if t.src.Path == e.Path && t.src.Notes != "" {
+				writeNotes(&b, t.src.Notes)
+			}
 		}
+		t.path = e.Path
 	}
 	if e.XML != t.xml {
-		fmt.Fprintf(&b, "# xml: %s\n", orDash(e.XML))
+		if !t.opt.NoHeader {
+			fmt.Fprintf(&b, "# xml: %s\n", orDash(e.XML))
+		}
 		t.xml = e.XML
 	}
 	t.started = true
