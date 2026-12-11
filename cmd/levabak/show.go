@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 
@@ -12,12 +13,15 @@ import (
 func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	fs := subFlags("show", stderr)
 	format := addFormat(fs)
+	newest := addNewest(fs)
 	eeprom := fs.Bool("eeprom", false, "list the EEPROM entries (needs the MCm file)")
 	prefix := addPath(fs)
+	fields := fs.String("fields", "", "only these columns, in this order (a,b,c)")
+	hideUnset := fs.Bool("hide-unset", false, "leave out settings that are not set")
 	if code, done := parse(fs, args, format, stderr); done {
 		return code
 	}
-	bks, code := loadBackups(fs.Args(), stderr)
+	bks, code := loadBackups(fs.Args(), *newest, stderr)
 	if code != 0 {
 		return code
 	}
@@ -42,7 +46,7 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 				warn(stderr, "%s: no MCm file: --eeprom reads the EEPROM from the MCm file (*.mcm.hex); give that file, or the directory that holds both", shortSrc(b.Src))
 				continue
 			}
-			t.rows = append(t.rows, eepromRows(b, fwOf(b, firmware), *prefix, ls)...)
+			t.rows = append(t.rows, eepromRows(b, fwOf(b, firmware), *prefix, *hideUnset, ls)...)
 			continue
 		}
 		if b.MCu == nil {
@@ -55,7 +59,7 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 				shortSrc(b.Src), spans(b.MCu.Regions))
 		}
 		for _, s := range b.MCu.Settings {
-			if s.Menu || !strings.HasPrefix(s.Path, *prefix) {
+			if s.Menu || !strings.HasPrefix(s.Path, *prefix) || *hideUnset && backup.IsUnset(s.Value) {
 				continue
 			}
 			var number, unit string
@@ -76,6 +80,12 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	}
 	if !*eeprom {
 		t.textHide = map[string]bool{"number": true, "unit": true, "flag": !flagged}
+	}
+	if *fields != "" {
+		var bad []string
+		if t, bad = t.pick(strings.Split(*fields, ",")); len(bad) > 0 {
+			return fail(stderr, 2, "--fields: unknown columns %s (this output has: %s)", strings.Join(bad, ", "), strings.Join(t.cols, ", "))
+		}
 	}
 	if err := t.write(stdout, *format); err != nil {
 		return fail(stderr, 1, "%v", err)
@@ -115,7 +125,7 @@ func jsonNumber(n string) string {
 }
 
 // eepromRows lists the known EEPROM entries of b, which has an MCm.
-func eepromRows(b *backup.Backup, fw, prefix string, ls *layouts) [][]string {
+func eepromRows(b *backup.Backup, fw, prefix string, hideUnset bool, ls *layouts) [][]string {
 	l, ok := ls.get(fw)
 	if !ok {
 		return nil
@@ -126,7 +136,7 @@ func eepromRows(b *backup.Backup, fw, prefix string, ls *layouts) [][]string {
 			continue
 		}
 		raw, v, ok := e.Decode(b.MCm.Image)
-		if !ok {
+		if !ok || hideUnset && (math.IsNaN(v) || backup.IsUnset(e.Format(v))) {
 			continue
 		}
 		rows = append(rows, []string{

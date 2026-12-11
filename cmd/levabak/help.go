@@ -20,7 +20,8 @@ MCm file from one, with edited entries. It never talks to the machine.
   show    the settings as PATH and VALUE; --eeprom: the known EEPROM entries
   diff    A B: changed settings, then changed EEPROM bytes
   layout  the known EEPROM entries: offset, type, scale, name, confidence
-  write   a new MCm file from a backup's EEPROM image; --set edits entries
+  write   a new MCm file from a backup's EEPROM image; --set edits entries;
+          --check: the same refusals and rows, no file
 
 To send an image to the machine, see levarestore --help.
 
@@ -63,6 +64,16 @@ be "-") and, with no rows, no header at all: use jsonl or csv for exact
 values. Offsets print as 0x0173. All output is UTF-8 (the dumps are
 Latin-1; the degree sign arrives as °).
 
+check, show and write take --newest: of all the backups the BACKUPs
+resolve to, only the newest complete one (an MCu and an MCm file) is
+used, so "show --newest DIR" reads the last backup of DIR with no ls.
+"Newest" is the time in the file names, not the modification time, so
+a copy or a touch cannot change it; of equal times the later one. Files
+without a time in their name and backups of one kind are never picked,
+which leaves an edited image out. stderr names the pick: levabak: newest
+backup: PATH. A directory with no complete backup is an error (exit 1).
+Without --newest a directory means every backup in it, as above.
+
 show and diff take --path PREFIX: keep only rows whose path (diff: setting
 key) starts with PREFIX, a plain case-sensitive string prefix. A trailing
 "/" selects a whole menu: --path 'PID 1/'. With --eeprom (and in diff's
@@ -102,7 +113,7 @@ subcommand), the sensitive-data note and exit codes: levabak --help`
 var subHelps = []subHelp{
 	{
 		name: "check",
-		text: `usage: levabak [--firmware V] check [--format F] BACKUP ...
+		text: `usage: levabak [--firmware V] check [--format F] [--newest] BACKUP ...
 
 check asks of each backup: is it whole? It prints one row per problem:
 src, note, line, kind, problem. kind is mcu (a line breaking the menu
@@ -147,8 +158,8 @@ one.)`,
 	},
 	{
 		name: "show",
-		text: `usage: levabak [--firmware V] show [--format F] [--path PREFIX]
-             [--eeprom] BACKUP ...
+		text: `usage: levabak [--firmware V] show [--format F] [--newest] [--path PREFIX]
+             [--hide-unset] [--fields LIST] [--eeprom] BACKUP ...
 
 show lists the settings of each backup's MCu: one row per setting with
 src, note, line, path, label, value, number, unit, flag, raw. path is the
@@ -165,6 +176,19 @@ ending in "...") are not listed.
 --path PREFIX keeps only the settings whose path starts with PREFIX; end
 it with "/" for a whole menu (--path 'PID 1/'). Over many backups, show
 is the long-term view of one setting.
+
+--hide-unset leaves out the settings that are not set: those whose value
+is "-" (with its unit, "-°"). A profile has nine points per segment and
+most are not set, so --path 'Profiles/' with --hide-unset lists the ones
+in use. With --eeprom it leaves out the entries that read as not set.
+Menus are not listed anyway, so no heading is left standing alone.
+
+--fields LIST keeps only the named columns, comma-separated, in the
+order given, in every format ("path,value": the settings and nothing
+else). Without it the columns are the ones above, as always. Naming a
+column prints it also when text would leave it out (number, unit, flag).
+With --eeprom the names are that listing's columns. An unknown name is a
+usage error that lists the columns there are.
 
 The settings come from the MCu file and --eeprom reads the MCm file:
 give a backup that has the file needed (a file alone is paired with
@@ -186,6 +210,9 @@ only when its flag byte says the test ran. There
 		examples: []string{
 			"  levabak show x.mcu.txt                                  # the settings of one backup",
 			"  levabak show --path 'PID 1/' --format csv BACKUP > pid1.csv  # one menu, as a spreadsheet",
+			"  levabak show --hide-unset --path 'Profiles/' x.mcu.txt   # only the points that are set",
+			"  levabak show --fields path,value x.mcu.txt              # without src and note",
+			"  levabak show --newest --hide-unset --path 'Profiles/' DIR  # the newest backup of DIR",
 			"  levabak show --eeprom --format csv private/backups/ | grep 0x0173  # Kc over time",
 		},
 	},
@@ -269,8 +296,9 @@ first; the block moves, so their offset counts from its start
 	},
 	{
 		name: "write",
-		text: `usage: levabak [--firmware V] write --out FILE [--set PATH=VALUE ...]
-             [--standard-eof] [--force] [--format F] BACKUP
+		text: `usage: levabak [--firmware V] write (--out FILE | --check)
+             [--newest] [--set PATH=VALUE ...] [--standard-eof] [--force]
+             [--format F] BACKUP
 
 write takes the EEPROM image of exactly one backup (its MCm file) and
 writes it as a new MCm file to --out FILE. It writes that file and
@@ -303,11 +331,19 @@ ones first, sorted by time), a damaged MCm dump, and an existing
 to the firmware (a range, a profile point with a time but no pressure):
 compare with show --eeprom of a backup where the menu set such a value.
 
+--check does everything write does (the same edits, refusals, change
+rows and exit codes) and writes no file, not even a temporary one. It is
+the offline check of the plan for medewictl apply: the --set paths and
+values the plan will take, against a backup. --check with --out is a
+usage error (exit 2); without --check, --out is required.
+
 The image holds everything the source holds, the license key included:
 keep FILE out of the repo. It is created with mode 0600. Name it like a
 backup (TIMESTAMP_FIRMWARE_NOTE.mcm.hex) and check, show --eeprom and
 diff read it.`,
 		examples: []string{
+			"  levabak write --check --set 'Eco/Eco=50' x.mcm.hex       # check a plan for medewictl apply; no file",
+			"  levabak write --check --newest --set 'Eco/Eco=50' DIR    # the same against DIR's newest backup",
 			"  levabak write --out copy.mcm.hex x.mcm.hex               # the same image again",
 			"  levabak write --out \"$D\"/2026-11-10T094200Z_3.2_edit.mcm.hex --set 'Eco/Eco=50' \"$D\"/2026-11-10T094200Z_3.2.mcm.hex",
 		},

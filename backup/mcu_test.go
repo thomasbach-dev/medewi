@@ -196,3 +196,14 @@ func TestParseMCuLastLineMenu(t *testing.T) {
 		t.Errorf("problems = %+v", u.Problems)
 	}
 }
+
+func TestIsUnset(t *testing.T) {
+	for v, want := range map[string]bool{
+		"-": true, "-°": true, "-ML/S": true, "": false, "0": false, "-5": false,
+		"-0.5°": false, "88.0°": false, "PID": false, "1:30": false, "00m:03s": false,
+	} {
+		if got := IsUnset(v); got != want {
+			t.Errorf("IsUnset(%q) = %v, want %v", v, got, want)
+		}
+	}
+}

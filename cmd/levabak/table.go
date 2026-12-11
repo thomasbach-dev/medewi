@@ -20,6 +20,43 @@ type table struct {
 	rows     [][]string
 }
 
+// pick keeps the columns named in keys, in that order, each once; bad
+// lists the names t has no column for (t is then unchanged). The columns
+// named are all printed in text, those textHide would leave out too.
+func (t table) pick(keys []string) (picked table, bad []string) {
+	idx := map[string]int{}
+	for i, c := range t.cols {
+		idx[c] = i
+	}
+	var from []int
+	seen := map[string]bool{}
+	for _, k := range keys {
+		i, ok := idx[k]
+		switch {
+		case !ok:
+			bad = append(bad, k)
+		case !seen[k]:
+			seen[k] = true
+			from = append(from, i)
+		}
+	}
+	if len(bad) > 0 {
+		return t, bad
+	}
+	picked = table{num: t.num}
+	for _, i := range from {
+		picked.cols = append(picked.cols, t.cols[i])
+	}
+	for _, r := range t.rows {
+		var row []string
+		for _, i := range from {
+			row = append(row, r[i])
+		}
+		picked.rows = append(picked.rows, row)
+	}
+	return picked, nil
+}
+
 // write prints t as text (aligned, with a header; nothing when there are
 // no rows), jsonl (one object per row, keys in column order) or csv
 // (header and rows).

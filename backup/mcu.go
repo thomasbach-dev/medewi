@@ -288,3 +288,11 @@ func SplitNumber(value string) (number, unit string, ok bool) {
 	}
 	return value[:i], rest, true
 }
+
+// IsUnset reports whether a setting value is "not set": the menu shows
+// "-", with the unit of its row after it ("-°"). A negative number is
+// a value.
+func IsUnset(value string) bool {
+	rest, ok := strings.CutPrefix(value, "-")
+	return ok && !strings.ContainsAny(rest, "0123456789.")
+}

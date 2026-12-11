@@ -146,6 +146,8 @@ func usage(w io.Writer) {
        levabak show --path 'PID 1/' DIR    # the settings of one menu, with their paths
   Some names appear in more than one menu; the unit tells them apart
   (minutes, degrees).
+  To check a plan's paths and values offline, with no image written:
+       levabak write --check --newest --set 'PATH=VALUE' DIR   # levabak write --help
   VALUE is a number as levabak show prints it; the unit may be left out
   (50 or 50min); - means "not set" where the setting has that.
   Times take minutes and seconds (03m:30s or 3:30) or seconds (2.5s);

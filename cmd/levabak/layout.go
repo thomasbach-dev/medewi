@@ -22,7 +22,7 @@ func layoutCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		}
 		fws = []string{fw}
 	} else {
-		bks, code := loadBackups(fs.Args(), stderr)
+		bks, code := loadBackups(fs.Args(), false, stderr)
 		if code != 0 {
 			return code
 		}
