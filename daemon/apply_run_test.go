@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/thomasbach-dev/medewi/backup"
+	"github.com/thomasbach-dev/medewi/backup/backuptest"
 	"github.com/thomasbach-dev/medewi/bootloader"
 	"github.com/thomasbach-dev/medewi/fixture"
 	"github.com/thomasbach-dev/medewi/leva"
@@ -812,6 +813,155 @@ func TestMCuFindings(t *testing.T) {
 				if shows := mcuShows(after, tc.set.Path); shows != tc.shows {
 					t.Errorf("the MCu shows %q for %s, want %q", shows, tc.set.Path, tc.shows)
 				}
+			}
+		})
+	}
+}
+
+// setpointImage is backuptest.Image32 (PID 1/Setpoint 93.0°, slot 1 in
+// use) with two invented profiles; pid1 is slot 1's own PID 1 setpoint
+// in tenths, 0 for none.
+func setpointImage(pid1 int) []byte {
+	img := backuptest.Image32()
+	backuptest.SetSlot32(img, 1, "TEST A", map[int]byte{0x67: byte(pid1), 0x68: byte(pid1 >> 8)})
+	backuptest.SetShotPoint32(img, 1, 1, 3, 9)
+	backuptest.SetSlot32(img, 2, "TEST B", nil)
+	backuptest.SetShotPoint32(img, 2, 1, 5, 6)
+	return img
+}
+
+// setpointMCu is a small invented MCu of img under the 3.2 layout:
+// PID 1/Setpoint (only "°" when blank), Profiles/Use and the PID 1 of
+// slots 1 and 2. A setpoint of its own replaces the image's when not
+// nil.
+func setpointMCu(t *testing.T, img []byte, blank bool, own *string) []string {
+	t.Helper()
+	l, _ := backup.LayoutFor("3.2")
+	m, err := l.Machine(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deg := func(v *float64) string {
+		if v == nil {
+			return "-\xb0"
+		}
+		return fmt.Sprintf("%.1f\xb0", *v)
+	}
+	sp := deg(m.SetpointC)
+	if own != nil {
+		sp = *own
+	}
+	if blank {
+		sp = "\xb0"
+	}
+	use := "-"
+	if m.InUse > 0 {
+		use = m.Slots[m.InUse-1].Label
+	}
+	leaf := func(depth int, label, value string) string {
+		return backuptest.Cell(depth, label+strings.Repeat(" ", max(2, 15-len(label)-len(value)))+value)
+	}
+	return []string{
+		backuptest.Cell(0, "PID 1..."),
+		leaf(1, "Setpoint", sp),
+		backuptest.Cell(0, "Profiles..."),
+		leaf(1, "Use", use),
+		backuptest.Cell(1, "Edit..."),
+		backuptest.Cell(2, "1..."),
+		leaf(3, "PID 1", deg(m.Slots[0].Profile.PID1C)),
+		backuptest.Cell(2, "2..."),
+		leaf(3, "PID 1", deg(m.Slots[1].Profile.PID1C)),
+		backuptest.Cell(0, "Cancel"),
+	}
+}
+
+// TestMCuFindingsHiddenSetpoint: the menu shows PID 1/Setpoint without
+// a number while the profile in use has its own PID 1 setpoint that
+// differs from it (docs/machine-behaviour.md, "A profile's own
+// setpoint"). Where the new image predicts that, the blank and the
+// number coming back are no findings; anything else still is.
+func TestMCuFindingsHiddenSetpoint(t *testing.T) {
+	t.Parallel()
+	l, _ := backup.LayoutFor("3.2")
+	n92 := "92.0\xb0"
+	for _, tc := range []struct {
+		name          string
+		before        int // slot 1's PID 1 before, in tenths; 0: none
+		set           ApplySet
+		blankBefore   bool
+		blankAfter    bool
+		setpointAfter *string // the MCu's PID 1/Setpoint after; nil: the image's
+		findings      []string
+	}{
+		{
+			name:       "the profile in use gets a lower setpoint, blank after",
+			set:        ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "91"},
+			blankAfter: true,
+		},
+		{
+			name:       "the profile in use gets the same setpoint, blank after",
+			set:        ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "93"},
+			blankAfter: true,
+			findings:   []string{"PID 1/Setpoint: asked no change (93.0°), shown °"},
+		},
+		{
+			name:       "a profile not in use gets a setpoint, blank after",
+			set:        ApplySet{Path: "Profiles/Edit/2/PID 1", Value: "91"},
+			blankAfter: true,
+			findings:   []string{"PID 1/Setpoint: asked no change (93.0°), shown °"},
+		},
+		{
+			name:        "the profile in use loses its setpoint, the number is back",
+			before:      910,
+			set:         ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "0"}, // raw 0: none; the entry takes no "-"
+			blankBefore: true,
+		},
+		{
+			name:        "the profile in use gets the same setpoint, the number is back",
+			before:      910,
+			set:         ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "93"},
+			blankBefore: true,
+		},
+		{
+			name:        "another profile in use, the number is back",
+			before:      910,
+			set:         ApplySet{Path: "Profiles/Use", Value: "2"},
+			blankBefore: true,
+		},
+		{
+			name:          "the number is back, another than the image's",
+			before:        910,
+			set:           ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "0"}, // raw 0: none; the entry takes no "-"
+			blankBefore:   true,
+			setpointAfter: &n92,
+			findings:      []string{"PID 1/Setpoint: asked no change (°), shown 92.0°"},
+		},
+		{
+			name:        "still blank, although the image shows the number (no change)",
+			before:      910,
+			set:         ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "0"}, // raw 0: none; the entry takes no "-"
+			blankBefore: true,
+			blankAfter:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			old := setpointImage(tc.before)
+			before := backup.ParseMCu(setpointMCu(t, old, tc.blankBefore, nil))
+			img, changes, err := edit(l, before, old, []ApplySet{tc.set})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(changes) != 1 || changes[0].AlreadySet {
+				t.Fatalf("changes %+v; want one change", changes)
+			}
+			after := backup.ParseMCu(setpointMCu(t, img, tc.blankAfter, tc.setpointAfter))
+			if len(after.Problems) > 0 {
+				t.Fatalf("fixture MCu has problems: %+v", after.Problems)
+			}
+			got := mcuFindings(l, changes, before, after, img)
+			if !slices.Equal(got, tc.findings) {
+				t.Errorf("findings %q, want %q", got, tc.findings)
 			}
 		})
 	}

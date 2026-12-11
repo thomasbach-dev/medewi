@@ -75,7 +75,12 @@ machine-wide one.
   back after the apply, `PID 1/Setpoint` showed only the unit (`°`), with
   no number; before the apply it showed the value. The value was not
   changed: the `MCm` image read back was identical to the image sent.
-  The menu hides the value that the profile overrides.
+  The menu hides the value that the profile overrides. A later backup
+  with the profile's setpoint equal to the machine-wide one showed the
+  number again (#138): the blank comes with the two values differing.
+  The only blank dump is the apply's read-back, about 16 s after the
+  restart. An apply's `MCu` check expects the blank (and the number
+  back) from the new image, and reports neither as a finding.
 - **No `[READY]` since then.** The raw logs hold 124 `[READY]` notices
   from 2026-11-01 up to the last one, an hour before the apply: two to
   four a day in the two weeks before. From the apply until 2026-12-09
