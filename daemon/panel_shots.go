@@ -239,7 +239,10 @@ func (a *api) panelShotSave(w http.ResponseWriter, r *http.Request) {
 		panelFail(w, err)
 		return
 	}
-	if err := a.d.SetBrewNote(ctx, id, note); err != nil {
+	// The weights are stored: the status follows, whatever the note does.
+	err := a.d.SetBrewNote(ctx, id, note)
+	a.d.refreshLastBrew(ctx)
+	if err != nil {
 		panelFail(w, err)
 		return
 	}
@@ -282,6 +285,7 @@ func (a *api) panelShotMove(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		panelFail(w, err)
 	default:
+		a.d.refreshLastBrew(ctx)
 		a.renderShot(w, r, id, "", "")
 	}
 }
@@ -296,5 +300,6 @@ func (a *api) panelShotLeave(w http.ResponseWriter, r *http.Request) {
 		panelFail(w, err)
 		return
 	}
+	a.d.refreshLastBrew(r.Context())
 	a.renderShot(w, r, id, "", "")
 }

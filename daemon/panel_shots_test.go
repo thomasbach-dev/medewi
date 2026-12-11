@@ -244,6 +244,40 @@ func TestPanelShotSave(t *testing.T) {
 	}
 }
 
+// A change to the last brew in the panel shows in the status, as one
+// through the API does.
+func TestPanelShotChangesLastBrew(t *testing.T) {
+	t.Parallel()
+	e := newPanelEnv(t)
+	_, espresso := e.twoRecipes()
+	shot := e.linked(dec(9, 7, 14), store.Reported{Label: "TEST B", SetpointC: f64(92), ProfileID: i64(2)})
+	e.d.refreshLastBrew(t.Context())
+	last := func() store.Brew {
+		t.Helper()
+		b := e.d.Status().LastBrew
+		if b == nil || b.ID != shot {
+			t.Fatalf("last brew = %+v, want #%d", b, shot)
+		}
+		return *b
+	}
+	if b := last(); b.SuggestedRecipeID == nil || b.Link != "default" {
+		t.Fatalf("before: suggestion %v, link %q", b.SuggestedRecipeID, b.Link)
+	}
+
+	e.post(shotPath(shot, ""), url.Values{"grams_out_g": {"44"}, "note": {"sour"}})
+	if b := last(); b.GramsOutG == nil || *b.GramsOutG != 44 || b.Notes != "sour" {
+		t.Errorf("after save: out %v, note %q", b.GramsOutG, b.Notes)
+	}
+	e.post(shotPath(shot, "/leave"), url.Values{})
+	if b := last(); b.SuggestedRecipeID != nil {
+		t.Errorf("after leave: suggestion %v", *b.SuggestedRecipeID)
+	}
+	e.post(shotPath(shot, "/move"), url.Values{"recipe_id": {id(espresso)}})
+	if b := last(); b.RecipeID == nil || *b.RecipeID != espresso || b.Link != "moved" {
+		t.Errorf("after move: recipe %v, link %q", b.RecipeID, b.Link)
+	}
+}
+
 func TestPanelShotMove(t *testing.T) {
 	t.Parallel()
 	e := newPanelEnv(t)
