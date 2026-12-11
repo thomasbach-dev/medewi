@@ -182,7 +182,8 @@ The rare firmware update gets an orchestrated procedure, not ad-hoc
 bravery: release the machine, take a settings backup, let the **vendor's
 flasher** do the flashing, then run the conformance suite as the
 post-flash gate and diff the settings backups (UC11). The flashing itself
-stays outside medewi — see the bootloader constraint below.
+stays outside medewi — see the bootloader constraint below. The
+procedure: [runbooks/firmware-update.md](runbooks/firmware-update.md).
 
 ## UC14: Wear tracking
 

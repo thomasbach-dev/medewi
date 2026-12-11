@@ -55,7 +55,8 @@ and the module refuses it.
   `.xml` must equal the machine's `MC?` reply (`XML=leva!-65FCB201` →
   `leva!-65FCB201.xml`); otherwise medewid connects, logs `machine XML
   does not match the loaded spec`, sets `medewi_spec_mismatch` and starts
-  no reports. After a firmware flash, swap the XML too. The capture
+  no reports. After a firmware flash, swap the XML too
+  ([runbooks/firmware-update.md](runbooks/firmware-update.md)). The capture
   runbook shows how to read `MC?` without the daemon:
   [docs/runbooks/capture-session.md](runbooks/capture-session.md).
 - **Environment file** (`environmentFile`):
@@ -459,9 +460,11 @@ exports.
 ## Releasing the machine
 
 To run something else against the machine (a conformance run, a
-restore with `levarestore`, a firmware flash, the vendor's Status
-Monitor), release it instead of
-stopping the service:
+restore with `levarestore`, the vendor's Status Monitor), release it
+instead of stopping the service. A firmware flash is the exception:
+release, then stop the service as well, because a release ends at its
+time and the flash's length is not known
+([runbooks/firmware-update.md](runbooks/firmware-update.md)).
 
 ```sh
 medewictl release              # default +1h; units h, min, s: --until=+90min

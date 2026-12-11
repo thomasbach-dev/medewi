@@ -23,6 +23,9 @@ power toggles and these restores.
 - [Capture-session runbook](docs/runbooks/capture-session.md) (first contact,
   conformance runs, firmware-flash gate; release the machine from medewid
   first with `medewictl release`)
+- [Firmware update](docs/runbooks/firmware-update.md): backup, medewid
+  released and stopped, the vendor's flash (by the barista), the
+  conformance gate and the settings diff
 - [Troubleshooting a lost connection](docs/runbooks/troubleshoot-connection.md)
 - [Restoring a backup](docs/runbooks/eeprom-restore.md) with `levarestore`,
   or by hand as the fallback, and changing settings with `medewictl apply`
