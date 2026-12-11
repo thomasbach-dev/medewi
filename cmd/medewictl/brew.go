@@ -182,7 +182,7 @@ func timeOpt(flag, s string, now time.Time) (string, error) {
 func brewsList(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "brews", "", "brews [--since T] [--until T] [--limit N]")
 	since := c.fs.StringP("since", "s", "", "only brews from this time on (inclusive)")
-	until := c.fs.StringP("until", "u", "", "only brews up to and including this time")
+	until := c.fs.StringP("until", "u", "", "only brews that started before this time (exclusive)")
 	limit := c.fs.Int("limit", 20, "the most brews to list")
 	if code, done := c.parse(args, 0); done {
 		return code

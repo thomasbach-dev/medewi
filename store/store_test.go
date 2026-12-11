@@ -470,11 +470,11 @@ func TestBrewsBetween(t *testing.T) {
 	}
 	since, until := base.Add(time.Hour), base.Add(2*time.Hour)
 	eq("open", got(nil, nil, 10), ids[3], ids[2], ids[1], ids[0])
-	eq("both inclusive", got(&since, &until, 10), ids[2], ids[1])
+	eq("since inclusive, until exclusive", got(&since, &until, 10), ids[1])
 	eq("since only", got(&since, nil, 10), ids[3], ids[2], ids[1])
-	eq("until only", got(nil, &until, 10), ids[2], ids[1], ids[0])
+	eq("until only", got(nil, &until, 10), ids[1], ids[0])
 	eq("limit", got(nil, nil, 2), ids[3], ids[2])
-	eq("limit with bounds", got(&since, &until, 1), ids[2])
+	eq("limit with bounds", got(&since, &until, 1), ids[1])
 }
 
 func TestBrewBatchGramsIn(t *testing.T) {

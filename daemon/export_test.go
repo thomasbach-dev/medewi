@@ -447,9 +447,10 @@ func TestExportRange(t *testing.T) {
 		t.Fatalf("coffees = %s, want only coffee A with both batches", marshalled(t, doc.Coffees))
 	}
 	r0 := doc.Coffees[0].Batches[0].Recipes[0]
-	if r0.ID != recipes[0] || len(r0.Versions) != 1 || len(r0.Versions[0].Shots) != 2 ||
-		!r0.Versions[0].Shots[0].StartedAt.Equal(since) || !r0.Versions[0].Shots[1].StartedAt.Equal(until) {
-		t.Errorf("recipe 0 = %s, want the shots of 11:00 and 12:00", marshalled(t, r0))
+	// Since is inclusive, until exclusive: the shot of 12:00 is out.
+	if r0.ID != recipes[0] || len(r0.Versions) != 1 || len(r0.Versions[0].Shots) != 1 ||
+		!r0.Versions[0].Shots[0].StartedAt.Equal(since) {
+		t.Errorf("recipe 0 = %s, want the shot of 11:00 only", marshalled(t, r0))
 	}
 	r1 := doc.Coffees[0].Batches[1].Recipes[0]
 	if r1.ID != recipes[1] || len(r1.Versions) != 2 {

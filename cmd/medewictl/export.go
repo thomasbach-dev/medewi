@@ -23,7 +23,7 @@ func exportMain(cfg *config, args []string, e env) int {
 		"recipe": c.fs.Int64("recipe", 0, "only this recipe"),
 	}
 	since := c.fs.StringP("since", "s", "", "only shots from this time on (inclusive)")
-	until := c.fs.StringP("until", "u", "", "only shots up to and including this time")
+	until := c.fs.StringP("until", "u", "", "only shots that started before this time (exclusive)")
 	curve := c.fs.Bool("curve", false, "with every shot's curve")
 	output := c.fs.StringP("output", "o", "", "write to this file instead of stdout")
 	if code, done := c.parse(args, 0); done {

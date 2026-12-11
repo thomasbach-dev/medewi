@@ -464,11 +464,17 @@ func TestBatchFinishSaysWhatItCleared(t *testing.T) {
 	}
 }
 
-// --until is inclusive, as the daemon's until is.
-func TestBrewsUntilHelpSaysInclusive(t *testing.T) {
+// --until is exclusive (docs/cli-conventions.md), as the daemon's until
+// is, and the help says so.
+func TestUntilHelpSaysExclusive(t *testing.T) {
 	srv := newInvServer(t, nil)
-	code, out, errs := execAt(t, srv, "brews", "--help")
-	if code != 0 || !strings.Contains(out+errs, "only brews up to and including this time") {
-		t.Errorf("exit %d, help:\n%s%s", code, out, errs)
+	for cmd, want := range map[string]string{
+		"brews":  "only brews that started before this time (exclusive)",
+		"export": "only shots that started before this time (exclusive)",
+	} {
+		code, out, errs := execAt(t, srv, cmd, "--help")
+		if code != 0 || !strings.Contains(out+errs, want) {
+			t.Errorf("%s: exit %d, help:\n%s%s", cmd, code, out, errs)
+		}
 	}
 }
