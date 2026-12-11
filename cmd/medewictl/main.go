@@ -115,7 +115,8 @@ func usage(w io.Writer) {
 
   brews [--since T] [--until T] [--limit N]
                              the newest brews (default 20) with their recipe
-  brew show ID               one brew, with what it reported
+  brew show ID               one brew, with what it reported and a
+                             levalog -s/-u line (UTC) for its raw log
   brew move ID (--to RECIPE | --suggested | --none)
   brew weigh ID [--in G|none] [--out G|none]
                              the one not given is kept

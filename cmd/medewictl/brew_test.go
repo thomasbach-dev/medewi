@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thomasbach-dev/medewi/systime"
 )
 
 // TestMain sets a local time zone that is not UTC and has a half hour, before
@@ -182,7 +184,8 @@ func TestBrewShow(t *testing.T) {
 	want := "#413 16:02  shot  27.8 s  40 ml  medium roast A / cappuccino v2  (default)\n" +
 		"     ran with TEST B at 89.0 °C; the recipe says \"soak\" at 92.0 °C\n" +
 		"     fits: dark roast B / espresso   →  medewictl brew move 413 --suggested\n" +
-		"     reported: TEST B at 89.0 °C (profile #2 \"dark\")\n"
+		"     reported: TEST B at 89.0 °C (profile #2 \"dark\")\n" +
+		"     raw log: levalog events -s '2026-12-07 13:32:00 UTC' -u '2026-12-07 13:33:00 UTC'\n"
 	if code != 0 || out != want {
 		t.Errorf("exit %d, %s, stdout:\n%s", code, errs, out)
 	}
@@ -210,6 +213,7 @@ func TestBrewShowDose(t *testing.T) {
 	}
 	const first = "#414 16:40  shot  29.0 s  44 ml  medium roast A / cappuccino v2  (default)\n"
 	const rep = "     reported: nothing\n"
+	const rawLog = "     raw log: levalog events -s '2026-12-07 14:10:00 UTC' -u '2026-12-07 14:11:00 UTC'\n"
 	for _, c := range []struct{ dev, want string }{
 		{says("Dbl Espresso", "62"), "     dose: Dbl Espresso 62 ml\n"},
 		{says("Dbl Espresso", "null"), "     dose: Dbl Espresso\n"},
@@ -219,7 +223,7 @@ func TestBrewShowDose(t *testing.T) {
 	} {
 		srv := newInvServer(t, map[string]string{"/api/brews/414": one(c.dev)})
 		code, out, errs := execAt(t, srv, "brew", "show", "414")
-		if want := first + c.want + rep; code != 0 || out != want {
+		if want := first + c.want + rep + rawLog; code != 0 || out != want {
 			t.Errorf("%s: exit %d, %s, stdout:\n%s\nwant:\n%s", c.dev, code, errs, out, want)
 		}
 	}
@@ -476,5 +480,51 @@ func TestUntilHelpSaysExclusive(t *testing.T) {
 		if code != 0 || !strings.Contains(out+errs, want) {
 			t.Errorf("%s: exit %d, help:\n%s%s", cmd, code, out, errs)
 		}
+	}
+}
+
+// The raw-log line selects the brew's window in levalog, whatever the zone
+// there: the start rounds down and the end up to whole seconds, in UTC.
+func TestBrewShowRawLogWindow(t *testing.T) {
+	one := func(ended string) string {
+		return `{"id":415,"started_at":"2026-12-07T08:02:00.6Z","ended_at":` + ended + `,"kind":"shot","duration_s":29.6,` +
+			`"peak_bar":9,"volume_ml":40,"notes":"","link":"","recipe":null,"reported":` + noReported +
+			`,"grams_in_g":null,"grams_out_g":null,"deviation":null,"suggestion":null}`
+	}
+	line := func(ended string) string {
+		srv := newInvServer(t, map[string]string{"/api/brews/415": one(ended)})
+		code, out, errs := execAt(t, srv, "brew", "show", "415")
+		if code != 0 {
+			t.Fatalf("exit %d, %s", code, errs)
+		}
+		for _, l := range strings.Split(out, "\n") {
+			if rest, ok := strings.CutPrefix(l, "     raw log: levalog events "); ok {
+				return rest
+			}
+		}
+		t.Fatalf("no raw log line in\n%s", out)
+		return ""
+	}
+	got := line(`"2026-12-07T08:02:30.2Z"`)
+	if want := "-s '2026-12-07 08:02:00 UTC' -u '2026-12-07 08:02:31 UTC'"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	// systime reads both values, in any zone, as the instants that bracket the brew.
+	started := time.Date(2026, 12, 7, 8, 2, 0, 600e6, time.UTC)
+	ended := time.Date(2026, 12, 7, 8, 2, 30, 200e6, time.UTC)
+	for _, loc := range []*time.Location{time.UTC, time.FixedZone("x", 5*3600+1800)} {
+		parts := strings.Split(got, "'")
+		since, err1 := systime.ParseTimestamp(parts[1], time.Now(), loc)
+		until, err2 := systime.ParseTimestamp(parts[3], time.Now(), loc)
+		if err1 != nil || err2 != nil {
+			t.Fatalf("parse: %v, %v", err1, err2)
+		}
+		if since.After(started) || started.Sub(since) >= time.Second || until.Before(ended) || until.Sub(ended) >= time.Second {
+			t.Errorf("window %v..%v does not bracket %v..%v", since, until, started, ended)
+		}
+	}
+	// A brew without an end (still running) has only the start.
+	if got := line("null"); got != "-s '2026-12-07 08:02:00 UTC'" {
+		t.Errorf("open brew: %q", got)
 	}
 }
