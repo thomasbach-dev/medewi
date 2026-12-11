@@ -116,7 +116,7 @@ func TestShutdownStopsAfterSample(t *testing.T) {
 		waitActive(t, d)
 		waitFor(t, "a sample", func() bool { return count(s.Received(), "MC@") >= 1 })
 		stop()
-		time.Sleep(50 * time.Millisecond) // let the sim read what was sent
+		waitFor(t, "the sim to handle all medewid sent", func() bool { return s.Clients() == 0 })
 		if cmds := s.Received(); cmds[len(cmds)-1] != "MC " {
 			t.Fatalf("last command %q, want \"MC \": %q", cmds[len(cmds)-1], cmds[max(0, len(cmds)-4):])
 		}

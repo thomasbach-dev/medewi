@@ -356,7 +356,7 @@ func TestReleaseWithDisplaySampling(t *testing.T) {
 		if _, err := d.Release(reqCtx(t), time.Now().Add(time.Hour)); err != nil {
 			t.Fatalf("Release: %v", err)
 		}
-		time.Sleep(100 * time.Millisecond)
+		waitFor(t, "the sim to handle all medewid sent", func() bool { return s.Clients() == 0 })
 		if cmds := s.Received(); lastCmd(cmds) != "MC " {
 			t.Fatalf("last command %q, want \"MC \": %q", lastCmd(cmds), cmds[max(0, len(cmds)-4):])
 		}
