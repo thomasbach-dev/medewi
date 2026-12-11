@@ -273,14 +273,14 @@ func (s *Store) LastClosedBrew(ctx context.Context) (*Brew, error) {
 }
 
 // BrewsBetween returns up to limit brews, newest first, that started at or
-// after since and at or before until. A nil bound is open.
+// after since and before until. A nil bound is open.
 func (s *Store) BrewsBetween(ctx context.Context, since, until *time.Time, limit int) ([]Brew, error) {
 	q, args := brewSelect+` WHERE 1 = 1`, []any{}
 	if since != nil {
 		q, args = q+` AND b.started_at >= ?`, append(args, ts(*since))
 	}
 	if until != nil {
-		q, args = q+` AND b.started_at <= ?`, append(args, ts(*until))
+		q, args = q+` AND b.started_at < ?`, append(args, ts(*until))
 	}
 	rows, err := s.db.QueryContext(ctx, q+` ORDER BY b.id DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {

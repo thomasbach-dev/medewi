@@ -278,10 +278,11 @@ func TestAPIBrewsSinceUntil(t *testing.T) {
 	if got := n("since=2026-12-07T09:20:00Z"); got != 2 {
 		t.Errorf("since = %d, want 2", got)
 	}
-	if got := n("until=2026-12-07T09:20:00Z"); got != 2 {
-		t.Errorf("until = %d, want 2", got)
+	// The brews started at 09:10, 09:20 and 09:30; until is exclusive.
+	if got := n("until=2026-12-07T09:20:00Z"); got != 1 {
+		t.Errorf("until = %d, want 1", got)
 	}
-	if got := n("since=2026-12-07T10:20:00%2B01:00&until=2026-12-07T09:20:00Z"); got != 1 {
+	if got := n("since=2026-12-07T10:20:00%2B01:00&until=2026-12-07T09:30:00Z"); got != 1 {
 		t.Errorf("both = %d, want 1", got)
 	}
 	if got := n("since=2026-12-07T09:10:00Z&limit=1"); got != 1 {

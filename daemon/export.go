@@ -27,8 +27,8 @@ const exportAbout = "One coffee is one bag. A batch is one portioning of it into
 // exportColumns names the values of a curve row, in order.
 var exportColumns = []string{"t_ms", "temperature_c", "setpoint_c", "pressure_bar", "flow_ml_per_s", "heater_percent"}
 
-// exportFilter limits an export. At most one of the ids is set. Since and
-// Until are inclusive; they limit the shots, and a recipe with neither a
+// exportFilter limits an export. At most one of the ids is set. Since is
+// inclusive, Until exclusive; they limit the shots, and a recipe with neither a
 // shot nor a new version in the range is left out.
 type exportFilter struct {
 	CoffeeID *int64     `json:"coffee_id"`
@@ -42,7 +42,7 @@ type exportFilter struct {
 func (f exportFilter) ranged() bool { return f.Since != nil || f.Until != nil }
 
 func (f exportFilter) inRange(t time.Time) bool {
-	return (f.Since == nil || !t.Before(*f.Since)) && (f.Until == nil || !t.After(*f.Until))
+	return (f.Since == nil || !t.Before(*f.Since)) && (f.Until == nil || t.Before(*f.Until))
 }
 
 // unknownIDError says the filter names a record that does not exist.

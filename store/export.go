@@ -6,20 +6,20 @@ import (
 )
 
 // startedBetween is the clause and its arguments for brews b that started
-// at or after since and at or before until. A nil bound is open.
+// at or after since and before until. A nil bound is open.
 func startedBetween(since, until *time.Time) (string, []any) {
 	q, args := "", []any{}
 	if since != nil {
 		q, args = q+` AND b.started_at >= ?`, append(args, ts(*since))
 	}
 	if until != nil {
-		q, args = q+` AND b.started_at <= ?`, append(args, ts(*until))
+		q, args = q+` AND b.started_at < ?`, append(args, ts(*until))
 	}
 	return q, args
 }
 
 // LinkedBrews returns every brew linked to a recipe version that started
-// at or after since and at or before until, oldest first. A nil bound is
+// at or after since and before until, oldest first. A nil bound is
 // open. There is no limit: it serves the export.
 func (s *Store) LinkedBrews(ctx context.Context, since, until *time.Time) ([]Brew, error) {
 	clause, args := startedBetween(since, until)

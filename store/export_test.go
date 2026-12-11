@@ -46,12 +46,15 @@ func TestLinkedBrews(t *testing.T) {
 		}
 	}
 
-	one, err := s.LinkedBrews(ctx, tp(at10(20, 0)), tp(at10(20, 0)))
+	one, err := s.LinkedBrews(ctx, tp(at10(20, 0)), tp(at10(20, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(one) != 1 || one[0].ID != linked[1] {
-		t.Errorf("both bounds at 10:20 = %+v, want exactly brew %d", one, linked[1])
+		t.Errorf("from 10:20 until 10:20:01 = %+v, want exactly brew %d", one, linked[1])
+	}
+	if empty, err := s.LinkedBrews(ctx, tp(at10(20, 0)), tp(at10(20, 0))); err != nil || len(empty) != 0 {
+		t.Errorf("from 10:20 until 10:20 = %+v, %v, want none (until is exclusive)", empty, err)
 	}
 
 	none, err := s.LinkedBrews(ctx, tp(at10(40, 1)), nil)
@@ -111,7 +114,10 @@ func TestCountUnlinkedShots(t *testing.T) {
 	if n := count(tp(at10(5, 1)), nil); n != 0 {
 		t.Errorf("count since 10:05:01 = %d, want 0", n)
 	}
-	if n := count(tp(at10(5, 0)), tp(at10(5, 0))); n != 1 {
-		t.Errorf("count at 10:05 exactly = %d, want 1", n)
+	if n := count(tp(at10(5, 0)), tp(at10(5, 1))); n != 1 {
+		t.Errorf("count from 10:05 until 10:05:01 = %d, want 1", n)
+	}
+	if n := count(tp(at10(5, 0)), tp(at10(5, 0))); n != 0 {
+		t.Errorf("count from 10:05 until 10:05 = %d, want 0 (until is exclusive)", n)
 	}
 }
