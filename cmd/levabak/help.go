@@ -149,7 +149,7 @@ one.)`,
 	{
 		name: "show",
 		text: `usage: levabak [--firmware V] show [--format F] [--path PREFIX]
-             [--eeprom] BACKUP ...
+             [--hide-unset] [--eeprom] BACKUP ...
 
 show lists the settings of each backup's MCu: one row per setting with
 src, note, line, path, label, value, number, unit, flag, raw. path is the
@@ -166,6 +166,12 @@ ending in "...") are not listed.
 --path PREFIX keeps only the settings whose path starts with PREFIX; end
 it with "/" for a whole menu (--path 'PID 1/'). Over many backups, show
 is the long-term view of one setting.
+
+--hide-unset leaves out the settings that are not set: those whose value
+is "-" (with its unit, "-°"). A profile has nine points per segment and
+most are not set, so --path 'Profiles/' with --hide-unset lists the ones
+in use. With --eeprom it leaves out the entries that read as not set.
+Menus are not listed anyway, so no heading is left standing alone.
 
 The settings come from the MCu file and --eeprom reads the MCm file:
 give a backup that has the file needed (a file alone is paired with
@@ -187,6 +193,7 @@ only when its flag byte says the test ran. There
 		examples: []string{
 			"  levabak show x.mcu.txt                                  # the settings of one backup",
 			"  levabak show --path 'PID 1/' --format csv BACKUP > pid1.csv  # one menu, as a spreadsheet",
+			"  levabak show --hide-unset --path 'Profiles/' x.mcu.txt   # only the points that are set",
 			"  levabak show --eeprom --format csv private/backups/ | grep 0x0173  # Kc over time",
 		},
 	},

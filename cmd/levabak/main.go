@@ -82,7 +82,7 @@ func parse(fs *pflag.FlagSet, args []string, format *string, stderr io.Writer) (
 
 // addFormat registers --format on fs.
 func addFormat(fs *pflag.FlagSet) *string {
-	return fs.String("format", "text", "output format: text, jsonl or csv")
+	return fs.String("format", "text", "format: text, jsonl or csv")
 }
 
 // fwOf is the firmware of b: the --firmware override, else the file name's.
