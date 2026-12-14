@@ -179,7 +179,7 @@ func (b brewRec) lines(today time.Time) string {
 
 func brewMain(cfg *config, args []string, e env) int {
 	return recordMain("brew", cfg, args, e, map[string]func(*config, []string, env) int{
-		"show": brewShow, "move": brewMove, "weigh": brewWeigh, "drop-suggestion": brewDropSuggestion,
+		"show": brewShow, "points": brewPoints, "move": brewMove, "weigh": brewWeigh, "drop-suggestion": brewDropSuggestion,
 	})
 }
 
@@ -276,6 +276,7 @@ func brewShow(cfg *config, args []string, e env) int {
 		_, _ = fmt.Fprintln(e.stdout, "     "+dl)
 	}
 	_, _ = fmt.Fprintln(e.stdout, "     "+b.reportedLine())
+	_, _ = fmt.Fprintf(e.stdout, "     curve: medewictl brew points %d\n", b.ID)
 	_, _ = fmt.Fprintln(e.stdout, "     "+b.rawLogLine())
 	return 0
 }

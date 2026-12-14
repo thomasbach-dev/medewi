@@ -119,6 +119,15 @@ func usage(w io.Writer) {
                              the newest brews (default 20) with their recipe
   brew show ID               one brew, with what it reported and a
                              levalog -s/-u line (UTC) for its raw log
+  brew points ID [--every SPAN]
+                             the brew's curve, one row per stored sample:
+                             run time from pump start (s), pressure and its
+                             setpoint (bar), flow (ml/s), volume (ml; - above
+                             999 ml), flow-meter ticks, temperature and its
+                             setpoint (°C), heat (%); - is not known. --every
+                             (e.g. 0.5s): one row per bucket of run time,
+                             each value the last one in it, as levalog
+                             events --every; json is the array of points
   brew move ID (--to RECIPE | --suggested | --none)
   brew weigh ID [--in G|none] [--out G|none]
                              the one not given is kept
@@ -153,6 +162,7 @@ func usage(w io.Writer) {
   "warnings" or "cleared"; machine read is {"read", "changed"} and
   machine show {"read", "stale", "stale_label", "last_refusal"};
   profile list and machine history are the arrays of profiles and reads;
+  brew points is the array of points (with --every, of buckets);
   apply --dry-run is the plan and apply --status the apply (null if none).
   In apply, --json FILE is the plan's input, --format json the output.
   Every record has an "id": ID=$(medewictl batch open 3 --format json | jq .id)
