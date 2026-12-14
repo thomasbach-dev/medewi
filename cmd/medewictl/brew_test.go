@@ -185,6 +185,7 @@ func TestBrewShow(t *testing.T) {
 		"     ran with TEST B at 89.0 °C; the recipe says \"soak\" at 92.0 °C\n" +
 		"     fits: dark roast B / espresso   →  medewictl brew move 413 --suggested\n" +
 		"     reported: TEST B at 89.0 °C (profile #2 \"dark\")\n" +
+		"     curve: medewictl brew points 413\n" +
 		"     raw log: levalog events -s '2026-12-07 13:32:00 UTC' -u '2026-12-07 13:33:00 UTC'\n"
 	if code != 0 || out != want {
 		t.Errorf("exit %d, %s, stdout:\n%s", code, errs, out)
@@ -212,7 +213,7 @@ func TestBrewShowDose(t *testing.T) {
 			`"temperature_c":92,"dose":"` + dose + `","dose_volume_ml":` + vol + `}}`
 	}
 	const first = "#414 16:40  shot  29.0 s  44 ml  medium roast A / cappuccino v2  (default)\n"
-	const rep = "     reported: nothing\n"
+	const rep = "     reported: nothing\n     curve: medewictl brew points 414\n"
 	const rawLog = "     raw log: levalog events -s '2026-12-07 14:10:00 UTC' -u '2026-12-07 14:11:00 UTC'\n"
 	for _, c := range []struct{ dev, want string }{
 		{says("Dbl Espresso", "62"), "     dose: Dbl Espresso 62 ml\n"},

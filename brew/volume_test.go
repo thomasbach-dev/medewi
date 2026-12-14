@@ -32,8 +32,11 @@ func TestVolumeFromTicksWhileMasked(t *testing.T) {
 	if c := h.closed[0]; c.VolumeML != 1200 || c.VolumeUnknown {
 		t.Errorf("run = %+v, want 1200 ml, known", c)
 	}
-	if last := h.points[len(h.points)-1]; last.Volume == nil || *last.Volume != 1200 {
-		t.Errorf("last point volume = %v, want 1200 from the ticks", last.Volume)
+	if last := h.points[len(h.points)-1]; last.Volume == nil || *last.Volume != 1200 || !last.VolumeDerived {
+		t.Errorf("last point volume = %v (derived %v), want 1200 from the ticks", last.Volume, last.VolumeDerived)
+	}
+	if first := h.points[0]; first.VolumeDerived {
+		t.Errorf("first point (read volume) marked derived")
 	}
 
 	// A wand draw of 200 ticks (100 ml) with Volume still masked.

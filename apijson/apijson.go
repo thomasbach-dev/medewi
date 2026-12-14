@@ -54,6 +54,10 @@ type Point struct {
 	Pressure *float64 `json:"pressure"`
 	Flow     *float64 `json:"flow"`
 	Heat     *float64 `json:"heat"`
+	// Null for points stored before medewid kept them.
+	PressureSetpoint *float64 `json:"pressure_setpoint"` // bar
+	Volume           *float64 `json:"volume"`            // ml; null above 999 ml
+	Ticks            *int64   `json:"ticks"`             // flow-meter tick counter
 }
 
 // Brew is one shot or flush.
