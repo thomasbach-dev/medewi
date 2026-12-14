@@ -91,3 +91,11 @@ func TestHelpNamesSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyHelpNamesSettings(t *testing.T) {
+	srv := newInvServer(t, nil)
+	_, _, errs := execAt(t, srv, "apply", "--help")
+	if !strings.Contains(errs, "medewictl settings writes one") {
+		t.Errorf("apply --help: %s", errs)
+	}
+}

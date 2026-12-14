@@ -64,7 +64,7 @@ document change only like a flag does, with a note in the commit.
 
 | Tool | What it prints | Formats |
 | --- | --- | --- |
-| `levabak`, `levalog` | row streams (events, runs, settings) | `text`, `jsonl`, `csv` |
+| `levabak`, `levalog` | row streams (events, runs, settings) | `text`, `jsonl`, `csv`; `levabak show` also `apply` |
 | `medewictl` | records of medewid's API | `text`, `json` |
 
 `medewictl --format json` prints **one JSON document** per call: an
@@ -75,6 +75,11 @@ indented by two spaces, as `medewictl export` writes it: it reads well in
 a terminal and `jq` does not mind. A command that has nothing to print as
 a record (`power`, `mark`, `note`, `release`, `reclaim`, `backup`, the
 confirm forms of `apply`) takes no `--format`.
+
+`medewictl settings` prints a document of its own and takes no
+`--format`: the file `apply --json` takes, one flat object of strings
+in the menu's order, indented by two spaces, as `levabak show --format
+apply` writes it from a backup.
 
 Rules for every tool and format:
 

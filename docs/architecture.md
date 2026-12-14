@@ -125,6 +125,10 @@ two steps, so the yes covers exactly the changes that were shown:
    and sets the values in the image with `backup.Layout.Set`. The answer
    holds an id, each old and new value, and the cost. The plan sends
    only the two dump commands. A plan lives in memory for 15 minutes.
+   `medewictl settings` (`GET /api/settings`) reads the same way and
+   keeps nothing: it prints the settings an apply can set as the
+   plan's input (`backup.Layout.ApplyForm`), each value in a form that
+   sets the same bytes again.
 2. **Confirm** by the plan's id (`--confirm ID`, `POST
    /api/apply/{id}/confirm`). medewid takes `MCm` again and refuses if
    the settings changed since the plan. It stores the old and the new

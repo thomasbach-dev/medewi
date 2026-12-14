@@ -810,6 +810,7 @@ The API, all on the mTLS listener with the client-CA protection of
 | `POST /api/apply/{id}/retry` | `{}` | 202; open apply: sends the new image again |
 | `POST /api/apply/{id}/rollback` | `{}` | 202; open apply: sends the old image |
 | `POST /api/apply/close` | `{}` | the record, closed; `message` says what the machine holds |
+| `GET /api/settings` | — (`?path=PREFIX` for one menu) | the settings an apply can set, read now (an `MCu` and an `MCm` dump, the plan's refusals; nothing kept): `settings`, a list of `path` and `value` in the menu's order, and `notes`, the entries left out |
 | `GET /api/apply` | — | the current or last apply: state, changes, steps, result, findings; 404 `no apply` |
 | `GET /api/apply/{id}/backup/mcu`, `…/mcm` | — | the plan's two dumps (license key inside) |
 
