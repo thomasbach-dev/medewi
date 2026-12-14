@@ -14,6 +14,7 @@ const helpHead = `usage: levalog [--xml F] SUBCOMMAND [OPTIONS] [FILE|DIR ...]
   fields   list the report fields: key, name, unit, factor, offset, source
   runs     list pump runs (shot, flush) and wand draws, numbered
   programs list program runs (warm-up, backflush, descale, ...), numbered
+  shots    sum up each shot by phase: pre-infusion, main phase, skips, READY
   events   print events, with selection, projection and formats
   summary  what each source holds: sessions, firmware, XML, events, modes, READY, runs, masked fields, gaps
   extract  cut a window of the raw logs out as a capture (log.jsonl + manifest.json)
@@ -156,6 +157,57 @@ pulse of a program as a flush.`,
 		},
 	},
 	{
+		name: "shots",
+		text: `usage: levalog shots [--settings BACKUP] [--run N|--run-at TIME] [--format F] [FILE|DIR ...]
+
+shots sums up each shot by phase, one row per shot (runs of kind shot;
+flushes and draws are left out): pre-infusion up to the first report of the
+profile's shot segment, then the main phase. Run numbers, --run and
+--run-at are those of runs and events --run-at. It needs the XML.
+
+The boundary comes from the profile: --settings BACKUP (an MCm dump, or a
+pair) must hold the settings the shot ran with; levalog does not check the
+backup's date. The profile's clock starts at the first report with
+Pressure SP set (the flood pressure reached) and pre-infusion ends when it
+reaches the last pre-infusion point's time; a [NEXT] moves the clock to the
+next point. Where the clock cannot place a report (line timing, the
+unseen start), its Pressure SP decides: the pre-infusion points' value
+there against the shot points'. The phase columns stay empty, the reason in
+NOTES, when the shot's profile (its label in the reports) is not the
+backup's profile in use or the slot labels differ, when the profile uses
+what the rule does not model (drop ends PI, pre-infusion repeat or wait,
+resize), when Pressure SP does not follow the profile or cannot decide,
+and when the shot ends in pre-infusion. Without --settings they stay empty.
+
+Columns; unknown is - in text, empty in csv, null in jsonl:
+  run, start, t, duration  as in runs
+  profile     the profile label the shot's first report names
+  pi_s        run time of the first report of the shot segment
+  pi_ml       Volume at that report: ml since pump start, flood included
+  pi_gap_s    time since the report before it: how exactly pi_s is known
+  skips       run times of the [NEXT] notices (text 2.6,3.1; csv spaces)
+  main_s      from pi_s to the shot's last report
+  flow_start  mean Flow rate over the main phase's first 2 s (ml/s)
+  flow_end    the same over its last 2 s; flow_rise is end minus start
+  bar_start   mean Pressure over the first 2 s; bar_end over the last 2 s
+  temp_start  Temperature PID1 at the shot's first report; temp_end last
+  ready       yes: a [READY] came before the shot and no report since was
+              out of mode PID; no: one was (eco, standby, cold, ...)
+  ready_s     time from that [READY] to the shot's first report
+  notes       why a column is empty
+Each 2 s mean needs 4 values, and a main phase shorter than 2 s has none; a
+cut shot has no end values. READY is unknown after a pause of over 60 s in
+the reports (eco or a power cycle can hide there) and when the input has
+no [READY] and no mode change before the shot. On the raw logs of --dir
+shots reads back up to 24 logs for one; with FILE only what it holds.`,
+		examples: []string{
+			"  levalog shots -s today --settings backup.mcm.hex                # how fast was the main phase: flow_start, flow_end, main_s",
+			"  levalog shots --run-at 09:00 --settings backup.mcm.hex          # how much went in during pre-infusion: pi_ml, pi_s",
+			"  levalog shots -s today --format csv                             # when was the skip: skips, no --settings needed",
+			"  levalog shots -s today --format jsonl                           # was the machine READY: ready, ready_s",
+		},
+	},
+	{
 		name: "events",
 		text: `usage: levalog events [--run N|--run-at TIME|--run-kind K|--program N] [--margin SPAN] [--event KINDS] [--match TEXT]
        [--fields KEYS] [--every SPAN [--agg LIST]] [--format F] [FILE|DIR ...]
@@ -228,6 +280,7 @@ text); masked is ? in text, null in jsonl, empty in csv.`,
 			"  levalog events --event notice captures/warmup-ready            # one event kind: the notices",
 			"  levalog events --event notice --match ready                    # the [READY] notices",
 			"  levalog events --event report --fields pressure_sp             # only the reports",
+			"  levalog events --run 2 --event notice --match next             # the skips ([NEXT]) of shot 2",
 			"  levalog events --run 2 --every 0.5s --fields pressure,pressure_sp  # the curve of shot 2, twice a second",
 			"  levalog events --run 2 --margin 5s --event report --fields pressure  # the reports 5 s around shot 2",
 			"  levalog events --run-at '2026-11-10 10:00:10 UTC' --every 0.5s --fields pressure  # the curve of the shot at 10:00:10",
