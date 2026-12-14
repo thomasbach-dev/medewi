@@ -168,6 +168,16 @@ func TestHelpEventsExamplesRun(t *testing.T) {
 		prev = rt
 	}
 
+	// the curve of the shot at a time: run 1 of the implied window is
+	// not asked for; the rows are the shot's (run 2 in the whole log).
+	got = runEx("--run-at")
+	if len(got) < 10 || !strings.HasPrefix(strings.Join(strings.Fields(got[0]), " "), "t wall run run_t reports pressure") {
+		t.Fatalf("curve at a time: %q", got)
+	}
+	if rt, err := strconv.ParseFloat(strings.Fields(got[len(got)-1])[4], 64); err != nil || rt != 9.5 {
+		t.Errorf("curve at a time: last row %q, want run_t 9.5", got[len(got)-1])
+	}
+
 	// the reports around a run: only reports, from 5 s before run 2.
 	got = runEx("--margin 5s")
 	if len(got) < 40+20 || !strings.Contains(got[0], "-5.000") {

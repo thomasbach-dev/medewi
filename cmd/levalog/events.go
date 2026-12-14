@@ -53,6 +53,7 @@ func parseRuns(s string) (runSet, error) {
 // eventsOpts are the flags of events beyond the input.
 type eventsOpts struct {
 	run, runKind, program   string
+	runAt                   string
 	event, fields           string
 	match                   string
 	agg                     string
@@ -70,6 +71,8 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 	in.register(fs)
 	in.registerNoHeader(fs)
 	fs.StringVar(&o.run, "run", "", "only the windows of these runs, by number: 12, 3,5 or 7-9")
+	fs.StringVar(&o.runAt, "run-at", "", "only the window of the run that holds this time, or starts at most 1 s after it (60 s for a time to the minute); "+
+		"TIME as -s takes it, e.g. '2026-11-14 13:49:57 UTC' (needs the XML; without -s/-u or FILE it reads the raw logs around TIME)")
 	fs.StringVar(&o.runKind, "run-kind", "", "only the windows of runs of these kinds: shot, flush, draw")
 	fs.StringVar(&o.program, "program", "", "only the windows of these programs, by number as programs lists them: 1, 1,3 or 2-4 (not with --run or --run-kind)")
 	fs.Var(systime.NewSpan(&o.margin), "margin", "widen each run window, or the -s/-u window without --run, on both sides (systemd.time span, default 0; needs -s/-u, --run, --run-kind or --program)")
@@ -115,6 +118,15 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 			return fail(stderr, 2, "--program: %v", err)
 		}
 	}
+	var at runAt
+	if o.runAt != "" {
+		if o.run != "" || o.runKind != "" || o.program != "" {
+			return fail(stderr, 2, "--run-at does not combine with --run, --run-kind or --program")
+		}
+		if at, err = parseRunAt(o.runAt, time.Now()); err != nil {
+			return fail(stderr, 2, "--run-at: %v", err)
+		}
+	}
 	if sel.RunKinds, code = parseRunKinds(o.runKind, "--run-kind", stderr); code != 0 {
 		return code
 	}
@@ -137,6 +149,7 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 			{o.run != "", "--run"},
 			{o.runKind != "", "--run-kind"},
 			{o.program != "", "--program"},
+			{o.runAt != "", "--run-at"},
 			{o.changes, "--changes"},
 			{every, "--every"},
 			{in.f == logview.FormatCSV, "--format csv"},
@@ -152,7 +165,7 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 	if every {
 		sel.Events = []logview.Kind{logview.KindReport}
 	}
-	byRun := len(runSel) > 0 || len(sel.RunKinds) > 0
+	byRun := len(runSel) > 0 || len(sel.RunKinds) > 0 || o.runAt != ""
 	if fs.Changed("margin") && !byRun && !in.window() {
 		return fail(stderr, 2, "--margin needs a window (-s/-u), --run, --run-kind or --program")
 	}
@@ -160,6 +173,9 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 		return fail(stderr, 2, "--hide-masked applies to --format text only")
 	}
 
+	if o.runAt != "" {
+		at.window(&in)
+	}
 	// A selected run is printed whole: with its margins, from files before
 	// and after the window.
 	since, until := in.since.T, in.until.T
@@ -176,6 +192,9 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 	}
 	sel.Since, sel.Until = in.since.T, in.until.T
 	paths, code := in.paths(since, until, stderr)
+	if code == 0 && len(paths) == 0 && o.runAt != "" {
+		return fail(stderr, 1, "--run-at %s: no raw logs to read", o.runAt)
+	}
 	if code != 0 || len(paths) == 0 {
 		return code
 	}
@@ -187,6 +206,9 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 		_, _ = fmt.Fprintln(stderr, "levalog: no vendor XML (--xml / MEDEWI_XML_PATH); reports shown raw")
 	}
 	keep := func(r logview.Run) bool {
+		if o.runAt != "" {
+			return at.keep(r)
+		}
 		return runSel.has(r.N) || slices.Contains(sel.RunKinds, r.Kind)
 	}
 	// Text shows run and run_t only with a run selection; jsonl and csv
@@ -208,6 +230,13 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 		if pf != nil {
 			sc.useWindows()
 		}
+	}
+	if o.runAt != "" {
+		r, err := at.pick(sc.runs)
+		if err != nil {
+			return fail(stderr, 1, "%v", err)
+		}
+		runSel = runSet{{r.N, r.N}}
 	}
 	for _, r := range sc.runs {
 		if runSel.has(r.N) {

@@ -31,6 +31,7 @@ const provenanceLayout = wallLayout + " -07:00"
 // extractOpts are the flags of extract beyond the input.
 type extractOpts struct {
 	run                  int
+	runAt                string
 	margin               time.Duration
 	out, scenario, notes string
 	split                bool
@@ -45,6 +46,8 @@ func extractCmd(args []string, xmlPath string, stdin io.Reader, stdout, stderr i
 	fs := subFlags("extract", stderr)
 	in.registerWindow(fs)
 	fs.IntVar(&o.run, "run", 0, "the window of this run, by number as runs numbers it (needs the XML); -s/-u then pick the input")
+	fs.StringVar(&o.runAt, "run-at", "", "the window of the run that holds this time, or starts at most 1 s after it (60 s for a time to the minute); "+
+		"TIME as -s takes it (needs the XML; without -s/-u or FILE it reads the raw logs around TIME)")
 	fs.Var(systime.NewSpan(&o.margin), "margin", "widen the -s/-u or run window on both sides (systemd.time span, default 0; needs -s/-u or --run)")
 	fs.StringVar(&o.out, "out", "", "capture directory to write (must not exist or be empty), or - for log.jsonl's lines on stdout (required)")
 	fs.StringVar(&o.scenario, "scenario", "extract", "the manifest's scenario")
@@ -55,11 +58,23 @@ func extractCmd(args []string, xmlPath string, stdin io.Reader, stdout, stderr i
 	}
 	in.args = fs.Args()
 	byRun := fs.Changed("run")
+	var at runAt
+	if o.runAt != "" {
+		if byRun {
+			return fail(stderr, 2, "--run-at does not combine with --run")
+		}
+		var err error
+		if at, err = parseRunAt(o.runAt, time.Now()); err != nil {
+			return fail(stderr, 2, "--run-at: %v", err)
+		}
+		byRun = true
+		at.window(&in)
+	}
 	since, until := in.since.T, in.until.T
 	switch {
 	case o.out == "":
 		return fail(stderr, 2, "extract needs --out DIR or --out -")
-	case byRun && o.run < 1:
+	case fs.Changed("run") && o.run < 1:
 		return fail(stderr, 2, "--run: bad run %d (want N >= 1)", o.run)
 	case fs.Changed("margin") && !byRun && !in.window():
 		return fail(stderr, 2, "--margin needs a window (-s/-u) or --run")
@@ -67,6 +82,8 @@ func extractCmd(args []string, xmlPath string, stdin io.Reader, stdout, stderr i
 		return fail(stderr, 2, "extract needs a window: -s/--since, -u/--until or both, or --run N")
 	case !since.IsZero() && !until.IsZero() && !until.After(since):
 		return fail(stderr, 2, "--until must be after --since")
+	case byRun && xmlPath == "" && o.runAt != "":
+		return needXML(stderr, "--run-at")
 	case byRun && xmlPath == "":
 		return needXML(stderr, "--run")
 	case o.split && o.out == "-":
@@ -116,12 +133,23 @@ func extractCmd(args []string, xmlPath string, stdin io.Reader, stdout, stderr i
 			return code
 		}
 		keep := func(r logview.Run) bool { return r.N == o.run }
+		if o.runAt != "" {
+			keep = at.keep
+		}
 		sc, err := scan(paths, nil, in.dir, true, in.fromDir(), cat, false, in.since.T, in.until.T, keep, nil)
 		if err != nil {
 			return fail(stderr, 1, "%v", err)
 		}
 		warn(stderr, sc.problems)
 		warn(stderr, sc.warns)
+		if o.runAt != "" {
+			r, err := at.pick(sc.runs)
+			if err != nil {
+				return fail(stderr, 1, "%v", err)
+			}
+			o.run = r.N
+			keep = func(r logview.Run) bool { return r.N == o.run }
+		}
 		i := slices.IndexFunc(sc.runs, keep)
 		if i < 0 {
 			warn(stderr, missingRuns("run", runSet{{o.run, o.run}}, nil, sc.runs))

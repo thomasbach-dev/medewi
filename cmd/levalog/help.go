@@ -157,10 +157,18 @@ pulse of a program as a flush.`,
 	},
 	{
 		name: "events",
-		text: `usage: levalog events [--run N|--run-kind K|--program N] [--margin SPAN] [--event KINDS] [--match TEXT]
+		text: `usage: levalog events [--run N|--run-at TIME|--run-kind K|--program N] [--margin SPAN] [--event KINDS] [--match TEXT]
        [--fields KEYS] [--every SPAN [--agg LIST]] [--format F] [FILE|DIR ...]
 
 events --run N names a run as runs numbers it, over the same input.
+events --run-at TIME names the run by its time, not its number, so the window
+does not matter: the run holding TIME (first to last sample), else the run
+starting at most 1 s after it (60 s when TIME is given to the minute, as
+medewictl brews prints it). Two such runs, or none, exit 1 and name the runs
+with their start times. TIME is a -s/-u timestamp ('2026-11-14 13:49:57 UTC' as
+brew show prints it); without -s/-u or FILE the raw logs from 15 min before to
+2 min after TIME are read, and run and run_t count in them. Not with --run,
+--run-kind or --program. extract takes --run-at too; runs does not.
 events --program N names a program as programs numbers it; run and run_t are
 then the program's number and the time since its first sample. Keep the same
 -s/-u: another window renumbers programs.
@@ -222,6 +230,7 @@ text); masked is ? in text, null in jsonl, empty in csv.`,
 			"  levalog events --event report --fields pressure_sp             # only the reports",
 			"  levalog events --run 2 --every 0.5s --fields pressure,pressure_sp  # the curve of shot 2, twice a second",
 			"  levalog events --run 2 --margin 5s --event report --fields pressure  # the reports 5 s around shot 2",
+			"  levalog events --run-at '2026-11-10 10:00:10 UTC' --every 0.5s --fields pressure  # the curve of the shot at 10:00:10",
 			"  levalog events --run 2 --every 0.5s --fields pressure --no-header  # the same, rows only, no # lines",
 			"  levalog events --run 2 --format csv --fields pressure | awk -F, 'NR>1 && $6>=8.5{print $5; exit}'  # time to 8.5 bar",
 		},
@@ -249,14 +258,15 @@ unknown.`,
 	{
 		name:    "extract",
 		rawOnly: true,
-		text: `usage: levalog extract (-s T [-u T] | -u T | --run N) [--margin SPAN] --out DIR|-
+		text: `usage: levalog extract (-s T [-u T] | -u T | --run N | --run-at TIME) [--margin SPAN] --out DIR|-
        [--scenario NAME] [--notes TEXT] [--split-sessions] [FILE|DIR ...]
 
 extract reads raw logs only and keeps every event in the window verbatim
 (the first and last rx bytes cut to whole lines, t rebased to 0, the
 session's xml note first); one bound is enough, the other end stays open.
 With --run N the window is that run's, as events --run N --margin SPAN
-prints it; --margin widens the -s/-u window, or the run window, on both
+prints it; --run-at TIME picks the run by its time as events --run-at does.
+--margin widens the -s/-u window, or the run window, on both
 sides. The window must lie in one raw-log session: at a reconnect or
 restart it exits 1 naming every boundary and the -s/-u of each part
 (tagged "# no events" or "# overlapping sessions"), or with

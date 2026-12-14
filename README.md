@@ -163,9 +163,16 @@ The common questions are flags, so no `grep` or `awk` is needed:
 ```sh
 levalog events -s yesterday --run 2 --every 0.5s --fields pressure,pressure_sp   # the curve of shot 2, twice a second
 levalog events -s yesterday --run 2 --margin 5s --event report --fields pressure # the reports 5 s around shot 2
+levalog events --run-at '2026-11-14 13:49:57 UTC' --every 0.5s --fields pressure # the curve of the shot at that time
 levalog events -s yesterday --event report --fields pressure_sp                  # only the reports
 levalog events -s yesterday --event notice --match ready                         # the [READY] notices
 ```
+
+`--run-at TIME` names a run by its start time, as `medewictl brew show` prints
+it, so the number does not depend on the window: it takes the run holding TIME
+or starting at most 1 s after it (60 s for a time to the minute) and reads the
+raw logs around TIME when there is no `-s/-u` or FILE. Two candidates or none
+is exit 1, naming the runs. `extract` takes it too.
 
 In text output, `--no-header` leaves out the `# <path>`, `# notes:` and `# xml:`
 lines and the column header row (`events --every`, `fields`), so the rows can
