@@ -31,6 +31,7 @@ type Layout struct {
 	Tables   []Table
 	Checksum Checksum
 	Ordered  []Ordered
+	Ranges   map[string]Range // by MCu path; see Range
 }
 
 // Table is the curve a test program stores: one entry per phase angle,

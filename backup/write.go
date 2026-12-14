@@ -78,22 +78,24 @@ func (e Entry) Encode(value string) (uint32, error) {
 // Set writes value into the entry of img that has the MCu path, and
 // XORs the change into the checksum byte. It refuses, leaving img as it
 // was: a path without an entry, an entry of confidence "guess", a value
-// Encode rejects, and a change to a byte outside the region the
-// checksum is known to cover (the state block lies outside it).
+// Encode rejects, a value outside the entry's Range (a *RangeError),
+// and a change to a byte outside the region the checksum is known to
+// cover (the state block lies outside it).
 func (l Layout) Set(img []byte, path, value string) (Entry, error) {
-	var e Entry
-	found := false
-	for _, c := range l.At(img) {
-		if path != "" && c.MCuPath == path {
-			e, found = c, true
-			break
-		}
-	}
+	e, _, err := l.SetWith(img, path, value, false)
+	return e, err
+}
+
+// SetWith is Set; with allowOutOfRange it writes a value outside the
+// entry's Range too and returns its *RangeError as out (nil for a value
+// inside). Every other refusal stays.
+func (l Layout) SetWith(img []byte, path, value string, allowOutOfRange bool) (e Entry, out *RangeError, err error) {
+	e, found := l.entry(img, path)
 	if !found {
-		return Entry{}, fmt.Errorf("no EEPROM entry for the path %q", path)
+		return Entry{}, nil, fmt.Errorf("no EEPROM entry for the path %q", path)
 	}
-	fail := func(format string, a ...any) (Entry, error) {
-		return Entry{}, fmt.Errorf("%s: %s", path, fmt.Sprintf(format, a...))
+	fail := func(format string, a ...any) (Entry, *RangeError, error) {
+		return Entry{}, nil, fmt.Errorf("%s: %s", path, fmt.Sprintf(format, a...))
 	}
 	if e.Confidence == "guess" {
 		return fail("the entry at %#04x is a guess", e.Offset)
@@ -104,6 +106,10 @@ func (l Layout) Set(img []byte, path, value string) (Entry, error) {
 	}
 	if e.Offset+e.Width() > len(img) {
 		return fail("the entry at %#04x lies past the image", e.Offset)
+	}
+	out = l.checkRange(e, path, raw)
+	if out != nil && !allowOutOfRange {
+		return Entry{}, nil, out
 	}
 	cs := l.Checksum
 	var sum byte
@@ -123,5 +129,15 @@ func (l Layout) Set(img []byte, path, value string) (Entry, error) {
 	if sum != 0 {
 		img[cs.Offset] ^= sum
 	}
-	return e, nil
+	return e, out, nil
+}
+
+// entry returns the entry of img with the MCu path.
+func (l Layout) entry(img []byte, path string) (Entry, bool) {
+	for _, c := range l.At(img) {
+		if path != "" && c.MCuPath == path {
+			return c, true
+		}
+	}
+	return Entry{}, false
 }
