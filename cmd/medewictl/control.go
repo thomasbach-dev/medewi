@@ -29,6 +29,7 @@ func init() {
 
 func statusMain(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "status", "", "status")
+	c.formatFlag()
 	if code, done := c.parse(args, 0); done {
 		return code
 	}
@@ -38,6 +39,9 @@ func statusMain(cfg *config, args []string, e env) int {
 	var s apijson.Status
 	if code := c.call(http.MethodGet, "/api/status", nil, &s); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(s)
 	}
 	printStatus(e.stdout, &s)
 	return 0

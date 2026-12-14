@@ -83,6 +83,7 @@ func batchMain(cfg *config, args []string, e env) int {
 
 func batchList(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "batch", "list", "batch list [--all]")
+	c.formatFlag()
 	all := c.fs.Bool("all", false, "include finished batches")
 	if code, done := c.parse(args, 0); done {
 		return code
@@ -97,6 +98,9 @@ func batchList(cfg *config, args []string, e env) int {
 	var bs []batchRec
 	if code := c.listAll(path, &bs); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(orEmpty(bs))
 	}
 	var lines []string
 	for _, b := range bs {
@@ -123,12 +127,16 @@ func (c *recordCmd) postBatch(path string, body any) int {
 	if code := apiCall(c.e, c.client, http.MethodPost, c.base+path, body, &r); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(r)
+	}
 	_, _ = fmt.Fprintln(c.e.stdout, r.line())
 	return 0
 }
 
 func batchOpen(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "batch", "open", "batch open COFFEE_ID [--opened DATE]")
+	c.formatFlag()
 	opened := c.fs.String("opened", "today", "day the batch was opened")
 	if code, done := c.parse(args, 1); done {
 		return code
@@ -149,6 +157,7 @@ func batchOpen(cfg *config, args []string, e env) int {
 
 func batchPortion(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "batch", "portion", "batch portion ID --grams-in G --basket TEXT --doses N [--frozen DATE]")
+	c.formatFlag()
 	grams := c.fs.Float64("grams-in", 0, "grams of beans in each dose")
 	basket := c.fs.String("basket", "", "the basket, e.g. \"18 g VST\"")
 	doses := c.fs.Int("doses", 0, "number of doses frozen")
@@ -193,12 +202,16 @@ func (c *recordCmd) putBatch(id int64, change func(*batchBody)) int {
 	if code := apiCall(c.e, c.client, http.MethodPut, fmt.Sprintf("%s/api/batches/%d", c.base, id), body, &r); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(r)
+	}
 	_, _ = fmt.Fprintln(c.e.stdout, r.line())
 	return 0
 }
 
 func batchSet(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "batch", "set", "batch set ID [--opened DATE] [--grams-in G] [--basket TEXT] [--doses N] [--frozen DATE]")
+	c.formatFlag()
 	opened := c.fs.String("opened", "", "day the batch was opened")
 	grams := c.fs.Float64("grams-in", 0, "grams of beans in each dose")
 	basket := c.fs.String("basket", "", "the basket")
@@ -250,6 +263,7 @@ func batchSet(cfg *config, args []string, e env) int {
 
 func batchCorrect(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "batch", "correct", "batch correct ID --by=N")
+	c.formatFlag()
 	by := c.fs.Int("by", 0, "add N (may be negative) to the correction")
 	if code, done := c.parse(args, 1); done {
 		return code
@@ -270,6 +284,7 @@ func batchCorrect(cfg *config, args []string, e env) int {
 // batchFinish finishes the batch and tells what that cleared.
 func batchFinish(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "batch", "finish", "batch finish ID")
+	c.formatFlag()
 	if code, done := c.parse(args, 1); done {
 		return code
 	}
@@ -290,6 +305,9 @@ func batchFinish(cfg *config, args []string, e env) int {
 	if code := apiCall(e, c.client, http.MethodPost, fmt.Sprintf("%s/api/batches/%d/finish", c.base, id), nil, &r); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(r)
+	}
 	_, _ = fmt.Fprintln(e.stdout, r.line())
 	if r.Cleared.Default {
 		_, _ = fmt.Fprintln(e.stdout, "the default recipe is cleared; shots link to nothing until you set one")
@@ -305,6 +323,7 @@ func batchReopen(cfg *config, args []string, e env) int { return batchAction(cfg
 // batchAction is reopen: one POST on the batch, no body.
 func batchAction(cfg *config, args []string, e env, action string) int {
 	c := newAction(cfg, e, "batch", action, "batch "+action+" ID")
+	c.formatFlag()
 	if code, done := c.parse(args, 1); done {
 		return code
 	}

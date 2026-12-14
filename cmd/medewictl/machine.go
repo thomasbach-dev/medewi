@@ -99,6 +99,7 @@ func machineMain(cfg *config, args []string, e env) int {
 
 func machineRead(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "machine", "read", "machine read")
+	c.formatFlag()
 	if code, done := c.parse(args, 0); done {
 		return code
 	}
@@ -112,6 +113,9 @@ func machineRead(cfg *config, args []string, e env) int {
 	if code := apiCall(e, c.client, http.MethodPost, c.base+"/api/machine/read", struct{}{}, &out); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(out)
+	}
 	_, _ = fmt.Fprint(e.stdout, out.Read.lines())
 	if out.Changed {
 		_, _ = fmt.Fprintln(e.stdout, "changed")
@@ -123,6 +127,7 @@ func machineRead(cfg *config, args []string, e env) int {
 
 func machineShow(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "machine", "show", "machine show")
+	c.formatFlag()
 	if code, done := c.parse(args, 0); done {
 		return code
 	}
@@ -157,6 +162,9 @@ func machineShow(cfg *config, args []string, e env) int {
 		_, _ = fmt.Fprintf(e.stderr, "medewictl: decode reply: %v\n", err)
 		return 1
 	}
+	if c.asJSON() {
+		return c.emit(out)
+	}
 	_, _ = fmt.Fprint(e.stdout, out.Read.lines())
 	if out.Stale {
 		_, _ = fmt.Fprintf(e.stdout, "    STALE: the machine names profile %q, which is in no slot of this read\n", out.StaleLabel)
@@ -169,6 +177,7 @@ func machineShow(cfg *config, args []string, e env) int {
 
 func machineHistory(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "machine", "history", "machine history [--limit N]")
+	c.formatFlag()
 	limit := c.fs.Int("limit", 0, "how many reads, newest first (1-200; default: the daemon's, 20)")
 	if code, done := c.parse(args, 0); done {
 		return code
@@ -188,6 +197,9 @@ func machineHistory(cfg *config, args []string, e env) int {
 	}
 	if code := c.listAll(path, &out); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(orEmpty(out.Reads))
 	}
 	lines := make([]string, len(out.Reads))
 	for i, r := range out.Reads {

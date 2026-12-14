@@ -119,6 +119,50 @@ type recordCmd struct {
 	args   []string
 	client *http.Client
 	base   string
+	format string // --format, once formatFlag has registered it
+}
+
+// formatFlag registers --format text|json; call it before parse. With json
+// the command prints the daemon's record (an object) or records (an array)
+// as one JSON document instead of its lines.
+func (c *recordCmd) formatFlag() {
+	c.fs.StringVar(&c.format, "format", "text", "output format: text, or json (one document: the record, or an array of them)")
+}
+
+// asJSON reports whether --format json was given.
+func (c *recordCmd) asJSON() bool { return c.format == "json" }
+
+// emit prints v as the one JSON document on stdout, indented (two spaces),
+// like export. It is called when everything is read, so a failed command
+// has printed nothing.
+func (c *recordCmd) emit(v any) int { return emitJSON(c.e, v) }
+
+// emitJSON prints v as one indented JSON document and a newline.
+func emitJSON(e env, v any) int {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		_, _ = fmt.Fprintf(e.stderr, "medewictl: encode: %v\n", err)
+		return 1
+	}
+	if _, err := e.stdout.Write(b.Bytes()); err != nil {
+		_, _ = fmt.Fprintf(e.stderr, "medewictl: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// formatOK checks a --format value.
+func formatOK(s string) bool { return s == "text" || s == "json" }
+
+// orEmpty is xs, or an empty slice for nil: a list prints as [], not null.
+func orEmpty[T any](xs []T) []T {
+	if xs == nil {
+		return []T{}
+	}
+	return xs
 }
 
 // runErr reports a failure at run time: exit 1.
@@ -147,6 +191,9 @@ func newAction(cfg *config, e env, kind, action, line string) *recordCmd {
 func (c *recordCmd) parse(args []string, wantArgs int) (code int, done bool) {
 	if code, done := cli.Parse("medewictl", c.fs, args, c.e.stderr); done {
 		return code, true
+	}
+	if c.fs.Lookup("format") != nil && !formatOK(c.format) {
+		return usageErr(c.e, "--format: want text or json, got %q", c.format), true
 	}
 	c.args = c.fs.Args()
 	if wantArgs >= 0 && len(c.args) != wantArgs {
@@ -276,6 +323,7 @@ func roasterMain(cfg *config, args []string, e env) int {
 
 func roasterList(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "roaster", "list", "roaster list")
+	c.formatFlag()
 	if code, done := c.parse(args, 0); done {
 		return code
 	}
@@ -285,6 +333,9 @@ func roasterList(cfg *config, args []string, e env) int {
 	var rs []roasterRec
 	if code := c.listAll("/api/roasters", &rs); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(orEmpty(rs))
 	}
 	var lines []string
 	for _, r := range rs {
@@ -301,6 +352,7 @@ func roasterFlags(c *recordCmd, b *roasterBody) {
 
 func roasterAdd(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "roaster", "add", "roaster add NAME [--location CITY] [--website URL] [--notes TEXT]")
+	c.formatFlag()
 	var b roasterBody
 	roasterFlags(c, &b)
 	if code, done := c.parse(args, 1); done {
@@ -314,12 +366,16 @@ func roasterAdd(cfg *config, args []string, e env) int {
 	if code := apiCall(e, c.client, http.MethodPost, c.base+"/api/roasters", b, &r); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(r)
+	}
 	_, _ = fmt.Fprintln(e.stdout, r.line())
 	return 0
 }
 
 func roasterSet(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "roaster", "set", "roaster set ID [--name NAME] [--location CITY] [--website URL] [--notes TEXT]")
+	c.formatFlag()
 	var b roasterBody
 	c.fs.StringVar(&b.Name, "name", "", "new name")
 	roasterFlags(c, &b)
@@ -360,6 +416,9 @@ func roasterSet(cfg *config, args []string, e env) int {
 	var r roasterRec
 	if code := apiCall(e, c.client, http.MethodPut, fmt.Sprintf("%s/api/roasters/%d", c.base, id), nb, &r); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(r)
 	}
 	_, _ = fmt.Fprintln(e.stdout, r.line())
 	return 0
@@ -417,6 +476,7 @@ func coffeeMain(cfg *config, args []string, e env) int {
 
 func coffeeList(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "coffee", "list", "coffee list")
+	c.formatFlag()
 	if code, done := c.parse(args, 0); done {
 		return code
 	}
@@ -426,6 +486,9 @@ func coffeeList(cfg *config, args []string, e env) int {
 	var cs []coffeeRec
 	if code := c.listAll("/api/coffees", &cs); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(orEmpty(cs))
 	}
 	var lines []string
 	for _, r := range cs {
@@ -482,6 +545,7 @@ func (f *coffeeFlags) apply(fs *pflag.FlagSet, b *coffeeBody, now time.Time) err
 
 func coffeeAdd(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "coffee", "add", "coffee add NAME [--roaster ID] [--roasted DATE] [--frozen DATE] [--notes TEXT]")
+	c.formatFlag()
 	var b coffeeBody
 	var f coffeeFlags
 	f.register(c.fs, false)
@@ -500,12 +564,16 @@ func coffeeAdd(cfg *config, args []string, e env) int {
 	if code := apiCall(e, c.client, http.MethodPost, c.base+"/api/coffees", b, &r); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(r)
+	}
 	_, _ = fmt.Fprintln(e.stdout, r.line())
 	return 0
 }
 
 func coffeeSet(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "coffee", "set", "coffee set ID [--name NAME] [--roaster ID|none] [--roasted DATE|none] [--frozen DATE|none] [--notes TEXT]")
+	c.formatFlag()
 	var name, notes string
 	var f coffeeFlags
 	c.fs.StringVar(&name, "name", "", "new name")
@@ -556,6 +624,9 @@ func coffeeSet(cfg *config, args []string, e env) int {
 	if code := apiCall(e, c.client, http.MethodPut, fmt.Sprintf("%s/api/coffees/%d", c.base, id), nb, &r); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(r)
+	}
 	_, _ = fmt.Fprintln(e.stdout, r.line())
 	return 0
 }
@@ -574,6 +645,7 @@ func drinkMain(cfg *config, args []string, e env) int {
 
 func drinkList(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "drink", "list", "drink list")
+	c.formatFlag()
 	if code, done := c.parse(args, 0); done {
 		return code
 	}
@@ -584,6 +656,9 @@ func drinkList(cfg *config, args []string, e env) int {
 	if code := c.listAll("/api/drinks", &ds); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(orEmpty(ds))
+	}
 	var lines []string
 	for _, d := range ds {
 		lines = append(lines, d.line())
@@ -593,6 +668,7 @@ func drinkList(cfg *config, args []string, e env) int {
 
 func drinkAdd(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "drink", "add", "drink add NAME")
+	c.formatFlag()
 	if code, done := c.parse(args, 1); done {
 		return code
 	}
@@ -601,6 +677,7 @@ func drinkAdd(cfg *config, args []string, e env) int {
 
 func drinkRename(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "drink", "rename", "drink rename ID NAME")
+	c.formatFlag()
 	if code, done := c.parse(args, 2); done {
 		return code
 	}
@@ -618,6 +695,9 @@ func (c *recordCmd) saveDrink(method, path, name string) int {
 	var d drinkRec
 	if code := apiCall(c.e, c.client, method, c.base+path, map[string]string{"name": name}, &d); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(d)
 	}
 	_, _ = fmt.Fprintln(c.e.stdout, d.line())
 	return 0
