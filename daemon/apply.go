@@ -181,31 +181,9 @@ func (d *Daemon) PlanApply(ctx context.Context, sets []ApplySet, allowOutOfRange
 	return p.clone(), nil
 }
 
-// plan runs on the worker: the refusals, the backup, the edit. An open
-// apply is refused first, whatever the connection.
+// plan runs on the worker: the refusals, the backup, the edit.
 func (d *Daemon) plan(ctx context.Context, conn *leva.Conn, sets []ApplySet, allowOutOfRange bool) (*applyEntry, error) {
-	d.ap.mu.Lock()
-	rec := d.ap.rec
-	var state ApplyState
-	if rec != nil {
-		state = rec.State
-	}
-	d.ap.mu.Unlock()
-	switch state {
-	case ApplyRunning:
-		return nil, ErrApplyRunning
-	case ApplyOpen:
-		return nil, ErrApplyOpen
-	}
-	st := d.Status()
-	if err := d.refuseApply(conn, st); err != nil {
-		return nil, err
-	}
-	l, ok := d.tn.layoutFor(st.Firmware)
-	if !ok {
-		return nil, fmt.Errorf("%w %q; medewid cannot change settings there", ErrNoLayout, st.Firmware)
-	}
-	mcu, mcm, b, err := d.takeBackup(ctx, conn, l)
+	st, l, mcu, mcm, b, err := d.planBackup(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
@@ -231,6 +209,34 @@ func (d *Daemon) plan(ctx context.Context, conn *leva.Conn, sets []ApplySet, all
 		old:  b.MCm.Image,
 		img:  img,
 	}, nil
+}
+
+// planBackup runs on the worker: the refusals of a plan and its backup.
+// An open apply is refused first, whatever the connection.
+func (d *Daemon) planBackup(ctx context.Context, conn *leva.Conn) (st Status, l backup.Layout, mcu, mcm []string, b *backup.Backup, err error) {
+	d.ap.mu.Lock()
+	rec := d.ap.rec
+	var state ApplyState
+	if rec != nil {
+		state = rec.State
+	}
+	d.ap.mu.Unlock()
+	switch state {
+	case ApplyRunning:
+		return st, l, nil, nil, nil, ErrApplyRunning
+	case ApplyOpen:
+		return st, l, nil, nil, nil, ErrApplyOpen
+	}
+	st = d.Status()
+	if err := d.refuseApply(conn, st); err != nil {
+		return st, l, nil, nil, nil, err
+	}
+	l, ok := d.tn.layoutFor(st.Firmware)
+	if !ok {
+		return st, l, nil, nil, nil, fmt.Errorf("%w %q; medewid cannot change settings there", ErrNoLayout, st.Firmware)
+	}
+	mcu, mcm, b, err = d.takeBackup(ctx, conn, l)
+	return st, l, mcu, mcm, b, err
 }
 
 // Apply returns the plan if there is one, else the current or last record.
