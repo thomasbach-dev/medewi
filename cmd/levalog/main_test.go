@@ -964,6 +964,7 @@ func TestRunsStats(t *testing.T) {
 // when levacap wrote the capture, just after its last event.
 func TestRunsCaptureStart(t *testing.T) {
 	noEnv(t)
+	inCET(t) // the text START is in local time
 	xml, capture := statsXML(t), statsCapture(t)
 	_, out, _ := runCmd(t, "--xml", xml, "runs", "--format", "csv", capture)
 	if row := strings.Split(strings.Split(out, "\n")[1], ","); row[2] != "" {
