@@ -282,10 +282,14 @@ whether or not the backups differ.`,
 		text: `usage: levabak [--firmware V] layout [--format F] [BACKUP ...]
 
 layout lists the known EEPROM entries: firmware, offset, type, scale (the
-factor from raw to value), name, confidence and evidence (why we believe
-it). Without BACKUP it lists the layout for --firmware, default 3.2. With
-BACKUPs it lists the layout of each distinct firmware among them. A
-firmware without a layout is an error (exit 1). These entries are what
+factor from raw to value), name, confidence, evidence (why we believe
+it), range (the values the menu offers, where known: "0.2–1.0 g", or
+named values "0 STOP, 1 SUSTAIN") and range_source ("menu, DATE": the
+lowest and highest value the encoder offered; or a manual page). write
+refuses a value outside the range. Without BACKUP it lists the layout
+for --firmware, default 3.2. With BACKUPs it lists the layout of each
+distinct firmware among them. A firmware without a layout is an error
+(exit 1). These entries are what
 show --eeprom reads and diff names. The entries of the state block come
 first; the block moves, so their offset counts from its start
 ("state+0x06"). The points of the test curves come last.`,
@@ -297,8 +301,8 @@ first; the block moves, so their offset counts from its start
 	{
 		name: "write",
 		text: `usage: levabak [--firmware V] write (--out FILE | --check)
-             [--newest] [--set PATH=VALUE ...] [--standard-eof] [--force]
-             [--format F] BACKUP
+             [--newest] [--set PATH=VALUE ...] [--allow-out-of-range]
+             [--standard-eof] [--force] [--format F] BACKUP
 
 write takes the EEPROM image of exactly one backup (its MCm file) and
 writes it as a new MCm file to --out FILE. It writes that file and
@@ -322,14 +326,22 @@ prints these changes like diff does (section, key, a, b, note).
 
 write refuses (exit 1, no file written): a path without an EEPROM
 entry, an entry of confidence guess, a value that is no multiple of the
-entry's scale, is negative or does not fit, a change to a byte outside
+entry's scale, is negative or does not fit, a value outside the range
+the menu offers (layout's range column), a change to a byte outside
 the region the checksum is known to cover (the state block with the
 current setpoints lies outside), a table left in another order than
 the firmware keeps it (warm-up flushes, Ramp & Soak points: the active
 ones first, sorted by time), a damaged MCm dump, and an existing
---out file unless --force. It does not check that a value makes sense
-to the firmware (a range, a profile point with a time but no pressure):
-compare with show --eeprom of a backup where the menu set such a value.
+--out file unless --force. A range is checked only where the layout
+knows one; nothing else checks that a value makes sense to the firmware
+(a profile point with a time but no pressure): compare with show
+--eeprom of a backup where the menu set such a value.
+
+--allow-out-of-range takes a value outside the range: how the firmware
+treats it is not known. Each such value gets a warning on stderr and
+"OUT OF RANGE" with the range in its row's note. It lifts the range
+check only; every other refusal stays. A value already outside its
+range in the source, and not set, is no refusal.
 
 --check does everything write does (the same edits, refusals, change
 rows and exit codes) and writes no file, not even a temporary one. It is

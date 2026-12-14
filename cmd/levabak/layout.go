@@ -35,7 +35,7 @@ func layoutCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		}
 	}
 	t := table{
-		cols: []string{"firmware", "offset", "type", "scale", "name", "confidence", "evidence"},
+		cols: []string{"firmware", "offset", "type", "scale", "name", "confidence", "evidence", "range", "range_source"},
 		num:  map[string]bool{"scale": true},
 	}
 	for _, fw := range fws {
@@ -47,9 +47,10 @@ func layoutCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			return fail(stderr, 1, "no layout for firmware %s", fw)
 		}
 		row := func(offset string, e backup.Entry) {
+			rng, src := l.RangeText(e)
 			t.rows = append(t.rows, []string{
 				l.Firmware, offset, e.Type,
-				strconv.FormatFloat(e.Scale, 'f', -1, 64), e.Name, e.Confidence, e.Evidence,
+				strconv.FormatFloat(e.Scale, 'f', -1, 64), e.Name, e.Confidence, e.Evidence, rng, src,
 			})
 		}
 		// The state block has no fixed place: its entries come first,
