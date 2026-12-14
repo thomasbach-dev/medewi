@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -67,9 +68,9 @@ func subFlags(name string, stderr io.Writer) *pflag.FlagSet {
 	return cli.NewFlagSet(name, stderr, func(fs *pflag.FlagSet) { subUsage(stderr, name, fs) })
 }
 
-// parse parses args into fs and checks --format; done is true when the
-// caller returns code.
-func parse(fs *pflag.FlagSet, args []string, format *string, stderr io.Writer) (code int, done bool) {
+// parse parses args into fs and checks --format, which may also be one
+// of extra; done is true when the caller returns code.
+func parse(fs *pflag.FlagSet, args []string, format *string, stderr io.Writer, extra ...string) (code int, done bool) {
 	if code, done := cli.Parse("levabak", fs, args, stderr); done {
 		return code, true
 	}
@@ -77,7 +78,12 @@ func parse(fs *pflag.FlagSet, args []string, format *string, stderr io.Writer) (
 	case "text", "jsonl", "csv":
 		return 0, false
 	}
-	return fail(stderr, 2, "unknown --format %q (text, jsonl or csv)", *format), true
+	if slices.Contains(extra, *format) {
+		return 0, false
+	}
+	all := append([]string{"text", "jsonl", "csv"}, extra...)
+	return fail(stderr, 2, "unknown --format %q (%s or %s)", *format,
+		strings.Join(all[:len(all)-1], ", "), all[len(all)-1]), true
 }
 
 // addFormat registers --format on fs.
