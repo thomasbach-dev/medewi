@@ -289,7 +289,10 @@ func seedBrews(t *testing.T, d *Daemon) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pts := []brew.Sample{{At: at, Temp: f64(93.5), Setpoint: f64(93), Pressure: f64(8.5), Flow: f64(1.5), Heat: f64(40)}}
+		pts := []brew.Sample{{
+			At: at, Temp: f64(93.5), Setpoint: f64(93), Pressure: f64(8.5), Flow: f64(1.5), Heat: f64(40),
+			PressureSP: f64(9), Volume: f64(2), Ticks: f64(4),
+		}}
 		if i == 1 {
 			pts = append(pts, brew.Sample{At: at.Add(250 * time.Millisecond), Temp: f64(93.2), Pressure: f64(9)})
 		}
@@ -371,15 +374,21 @@ func TestAPIPoints(t *testing.T) {
 		t.Fatalf("code = %d", rec.Code)
 	}
 	pts := decode[[]map[string]any](t, rec)
-	if len(pts) != 2 || len(pts[0]) != 6 || pts[0]["t_ms"] != 0.0 || pts[0]["heat"] != 40.0 || pts[1]["setpoint"] != nil {
+	if len(pts) != 2 || len(pts[0]) != 9 || pts[0]["t_ms"] != 0.0 || pts[0]["heat"] != 40.0 || pts[1]["setpoint"] != nil {
 		t.Errorf("points = %v", pts)
+	}
+	if p := pts[0]; p["pressure_setpoint"] != 9.0 || p["volume"] != 2.0 || p["ticks"] != 4.0 {
+		t.Errorf("point 0 = %v, want pressure_setpoint 9, volume 2, ticks 4", p)
+	}
+	if p := pts[1]; p["pressure_setpoint"] != nil || p["volume"] != nil || p["ticks"] != nil {
+		t.Errorf("point 1 = %v, want null pressure_setpoint, volume, ticks", p)
 	}
 
 	rec = apiDo(t, h, "GET", path+"?format=csv", "")
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
 		t.Errorf("Content-Type = %q", ct)
 	}
-	want := "t_ms,temp,setpoint,pressure,flow,heat\n0,93.5,93,8.5,1.5,40\n250,93.2,,9,,\n"
+	want := "t_ms,temp,setpoint,pressure,flow,heat,pressure_setpoint,volume,ticks\n0,93.5,93,8.5,1.5,40,9,2,4\n250,93.2,,9,,,,,\n"
 	if rec.Body.String() != want {
 		t.Errorf("csv = %q, want %q", rec.Body.String(), want)
 	}

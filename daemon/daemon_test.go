@@ -120,7 +120,10 @@ func TestRecordsShotEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(pts) != 12 {
-		t.Errorf("points = %d, want 12", len(pts))
+		t.Fatalf("points = %d, want 12", len(pts))
+	}
+	if p := pts[11]; p.PressureSP == nil || *p.PressureSP != 9 || p.Volume == nil || *p.Volume != 36 {
+		t.Errorf("last point = %+v, want pressure setpoint 9 and volume 36", p)
 	}
 	status := d.Status()
 	if status.BrewOpen || status.LastBrew == nil || status.LastBrew.ID != b.ID {
@@ -175,6 +178,27 @@ func TestMissingFieldWarns(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "Pressure SP"); n != 1 {
 		t.Errorf("missing field logged %d times, want once:\n%s", n, logs)
+	}
+}
+
+// A flush's points have no pressure setpoint (the field reads ?????) and
+// keep the volume.
+func TestFlushPointsHaveNoPressureSetpoint(t *testing.T) {
+	t.Parallel()
+	st := openStore(t)
+	feedLines(fedDaemon(t, daemonConfig("127.0.0.1:1", st)), shotLines(-1))
+	bs := brews(t, st)
+	if len(bs) != 1 || bs[0].Kind != string(brew.Flush) {
+		t.Fatalf("brews = %+v, want one flush", bs)
+	}
+	pts, err := st.Points(context.Background(), bs[0].ID)
+	if err != nil || len(pts) != 12 {
+		t.Fatalf("points = %d, %v; want 12", len(pts), err)
+	}
+	for i, p := range pts {
+		if p.PressureSP != nil || p.Volume == nil || *p.Volume != float64(3*(i+1)) {
+			t.Errorf("point %d = %+v, want no pressure setpoint and volume %d", i, p, 3*(i+1))
+		}
 	}
 }
 

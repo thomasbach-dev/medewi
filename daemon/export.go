@@ -25,7 +25,11 @@ const exportAbout = "One coffee is one bag. A batch is one portioning of it into
 	"deviation compares what the machine reported at pump start with the version: same, differs or unknown."
 
 // exportColumns names the values of a curve row, in order.
-var exportColumns = []string{"t_ms", "temperature_c", "setpoint_c", "pressure_bar", "flow_ml_per_s", "heater_percent"}
+// The last three came later and are null for older shots.
+var exportColumns = []string{
+	"t_ms", "temperature_c", "setpoint_c", "pressure_bar", "flow_ml_per_s", "heater_percent",
+	"pressure_setpoint_bar", "volume_ml", "flow_meter_ticks",
+}
 
 // exportFilter limits an export. At most one of the ids is set. Since is
 // inclusive, Until exclusive; they limit the shots, and a recipe with neither a
@@ -445,7 +449,7 @@ func (x *exportBuild) shot(b store.Brew, v store.RecipeVersion, batch store.Batc
 	s.Curve = &exportCurve{Columns: exportColumns, Rows: make([][]*float64, len(pts))}
 	for i, p := range pts {
 		t := float64(p.TMs)
-		s.Curve.Rows[i] = []*float64{&t, p.Temp, p.Setpoint, p.Pressure, p.Flow, p.Heat}
+		s.Curve.Rows[i] = []*float64{&t, p.Temp, p.Setpoint, p.Pressure, p.Flow, p.Heat, p.PressureSP, p.Volume, intFloat(p.Ticks)}
 	}
 	return s, nil
 }

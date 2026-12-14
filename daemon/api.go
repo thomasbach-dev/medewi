@@ -252,11 +252,12 @@ func (a *api) points(w http.ResponseWriter, r *http.Request) {
 	if format == "csv" {
 		w.Header().Set("Content-Type", "text/csv")
 		cw := csv.NewWriter(w)
-		_ = cw.Write([]string{"t_ms", "temp", "setpoint", "pressure", "flow", "heat"})
+		_ = cw.Write([]string{"t_ms", "temp", "setpoint", "pressure", "flow", "heat", "pressure_setpoint", "volume", "ticks"})
 		for _, p := range pts {
 			_ = cw.Write([]string{
 				strconv.FormatInt(p.TMs, 10), cell(p.Temp), cell(p.Setpoint),
 				cell(p.Pressure), cell(p.Flow), cell(p.Heat),
+				cell(p.PressureSP), cell(p.Volume), cell(intFloat(p.Ticks)),
 			})
 		}
 		cw.Flush()
@@ -266,6 +267,7 @@ func (a *api) points(w http.ResponseWriter, r *http.Request) {
 	for i, p := range pts {
 		out[i] = apijson.Point{
 			TMs: p.TMs, Temp: p.Temp, Setpoint: p.Setpoint, Pressure: p.Pressure, Flow: p.Flow, Heat: p.Heat,
+			PressureSetpoint: p.PressureSP, Volume: p.Volume, Ticks: p.Ticks,
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -302,6 +304,15 @@ func (a *api) note(w http.ResponseWriter, r *http.Request) (any, error) {
 }
 
 // cell renders a nullable value for CSV; null is an empty cell.
+// intFloat is n as a float64; nil stays nil.
+func intFloat(n *int64) *float64 {
+	if n == nil {
+		return nil
+	}
+	f := float64(*n)
+	return &f
+}
+
 func cell(v *float64) string {
 	if v == nil {
 		return ""

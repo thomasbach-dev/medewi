@@ -475,7 +475,7 @@ func TestExportCurves(t *testing.T) {
 	start := dec(1, 10, 0)
 	id := x.shot(r, start, store.Reported{}, false)
 	pts := []brew.Sample{
-		{At: start, Temp: f64(92.1), Setpoint: f64(92), Pressure: f64(0.4), Flow: f64(0), Heat: f64(12)},
+		{At: start, Temp: f64(92.1), Setpoint: f64(92), Pressure: f64(0.4), Flow: f64(0), Heat: f64(12), PressureSP: f64(2), Volume: f64(1), Ticks: f64(2)},
 		{At: start.Add(250 * time.Millisecond), Temp: f64(92), Setpoint: f64(92), Flow: f64(1.5), Heat: f64(20)},
 	}
 	if err := x.st.AddPoints(t.Context(), id, start, pts); err != nil {
@@ -486,10 +486,10 @@ func TestExportCurves(t *testing.T) {
 	if cv == nil {
 		t.Fatal("no curve")
 	}
-	if got := strings.Join(cv.Columns, ","); got != "t_ms,temperature_c,setpoint_c,pressure_bar,flow_ml_per_s,heater_percent" {
+	if got := strings.Join(cv.Columns, ","); got != "t_ms,temperature_c,setpoint_c,pressure_bar,flow_ml_per_s,heater_percent,pressure_setpoint_bar,volume_ml,flow_meter_ticks" {
 		t.Errorf("columns = %s", got)
 	}
-	if js := marshalled(t, cv.Rows); js != `[[0,92.1,92,0.4,0,12],[250,92,92,null,1.5,20]]` {
+	if js := marshalled(t, cv.Rows); js != `[[0,92.1,92,0.4,0,12,2,1,2],[250,92,92,null,1.5,20,null,null,null]]` {
 		t.Errorf("rows = %s", js)
 	}
 	if !doc.Filter.Curves {
