@@ -61,8 +61,8 @@ func usage(w io.Writer) {
                              become _)
   release [--until TIME]     free the machine (default +1h; e.g. +1h30min, 15:00)
   reclaim                    take it back now
-  apply --set 'PATH=VALUE' [--set ...] [--dry-run] [--out DIR]
-  apply --json FILE [--dry-run] [--out DIR]
+  apply --set 'PATH=VALUE' [--set ...] [--dry-run [--format json]] [--out DIR]
+  apply --json FILE [--dry-run [--format json]] [--out DIR]
                              change settings: shows the plan and its cost,
                              saves a backup (--out, default
                              $MEDEWICTL_BACKUP_DIR), asks on the terminal;
@@ -139,6 +139,21 @@ func usage(w io.Writer) {
   profile archive ID
   profile unarchive ID       a profile is never changed or deleted; only its
                              name, its "made from" and its archive mark are
+
+  --format json, after the action, on every command that prints a record
+  or a list (not on power, mark, note, release, reclaim, backup, export,
+  recipe default|next, apply --confirm|--retry|--rollback|--close): one
+  JSON document on stdout, in two-space indent, with the daemon's own
+  field names; an object for one record, an array for a list ([] when
+  empty); text stays the default. A failed command prints no document,
+  only its error on stderr. The shapes: recipe show is the recipe with a
+  "versions" array; recipe add|set and batch finish carry the daemon's
+  "warnings" or "cleared"; machine read is {"read", "changed"} and
+  machine show {"read", "stale", "stale_label", "last_refusal"};
+  profile list and machine history are the arrays of profiles and reads;
+  apply --dry-run is the plan and apply --status the apply (null if none).
+  In apply, --json FILE is the plan's input, --format json the output.
+  Every record has an "id": ID=$(medewictl batch open 3 --format json | jq .id)
 
   e.g. medewictl apply --out ~/backups --set 'PID 1/Eco=79'
        medewictl apply --dry-run --set 'PID 1/Eco=79'

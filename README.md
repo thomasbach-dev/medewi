@@ -288,7 +288,15 @@ medewictl export --output export.json                       # everything as one 
 medewictl export --coffee 1                                 # one coffee with all its batches
 medewictl export --batch 1 --curve                          # one batch, with every shot's curve
 medewictl export --recipe 1 --since=-7d                     # one recipe, the shots of the last week
+medewictl batch open 1 --format json | jq .id               # --format json: one JSON document, for scripts
+medewictl recipe show 1 --format json | jq '.versions[0].profile_id'
 ```
+
+`--format json` is on every command that prints a record or a list: one
+JSON document on stdout with the daemon's field names, an array for a
+list. On `apply` it goes with `--dry-run` (the plan) and `--status`; there
+`--json FILE` stays the plan's input. See
+[docs/cli-conventions.md](docs/cli-conventions.md).
 
 The inventory and the recipes are records: medewi stores them and shows the
 doses left per batch, but does not load a recipe onto the machine

@@ -38,6 +38,7 @@ type applyOpts struct {
 	close  bool
 	status bool
 	yes    bool
+	asJSON bool // --format json: print the plan or the status as one JSON document
 }
 
 // applyMain parses and runs apply.
@@ -57,7 +58,7 @@ func applyMain(cfg *config, args []string, e env) int {
 	case o.close:
 		return c.closeOpen()
 	case o.status:
-		return c.status(o.outDir)
+		return c.status(o.outDir, o.asJSON)
 	case o.action == "confirm":
 		return c.confirm(o.id, o.yes)
 	default:
@@ -76,9 +77,10 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 	fs.SetOutput(e.stderr)
 	cfg.register(fs)
 	var sets []string
-	var jsonFile, confirmID, retryID, rollbackID string
+	var jsonFile, confirmID, retryID, rollbackID, format string
 	fs.StringArrayVar(&sets, "set", nil, "change the setting PATH to VALUE ('PATH=VALUE', split at the first =); repeatable; PATH as levabak show prints it (see medewictl --help)")
-	fs.StringVar(&jsonFile, "json", "", "send FILE (- for stdin) as the plan: one flat JSON object of strings, {\"PATH\": \"VALUE\"}; a key given twice: the last one wins")
+	fs.StringVar(&jsonFile, "json", "", "INPUT: send FILE (- for stdin) as the plan: one flat JSON object of strings, {\"PATH\": \"VALUE\"}; a key given twice: the last one wins")
+	fs.StringVar(&format, "format", "text", "OUTPUT: text, or json, the plan (with --dry-run) or the status as one JSON document; not the --json input")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "make the plan, show it, save the backup, and stop")
 	fs.StringVar(&o.outDir, "out", "", "directory for the pre-apply backup: the plan's dumps, the settings from before the apply (env "+envBackupDir+")")
 	fs.StringVar(&confirmID, "confirm", "", "confirm the plan ID")
@@ -119,6 +121,13 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 			}
 			o.action, o.id = f.name, f.id
 		}
+	}
+	if !formatOK(format) {
+		return usageErr("--format: want text or json, got %q", format)
+	}
+	o.asJSON = format == "json"
+	if o.asJSON && !o.status && (!o.plan || !o.dryRun) {
+		return usageErr("--format json goes with --dry-run (the plan) or --status; the other forms ask or restore, and print text")
 	}
 	if o.yes && o.action == "" {
 		return usageErr("--yes needs --confirm ID, --retry ID or --rollback ID: a yes covers a plan that was shown")
@@ -246,6 +255,10 @@ func (c *applyClient) plan(o applyOpts) int {
 	backupLine, oldImage, code := c.saveBackup(p.ID, p.Firmware, o.outDir, "the settings as they are now")
 	if code != 0 {
 		return code
+	}
+	if o.asJSON { // the record on stdout; the note on the backup is for the person
+		_, _ = io.WriteString(c.e.stderr, backupLine)
+		return emitJSON(c.e, p)
 	}
 	sum := planText(p, c.e.now()) + backupLine + costText(p)
 	if o.dryRun {
@@ -596,10 +609,23 @@ func (c *applyClient) closeOpen() int {
 }
 
 // status prints the current or last apply; with dir it saves its dumps.
-func (c *applyClient) status(dir string) int {
+func (c *applyClient) status(dir string, asJSON bool) int {
 	a, err := c.getApply()
 	if err != nil {
 		return c.fail("%v", err)
+	}
+	if asJSON {
+		if a == nil { // none: the document is null
+			return emitJSON(c.e, nil)
+		}
+		if dir != "" {
+			line, _, code := c.saveBackup(a.ID, a.Firmware, dir, "the settings from before the apply")
+			if code != 0 {
+				return code
+			}
+			_, _ = io.WriteString(c.e.stderr, line)
+		}
+		return emitJSON(c.e, a)
 	}
 	if a == nil {
 		c.out("no apply\n")

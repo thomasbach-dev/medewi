@@ -194,6 +194,7 @@ func timeOpt(flag, s string, now time.Time) (string, error) {
 
 func brewsList(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "brews", "", "brews [--since T] [--until T] [--limit N]")
+	c.formatFlag()
 	since := c.fs.StringP("since", "s", "", "only brews from this time on (inclusive)")
 	until := c.fs.StringP("until", "u", "", "only brews that started before this time (exclusive)")
 	limit := c.fs.Int("limit", 20, "the most brews to list")
@@ -220,6 +221,9 @@ func brewsList(cfg *config, args []string, e env) int {
 	var bs []brewRec
 	if code := c.listAll("/api/brews"+q, &bs); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(orEmpty(bs))
 	}
 	if len(bs) == 0 {
 		_, _ = fmt.Fprintln(e.stdout, "no brews")
@@ -249,6 +253,7 @@ func (c *recordCmd) findBrew(id int64) (*brewRec, int) {
 
 func brewShow(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "brew", "show", "brew show ID")
+	c.formatFlag()
 	if code, done := c.parse(args, 1); done {
 		return code
 	}
@@ -262,6 +267,9 @@ func brewShow(cfg *config, args []string, e env) int {
 	b, code := c.findBrew(id)
 	if b == nil {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(b)
 	}
 	_, _ = fmt.Fprint(e.stdout, b.lines(e.now()))
 	if dl := b.doseLine(); dl != "" {
@@ -278,12 +286,16 @@ func (c *recordCmd) printBrew(method, path string, body any) int {
 	if code := apiCall(c.e, c.client, method, c.base+path, body, &b); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(b)
+	}
 	_, _ = fmt.Fprint(c.e.stdout, b.lines(c.e.now()))
 	return 0
 }
 
 func brewMove(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "brew", "move", "brew move ID (--to RECIPE | --suggested | --none)")
+	c.formatFlag()
 	to := c.fs.Int64("to", 0, "the recipe to link the brew to")
 	suggested := c.fs.Bool("suggested", false, "link the brew to its suggestion")
 	none := c.fs.Bool("none", false, "unlink the brew")
@@ -340,6 +352,7 @@ type weightsBody struct {
 
 func brewWeigh(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "brew", "weigh", "brew weigh ID [--in G|none] [--out G|none]")
+	c.formatFlag()
 	in := c.fs.String("in", "", "grams of coffee in, or none")
 	out := c.fs.String("out", "", "grams in the cup, or none")
 	if code, done := c.parse(args, 1); done {
@@ -383,6 +396,7 @@ func brewWeigh(cfg *config, args []string, e env) int {
 
 func brewDropSuggestion(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "brew", "drop-suggestion", "brew drop-suggestion ID")
+	c.formatFlag()
 	if code, done := c.parse(args, 1); done {
 		return code
 	}

@@ -133,6 +133,7 @@ func recipeList(cfg *config, args []string, e env) int {
 		args = args[1:]
 	}
 	c := newAction(cfg, e, "recipe", "list", "recipe [list] [--all]")
+	c.formatFlag()
 	all := c.fs.Bool("all", false, "include recipes of finished batches")
 	if code, done := c.parse(args, 0); done {
 		return code
@@ -147,6 +148,9 @@ func recipeList(cfg *config, args []string, e env) int {
 	var rs []recipeRec
 	if code := c.listAll(path, &rs); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(orEmpty(rs))
 	}
 	if len(rs) == 0 {
 		_, _ = fmt.Fprintln(e.stdout, "no recipes")
@@ -196,6 +200,7 @@ func (c *recordCmd) sayNoDefault() {
 
 func recipeShow(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "recipe", "show", "recipe show ID")
+	c.formatFlag()
 	if code, done := c.parse(args, 1); done {
 		return code
 	}
@@ -209,6 +214,9 @@ func recipeShow(cfg *config, args []string, e env) int {
 	var d apijson.RecipeDetail
 	if code := c.listAll(fmt.Sprintf("/api/recipes/%d", id), &d); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(d)
 	}
 	_, _ = fmt.Fprint(e.stdout, recipeRec(d.Recipe).lines())
 	sort.Slice(d.Versions, func(i, j int) bool { return d.Versions[i].Seq > d.Versions[j].Seq })
@@ -233,6 +241,7 @@ func mlArg(s string, allowNone bool) (*float64, error) {
 func recipeAdd(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "recipe", "add",
 		"recipe add --batch ID --drink ID --temp C --grind TEXT --out G --profile ID [--dose NAME] [--dose-ml ML] [--note TEXT]")
+	c.formatFlag()
 	batch := c.fs.Int64("batch", 0, "the batch (one portioning of a coffee)")
 	drink := c.fs.Int64("drink", 0, "the drink")
 	temp := c.fs.Float64("temp", 0, "brew temperature in °C")
@@ -271,17 +280,21 @@ func recipeAdd(cfg *config, args []string, e env) int {
 	if code := apiCall(e, c.client, http.MethodPost, c.base+"/api/recipes", body, &r); code != 0 {
 		return code
 	}
+	printWarnings(e, r.Warnings)
+	if c.asJSON() {
+		return c.emit(r)
+	}
 	_, _ = fmt.Fprint(e.stdout, r.lines())
 	if !r.Default {
 		c.sayNoDefault()
 	}
-	printWarnings(e, r.Warnings)
 	return 0
 }
 
 func recipeSet(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "recipe", "set",
 		"recipe set ID [--temp C] [--grind TEXT] [--out G] [--dose NAME] [--dose-ml ML|none] [--profile ID] [--note TEXT]")
+	c.formatFlag()
 	temp := c.fs.Float64("temp", 0, "brew temperature in °C")
 	grind := c.fs.String("grind", "", "grinder setting")
 	out := c.fs.Float64("out", 0, "grams in the cup")
@@ -345,8 +358,11 @@ func recipeSet(cfg *config, args []string, e env) int {
 	if code := apiCall(e, c.client, http.MethodPost, fmt.Sprintf("%s/api/recipes/%d/versions", c.base, id), body, &nv); code != 0 {
 		return code
 	}
-	_, _ = fmt.Fprintln(e.stdout, nv.line())
 	printWarnings(e, nv.Warnings)
+	if c.asJSON() {
+		return c.emit(nv)
+	}
+	_, _ = fmt.Fprintln(e.stdout, nv.line())
 	return 0
 }
 
@@ -367,6 +383,7 @@ func recipeNext(cfg *config, args []string, e env) int { return recipeChoice(cfg
 // recipeDescribe sets the recipe's description; an empty text clears it.
 func recipeDescribe(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "recipe", "describe", "recipe describe ID TEXT")
+	c.formatFlag()
 	if code, done := c.parse(args, 2); done {
 		return code
 	}
@@ -383,6 +400,9 @@ func recipeDescribe(cfg *config, args []string, e env) int {
 	var r recipeRec
 	if code := apiCall(e, c.client, http.MethodPut, fmt.Sprintf("%s/api/recipes/%d", c.base, id), body, &r); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(r)
 	}
 	text := r.Description
 	if text == "" {

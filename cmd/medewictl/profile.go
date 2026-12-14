@@ -137,6 +137,7 @@ func profileList(cfg *config, args []string, e env) int {
 		args = args[1:]
 	}
 	c := newAction(cfg, e, "profile", "list", "profile [list] [--all]")
+	c.formatFlag()
 	all := c.fs.Bool("all", false, "include archived profiles")
 	if code, done := c.parse(args, 0); done {
 		return code
@@ -154,6 +155,9 @@ func profileList(cfg *config, args []string, e env) int {
 	if code := c.listAll(path, &out); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(orEmpty(out.Profiles))
+	}
 	lines := make([]string, len(out.Profiles))
 	for i, p := range out.Profiles {
 		lines[i] = p.line()
@@ -163,6 +167,7 @@ func profileList(cfg *config, args []string, e env) int {
 
 func profileShow(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "profile", "show", "profile show ID")
+	c.formatFlag()
 	if code, done := c.parse(args, 1); done {
 		return code
 	}
@@ -177,12 +182,16 @@ func profileShow(cfg *config, args []string, e env) int {
 	if code := c.listAll(fmt.Sprintf("/api/profiles/%d", id), &p); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(p)
+	}
 	_, _ = fmt.Fprint(e.stdout, p.detail())
 	return 0
 }
 
 func profileSet(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "profile", "set", "profile set ID [--name TEXT] [--made-from ID|none]")
+	c.formatFlag()
 	name := c.fs.String("name", "", "the library name")
 	madeFrom := c.fs.String("made-from", "", "the profile this one was made from, or none")
 	if code, done := c.parse(args, 1); done {
@@ -221,12 +230,16 @@ func profileSet(cfg *config, args []string, e env) int {
 	if code := apiCall(e, c.client, http.MethodPut, fmt.Sprintf("%s/api/profiles/%d", c.base, id), body, &p); code != 0 {
 		return code
 	}
+	if c.asJSON() {
+		return c.emit(p)
+	}
 	_, _ = fmt.Fprintln(e.stdout, p.line())
 	return 0
 }
 
 func profileArchive(cfg *config, args []string, e env, action string) int {
 	c := newAction(cfg, e, "profile", action, "profile "+action+" ID")
+	c.formatFlag()
 	if code, done := c.parse(args, 1); done {
 		return code
 	}
@@ -240,6 +253,9 @@ func profileArchive(cfg *config, args []string, e env, action string) int {
 	var p profileRec
 	if code := apiCall(e, c.client, http.MethodPost, fmt.Sprintf("%s/api/profiles/%d/%s", c.base, id, action), nil, &p); code != 0 {
 		return code
+	}
+	if c.asJSON() {
+		return c.emit(p)
 	}
 	_, _ = fmt.Fprintln(e.stdout, p.line())
 	return 0
