@@ -174,7 +174,7 @@ func (d *Daemon) confirm(ctx context.Context, conn *leva.Conn, id string) error 
 	if c := restore.CompareLayout(p.old, newest, l, true); !c.Identical && !c.OnlyCounters {
 		return ErrPlanStale
 	}
-	img, _, err := edit(l, backup.ParseMCu(p.mcu), newest, p.sets)
+	img, _, err := edit(l, backup.ParseMCu(p.mcu), newest, p.sets, p.AllowOutOfRange)
 	if err != nil {
 		return notStartedErr(err)
 	}
@@ -192,13 +192,14 @@ func (d *Daemon) confirm(ctx context.Context, conn *leva.Conn, id string) error 
 	}
 	e := &applyEntry{
 		Apply: Apply{
-			ID:       p.ID,
-			State:    ApplyRunning,
-			Action:   "apply",
-			Firmware: p.Firmware,
-			Changes:  slices.Clone(p.Changes),
-			Power:    st.Power,
-			Blind:    p.Blind,
+			ID:              p.ID,
+			State:           ApplyRunning,
+			Action:          "apply",
+			Firmware:        p.Firmware,
+			Changes:         slices.Clone(p.Changes),
+			AllowOutOfRange: p.AllowOutOfRange,
+			Power:           st.Power,
+			Blind:           p.Blind,
 		},
 		sets: p.sets,
 		mcu:  p.mcu,

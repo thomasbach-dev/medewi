@@ -17,8 +17,9 @@ var errNoApply = errors.New("no apply")
 func toApplyJSON(a Apply) apijson.Apply {
 	out := apijson.Apply{
 		ID: a.ID, State: string(a.State), Action: a.Action, Firmware: a.Firmware,
-		Changes: make([]apijson.Change, len(a.Changes)),
-		Power:   string(a.Power), Blind: a.Blind,
+		Changes:         make([]apijson.Change, len(a.Changes)),
+		AllowOutOfRange: a.AllowOutOfRange,
+		Power:           string(a.Power), Blind: a.Blind,
 		Steps:  make([]apijson.Step, len(a.Steps)),
 		Result: a.Result, Message: a.Message,
 		Findings:  append([]string{}, a.Findings...),
@@ -70,7 +71,8 @@ func applyError(err error) error {
 // The body is decoded by encoding/json into a map, so a key that appears
 // twice is not an error: the last one wins. A value that is not a string
 // is refused with 400. The pairs go to PlanApply sorted by path; the
-// plan's changes come back in the order of the machine's menu.
+// plan's changes come back in the order of the machine's menu. The query
+// allow_out_of_range=1 takes values outside their range.
 func (a *api) applyPlan(w http.ResponseWriter, r *http.Request) (any, error) {
 	var body map[string]string
 	if err := decodeJSONMax(w, r, &body, maxPlanBytes); err != nil {
@@ -80,7 +82,7 @@ func (a *api) applyPlan(w http.ResponseWriter, r *http.Request) (any, error) {
 	for _, path := range slices.Sorted(maps.Keys(body)) {
 		sets = append(sets, ApplySet{Path: path, Value: body[path]})
 	}
-	p, err := a.d.PlanApply(r.Context(), sets)
+	p, err := a.d.PlanApply(r.Context(), sets, r.URL.Query().Get("allow_out_of_range") == "1")
 	if err != nil {
 		return nil, applyError(err)
 	}

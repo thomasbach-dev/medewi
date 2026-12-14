@@ -41,6 +41,9 @@ type ApplyChange struct {
 	// Word: the MCu shows the setting as a word (Old), and New is the
 	// number stored for it; the word for New is not known.
 	Word bool
+	// OutOfRange: New lies outside the range the menu offers; this is
+	// that range with its source. Only in a plan with AllowOutOfRange.
+	OutOfRange string
 }
 
 // ApplyStep is one step of a running apply, for people.
@@ -56,10 +59,13 @@ type Apply struct {
 	Action   string // "apply", "retry", "rollback"; "" for a plan
 	Firmware string
 	Changes  []ApplyChange
-	Power    PowerState // when the plan was made; a record: at the confirm, retry or rollback
-	Blind    bool       // no LCD frame younger than 30 s
-	Expires  time.Time  // planned only
-	Steps    []ApplyStep
+	// AllowOutOfRange: the plan was made with the override; its changes
+	// may lie outside their range (ApplyChange.OutOfRange).
+	AllowOutOfRange bool
+	Power           PowerState // when the plan was made; a record: at the confirm, retry or rollback
+	Blind           bool       // no LCD frame younger than 30 s
+	Expires         time.Time  // planned only
+	Steps           []ApplyStep
 	// Result is "" while planned or running, and for open the reason.
 	// Closed: one of the Result* constants.
 	Result   string
@@ -137,9 +143,10 @@ func (d *Daemon) livePlan() *applyEntry {
 // refusals of refuseApply, a running or open apply (ErrApplyRunning,
 // ErrApplyOpen) and a firmware without a layout (ErrNoLayout). Then it
 // takes MCu and MCm and refuses a damaged backup or a set that
-// backup.Layout.Set refuses (ErrApplyInvalid). A refused plan leaves an
-// earlier one as it was.
-func (d *Daemon) PlanApply(ctx context.Context, sets []ApplySet) (Apply, error) {
+// backup.Layout.Set refuses (ErrApplyInvalid), a value outside its range
+// too unless allowOutOfRange. A refused plan leaves an earlier one as it
+// was.
+func (d *Daemon) PlanApply(ctx context.Context, sets []ApplySet, allowOutOfRange bool) (Apply, error) {
 	seen := make(map[string]bool, len(sets))
 	for _, s := range sets {
 		if seen[s.Path] {
@@ -154,7 +161,7 @@ func (d *Daemon) PlanApply(ctx context.Context, sets []ApplySet) (Apply, error) 
 	// Kept on the worker, so plans are kept in the order they were made.
 	// A caller that gave up gets no plan, and the earlier one stays.
 	err := d.do(ctx, func(ctx context.Context, conn *leva.Conn) {
-		p, rerr = d.plan(ctx, conn, slices.Clone(sets))
+		p, rerr = d.plan(ctx, conn, slices.Clone(sets), allowOutOfRange)
 		if rerr == nil && ctx.Err() != nil {
 			rerr = ctx.Err()
 		}
@@ -176,7 +183,7 @@ func (d *Daemon) PlanApply(ctx context.Context, sets []ApplySet) (Apply, error) 
 
 // plan runs on the worker: the refusals, the backup, the edit. An open
 // apply is refused first, whatever the connection.
-func (d *Daemon) plan(ctx context.Context, conn *leva.Conn, sets []ApplySet) (*applyEntry, error) {
+func (d *Daemon) plan(ctx context.Context, conn *leva.Conn, sets []ApplySet, allowOutOfRange bool) (*applyEntry, error) {
 	d.ap.mu.Lock()
 	rec := d.ap.rec
 	var state ApplyState
@@ -202,20 +209,21 @@ func (d *Daemon) plan(ctx context.Context, conn *leva.Conn, sets []ApplySet) (*a
 	if err != nil {
 		return nil, err
 	}
-	img, changes, err := edit(l, b.MCu, b.MCm.Image, sets)
+	img, changes, err := edit(l, b.MCu, b.MCm.Image, sets, allowOutOfRange)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrApplyInvalid, err)
 	}
 	now := d.tn.now()
 	return &applyEntry{
 		Apply: Apply{
-			ID:       d.tn.newID(),
-			State:    ApplyPlanned,
-			Firmware: st.Firmware,
-			Changes:  changes,
-			Power:    st.Power,
-			Blind:    d.freshFrame(st) == nil,
-			Expires:  now.Add(d.tn.planTTL),
+			ID:              d.tn.newID(),
+			State:           ApplyPlanned,
+			Firmware:        st.Firmware,
+			Changes:         changes,
+			AllowOutOfRange: allowOutOfRange,
+			Power:           st.Power,
+			Blind:           d.freshFrame(st) == nil,
+			Expires:         now.Add(d.tn.planTTL),
 		},
 		sets: sets,
 		mcu:  mcu,
@@ -394,6 +402,8 @@ func problemText(p backup.Problem) string {
 }
 
 // edit applies sets to a copy of img and returns it with the change list.
+// With allowOutOfRange a value outside its range is taken and its change
+// marked (ApplyChange.OutOfRange); without, Set refuses it.
 // The changes come in the order of the MCu's menu (the paths' lines in u);
 // a path u lacks comes last, by path. Old is the MCu's value; New is the
 // edited entry formatted with the old value's unit (a typed entry's own
@@ -401,13 +411,17 @@ func problemText(p backup.Problem) string {
 // edit Layout.CheckOrder refuses (a table left in another order than the
 // firmware keeps), return that error as is: the plan words it as
 // ErrApplyInvalid, the confirm as ErrApplyNotStarted.
-func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []byte, changes []ApplyChange, err error) {
+func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet, allowOutOfRange bool) (out []byte, changes []ApplyChange, err error) {
 	out = slices.Clone(img)
 	changes = make([]ApplyChange, 0, len(sets))
 	for _, s := range sets {
-		e, err := l.Set(out, s.Path, s.Value)
+		e, outside, err := l.SetWith(out, s.Path, s.Value, allowOutOfRange)
 		if err != nil {
 			return nil, nil, err
+		}
+		var outOfRange string
+		if outside != nil {
+			outOfRange = outside.Text()
 		}
 		var old string
 		if set, ok := u.Lookup(s.Path); ok {
@@ -420,6 +434,7 @@ func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet) (out []by
 			New:        printed(e, out, old),
 			AlreadySet: bytes.Equal(img[e.Offset:end], out[e.Offset:end]),
 			Word:       !e.OwnUnit() && isWord(old),
+			OutOfRange: outOfRange,
 		})
 	}
 	if err := l.CheckOrder(img, out); err != nil {

@@ -90,7 +90,7 @@ func TestOpenRefuses(t *testing.T) {
 	if _, err := o.d.SetPower(reqCtx(t), PowerEco); !errors.Is(err, ErrApplyOpen) {
 		t.Errorf("SetPower: %v, want ErrApplyOpen", err)
 	}
-	if _, err := o.d.PlanApply(reqCtx(t), nil); !errors.Is(err, ErrApplyOpen) {
+	if _, err := o.d.PlanApply(reqCtx(t), nil, false); !errors.Is(err, ErrApplyOpen) {
 		t.Errorf("PlanApply: %v, want ErrApplyOpen", err)
 	}
 	if _, err := o.d.DumpMCu(reqCtx(t)); err != nil {
@@ -434,14 +434,14 @@ func TestCloseFindings(t *testing.T) {
 			if _, err := o.d.SetPower(reqCtx(t), PowerActive); errors.Is(err, ErrApplyOpen) {
 				t.Errorf("SetPower after the close: %v", err)
 			}
-			if _, err := o.d.PlanApply(reqCtx(t), nil); errors.Is(err, ErrApplyOpen) {
+			if _, err := o.d.PlanApply(reqCtx(t), nil, false); errors.Is(err, ErrApplyOpen) {
 				t.Errorf("PlanApply after the close: %v", err)
 			}
 			if o.d.Status().Connected {
 				if _, err := o.d.SetPower(reqCtx(t), PowerActive); err != nil {
 					t.Errorf("SetPower after the close: %v", err)
 				}
-				if _, err := o.d.PlanApply(reqCtx(t), nil); err != nil {
+				if _, err := o.d.PlanApply(reqCtx(t), nil, false); err != nil {
 					t.Errorf("PlanApply after the close: %v", err)
 				}
 			}
@@ -720,7 +720,7 @@ func TestStartRunningRefuses(t *testing.T) {
 	gate := make(chan struct{})
 	e := startWith(t, s, st, nil, gate)
 	waitFor(t, "the record", func() bool { _, ok := e.d.Apply(); return ok })
-	if _, err := e.d.PlanApply(reqCtx(t), nil); !errors.Is(err, ErrApplyRunning) {
+	if _, err := e.d.PlanApply(reqCtx(t), nil, false); !errors.Is(err, ErrApplyRunning) {
 		t.Errorf("PlanApply: %v, want ErrApplyRunning", err)
 	}
 	if _, err := e.d.Release(reqCtx(t), time.Now().Add(time.Hour)); !errors.Is(err, ErrApplyRunning) {
@@ -785,7 +785,7 @@ func TestStartOpen(t *testing.T) {
 	if v := val(t, reg, "medewi_apply_open"); v != 1 {
 		t.Errorf("medewi_apply_open = %v, want 1", v)
 	}
-	if _, err := e.d.PlanApply(reqCtx(t), nil); !errors.Is(err, ErrApplyOpen) {
+	if _, err := e.d.PlanApply(reqCtx(t), nil, false); !errors.Is(err, ErrApplyOpen) {
 		t.Errorf("PlanApply: %v, want ErrApplyOpen", err)
 	}
 	if _, m := dumpsSent(s); m != 0 {
@@ -911,7 +911,7 @@ func TestRetryNotSent(t *testing.T) {
 	if _, err := e.d.SetPower(reqCtx(t), PowerEco); !errors.Is(err, ErrApplyOpen) {
 		t.Errorf("SetPower: %v, want ErrApplyOpen", err)
 	}
-	if _, err := e.d.PlanApply(reqCtx(t), nil); !errors.Is(err, ErrApplyOpen) {
+	if _, err := e.d.PlanApply(reqCtx(t), nil, false); !errors.Is(err, ErrApplyOpen) {
 		t.Errorf("PlanApply: %v, want ErrApplyOpen", err)
 	}
 	if n := dials.Load(); n != 3 {
@@ -993,7 +993,7 @@ func TestRollbackNoBanner(t *testing.T) {
 func TestChangesRoundTrip(t *testing.T) {
 	t.Parallel()
 	f := applyFixture(t)
-	_, changes, err := edit(applyLayout, backup.ParseMCu(f.MCu), f.Image, []ApplySet{{Path: "Alpha/Temp", Value: "92"}})
+	_, changes, err := edit(applyLayout, backup.ParseMCu(f.MCu), f.Image, []ApplySet{{Path: "Alpha/Temp", Value: "92"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,11 +26,13 @@ type planWire struct {
 		Old        string `json:"old"`
 		New        string `json:"new"`
 		AlreadySet bool   `json:"already_set"`
+		OutOfRange string `json:"out_of_range"`
 	} `json:"changes"`
-	Power   string     `json:"power"`
-	Blind   bool       `json:"blind"`
-	Expires *time.Time `json:"expires"`
-	Steps   []struct {
+	AllowOutOfRange bool       `json:"allow_out_of_range"`
+	Power           string     `json:"power"`
+	Blind           bool       `json:"blind"`
+	Expires         *time.Time `json:"expires"`
+	Steps           []struct {
 		At   time.Time `json:"at"`
 		Text string    `json:"text"`
 	} `json:"steps"`
@@ -466,7 +468,7 @@ func TestEditOrder(t *testing.T) {
 		{Path: "Alpha/Temp", Value: "90"},
 		{Path: "Alpha/Gain", Value: "20"},
 		{Path: "Alpha/Level", Value: "5"},
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +485,7 @@ func TestEditOrder(t *testing.T) {
 		{Path: "Alpha/Temp", Value: "90"},
 		{Path: "Alpha/Gain", Value: "20"},
 		{Path: "Alpha/Level", Value: "5"},
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -67,7 +67,9 @@ func usage(w io.Writer) {
                              saves a backup (--out, default
                              $MEDEWICTL_BACKUP_DIR), asks on the terminal;
                              FILE (- for stdin) is one JSON object of strings,
-                             {"PATH": "VALUE"}; a key given twice: the last wins
+                             {"PATH": "VALUE"}; a key given twice: the last wins;
+                             --allow-out-of-range takes a value outside the
+                             range the menu offers, marked in the plan
   apply --confirm ID [--yes] confirm a plan (--yes: the barista said yes to it);
                              prints the plan first, then asks or (--yes) goes on
   apply --retry ID [--yes]   open apply: send the new settings again
@@ -174,6 +176,12 @@ func usage(w io.Writer) {
   The warm-up flushes and the Ramp & Soak points stay as the menu keeps
   them: active ones first, sorted by time; a plan that breaks that order
   is refused (set Duration 0 to switch a flush off).
+  A value outside the range the menu offers is refused, where the layout
+  knows one (levabak layout, column range). With --allow-out-of-range
+  the plan takes it, marks its line OUT OF RANGE and warns: how the
+  firmware treats it is not known. It lifts the range check only, and
+  only for the plan it is given with; a retry or rollback sends the
+  stored image as it is.
 
 Defaults come from $MEDEWID_URL (e.g. https://brewhost:8443),
 $MEDEWICTL_CERT, $MEDEWICTL_KEY and $MEDEWICTL_CA; unset cert,

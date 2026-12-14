@@ -31,6 +31,7 @@ type tChange struct {
 	New        string `json:"new"`
 	AlreadySet bool   `json:"already_set"`
 	Word       bool   `json:"word"`
+	OutOfRange string `json:"out_of_range"`
 }
 
 type tApply struct {
@@ -39,6 +40,7 @@ type tApply struct {
 	Action    string     `json:"action"`
 	Firmware  string     `json:"firmware"`
 	Changes   []tChange  `json:"changes"`
+	Allow     bool       `json:"allow_out_of_range"`
 	Power     string     `json:"power"`
 	Blind     bool       `json:"blind"`
 	Expires   *time.Time `json:"expires"`
@@ -100,6 +102,7 @@ type fakeAPI struct {
 	mu       sync.Mutex
 	calls    []string
 	planBody []byte
+	planQ    string // the plan's query
 	plan     tApply
 	planCode int    // 0: 200
 	confirm  int    // 0: 202
@@ -123,6 +126,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.t.Errorf("plan content type %q", r.Header.Get("Content-Type"))
 		}
 		f.planBody, _ = io.ReadAll(r.Body)
+		f.planQ = r.URL.RawQuery
 		if f.planCode != 0 {
 			writeJ(f.planCode, map[string]any{"ok": false, "error": "Alpha/Gain: unknown path"})
 			return

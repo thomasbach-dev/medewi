@@ -300,6 +300,7 @@ var applyLayout = backup.Layout{
 	State: backup.Block{From: 0x100, To: 0x120, Size: 4, Entries: []backup.Entry{
 		{Offset: 0, Type: "u16", Scale: 1, Name: "counter", Confidence: "likely"},
 	}},
+	Ranges: map[string]backup.Range{"Alpha/Level": {Min: 1, Max: 9, Source: "menu, 2026-12-07"}},
 }
 
 // applyStateBase is where the fixture's image holds the state block.

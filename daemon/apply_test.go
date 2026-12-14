@@ -39,7 +39,7 @@ func TestPlan(t *testing.T) {
 	showFrame(d, [4]string{"Ready", "", "", ""}, clk.Now())
 	u0, m0 := dumpsSent(s)
 
-	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Gain", Value: "30"}})
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Gain", Value: "30"}}, false)
 	if err != nil {
 		t.Fatalf("PlanApply: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestPlanNoSets(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	d, _ := applyDaemon(t, s)
-	a, err := d.PlanApply(reqCtx(t), nil)
+	a, err := d.PlanApply(reqCtx(t), nil, false)
 	if err != nil {
 		t.Fatalf("PlanApply: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestPlanAlreadySet(t *testing.T) {
 	a, err := d.PlanApply(reqCtx(t), []ApplySet{
 		{Path: "Alpha/Level", Value: "3"},
 		{Path: "Alpha/Gain", Value: "12.5"},
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("PlanApply: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestPlanUnsetUnit(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	d, _ := applyDaemon(t, s)
-	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Temp", Value: "92"}})
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Temp", Value: "92"}}, false)
 	if err != nil {
 		t.Fatalf("PlanApply: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestPlanDumpRetry(t *testing.T) {
 	n.Store(1)
 	s := applySim(t, sim.Config{MCuLines: damagedMCu(&n, applyMCuLines)})
 	d, _ := applyDaemon(t, s)
-	if _, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}); err != nil {
+	if _, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}, false); err != nil {
 		t.Fatalf("PlanApply: %v", err)
 	}
 	if u, m := dumpsSent(s); u != 2 || m != 1 {
@@ -330,7 +330,7 @@ func TestPlanRefusals(t *testing.T) {
 			if sets == nil {
 				sets = []ApplySet{{Path: "Alpha/Level", Value: "4"}}
 			}
-			a, err := d.PlanApply(reqCtx(t), sets)
+			a, err := d.PlanApply(reqCtx(t), sets, false)
 			switch {
 			case tc.wantErr == nil:
 				if err != nil || a.State != ApplyPlanned || a.Blind != tc.blind {
@@ -354,11 +354,11 @@ func TestPlanReplaces(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	d, _ := applyDaemon(t, s)
-	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}})
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "5"}})
+	b, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "5"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestPlanExpires(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	d, clk := applyDaemon(t, s)
-	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}})
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestPlanColdMode(t *testing.T) {
 	s := applySim(t, sim.Config{Stream: stream(coldLines(20)...)})
 	d, _ := applyDaemon(t, s)
 	waitFor(t, "cold", func() bool { return d.Status().Power == PowerCold })
-	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}})
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}, false)
 	if err != nil {
 		t.Fatalf("PlanApply: %v", err)
 	}
@@ -415,7 +415,7 @@ func TestStatusShowsPlanNot(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	d, _ := applyDaemon(t, s)
-	if _, err := d.PlanApply(reqCtx(t), nil); err != nil {
+	if _, err := d.PlanApply(reqCtx(t), nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if st := d.Status(); st.Apply != nil {
@@ -504,7 +504,7 @@ func TestPlanDumpRetryWaitsForQuiet(t *testing.T) {
 				waitFor(t, "the rest of the cut dump", func() bool { return s.CutPending() == 0 })
 			}}
 			d, _ := applyDaemon(t, s, q.tune)
-			if _, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}); err != nil {
+			if _, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}, false); err != nil {
 				t.Fatalf("PlanApply: %v", err)
 			}
 			if n := s.IntoCut(); n != 0 {
@@ -564,7 +564,7 @@ func TestEdit(t *testing.T) {
 	out, changes, err := edit(f.Layout, u, f.Image, []ApplySet{
 		{Path: "Alpha/Level", Value: "9"},
 		{Path: "Alpha/Gain", Value: "12.5"},
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -603,7 +603,7 @@ func TestEditWord(t *testing.T) {
 		{Path: "Alpha/Mode", Value: "2"},
 		{Path: "Alpha/Level", Value: "9"},
 		{Path: "Alpha/Temp", Value: "92"},
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +615,7 @@ func TestEditWord(t *testing.T) {
 	if !slices.Equal(changes, want) {
 		t.Errorf("changes %+v, want %+v", changes, want)
 	}
-	_, changes, err = edit(f.Layout, u, f.Image, []ApplySet{{Path: "Alpha/Mode", Value: strconv.Itoa(int(mode))}})
+	_, changes, err = edit(f.Layout, u, f.Image, []ApplySet{{Path: "Alpha/Mode", Value: strconv.Itoa(int(mode))}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,7 +671,7 @@ func TestEditTyped(t *testing.T) {
 		{Path: "Beta/2/Time", Value: "02m:00s"},
 		{Path: "Beta/2/Duration", Value: "2.5s"},
 		{Path: "Beta/Target", Value: "105.0°"},
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -696,14 +696,14 @@ func TestEditTableOrder(t *testing.T) {
 		{{Path: "Beta/2/Time", Value: "00m:30s"}, {Path: "Beta/2/Duration", Value: "1s"}}, // earlier than record 1
 		{{Path: "Beta/1/Duration", Value: "0"}, {Path: "Beta/2/Time", Value: "2:00"}, {Path: "Beta/2/Duration", Value: "1s"}},
 	} {
-		if _, _, err := edit(typedLayout, u, typedImage(), sets); err == nil || !strings.Contains(err.Error(), "Beta record 2") {
+		if _, _, err := edit(typedLayout, u, typedImage(), sets, false); err == nil || !strings.Contains(err.Error(), "Beta record 2") {
 			t.Errorf("%+v: %v, want an error naming Beta record 2", sets, err)
 		}
 	}
 	// Later is fine.
 	if _, _, err := edit(typedLayout, u, typedImage(), []ApplySet{
 		{Path: "Beta/2/Time", Value: "2:00"}, {Path: "Beta/2/Duration", Value: "1s"},
-	}); err != nil {
+	}, false); err != nil {
 		t.Errorf("a later record: %v", err)
 	}
 }
@@ -734,11 +734,11 @@ func TestPlanRefusedKeepsEarlier(t *testing.T) {
 	t.Parallel()
 	s := applySim(t, sim.Config{})
 	d, _ := applyDaemon(t, s)
-	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}})
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Nope", Value: "1"}}); !errors.Is(err, ErrApplyInvalid) {
+	if _, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Nope", Value: "1"}}, false); !errors.Is(err, ErrApplyInvalid) {
 		t.Fatalf("error %v, want ErrApplyInvalid", err)
 	}
 	if got, ok := d.Apply(); !ok || got.ID != a.ID || got.State != ApplyPlanned {
@@ -762,14 +762,14 @@ func TestPlanCallerGone(t *testing.T) {
 			return newApplyID()
 		}
 	})
-	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}})
+	a, err := d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "4"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(reqCtx(t))
 	defer cancel()
 	cancelB.Store(&cancel)
-	if _, err := d.PlanApply(ctx, []ApplySet{{Path: "Alpha/Level", Value: "5"}}); !errors.Is(err, context.Canceled) {
+	if _, err := d.PlanApply(ctx, []ApplySet{{Path: "Alpha/Level", Value: "5"}}, false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error %v, want context.Canceled", err)
 	}
 	if got, ok := d.Apply(); !ok || got.ID != a.ID {
