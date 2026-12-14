@@ -131,7 +131,7 @@ func TestHelpParagraphWidth(t *testing.T) {
 func TestHelpExtractSynopsis(t *testing.T) {
 	noEnv(t)
 	_, _, errs := runCmd(t, "extract", "--help")
-	if !strings.HasPrefix(errs, "usage: levalog extract (-s T [-u T] | -u T | --run N) ") {
+	if !strings.HasPrefix(errs, "usage: levalog extract (-s T [-u T] | -u T | --run N | --run-at TIME) ") {
 		t.Errorf("extract synopsis:\n%s", errs)
 	}
 }
