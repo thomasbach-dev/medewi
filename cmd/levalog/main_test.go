@@ -1557,8 +1557,8 @@ func TestUsageExamples(t *testing.T) {
 			}
 		}
 	}
-	if lines < 6 || lines > 14 {
-		t.Errorf("%d example command lines, want 6 to 14", lines)
+	if lines < 6 || lines > 20 { // shots has four, one per dial-in question
+		t.Errorf("%d example command lines, want 6 to 20", lines)
 	}
 }
 

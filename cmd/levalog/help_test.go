@@ -12,6 +12,7 @@ var subMarkers = map[string]string{
 	"runs":     "runs --stats KEYS",
 	"events":   "events --every SPAN",
 	"programs": "a program that began before the input",
+	"shots":    "shots sums up each shot by phase",
 	"summary":  "a sessions: block",
 	"extract":  "extract reads raw logs only",
 }

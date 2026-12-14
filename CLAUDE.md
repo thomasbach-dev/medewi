@@ -11,8 +11,9 @@ machine simulator (`sim/`, `cmd/levasim`), conformance suite
 the always-on daemon `medewid` (`daemon/`, `watch/`, `brew/`, `store/`, `rawlog/`:
 exporter, brew DB, power control, release/reclaim of the machine, the panel, raw traffic log), the client `cmd/medewictl`,
 the settings-backup reader `cmd/levabak` (`backup/`: check, show, diff; `write` makes an edited EEPROM image file),
-the log decoder `cmd/levalog` (`logview/`, `systime/`, `program/`; its `extract`
-turns a raw-log window into a fixture, its `programs` finds program runs),
+the log decoder `cmd/levalog` (`logview/`, `systime/`, `program/`, `shotphase/`; its `extract`
+turns a raw-log window into a fixture, its `programs` finds program runs,
+its `shots` sums up shots by phase),
 the restore client `bootloader/` (with `xmodem/`) and `restore/` (one
 restore session and the read-back compare), used by `cmd/levarestore`
 (sends a backup's EEPROM image to the bootloader and reads it back) and

@@ -41,6 +41,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		"fields":   fields,
 		"runs":     runsCmd,
 		"programs": programsCmd,
+		"shots":    shotsCmd,
 		"events":   events,
 		"summary":  summaryCmd,
 		"extract":  extractCmd,
