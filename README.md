@@ -178,6 +178,17 @@ In text output, `--no-header` leaves out the `# <path>`, `# notes:` and `# xml:`
 lines and the column header row (`events --every`, `fields`), so the rows can
 go straight into a script.
 
+`levalog shots` sums up each shot by phase, one row per shot: pre-infusion
+(`pi_s`, `pi_ml`, the `[NEXT]` skips), the main phase (`main_s`, flow and
+pressure at its start and end), the brew temperature and READY. The phase
+boundary comes from the profile in use in `--settings BACKUP` (the MCm dump
+the shot ran with); without it, or when the shot's profile label differs
+from the backup's, the phase columns stay empty and `notes` says why:
+
+```sh
+levalog shots -s today --settings backup.mcm.hex   # how fast the main phase ran, how much went in before it, the skips, READY
+```
+
 `levalog programs` lists the machine program runs (warm-up, autotune,
 pressure and flow test, backflush, descale, purge) with how sure each is
 (`STATUS`) and how it ended (`OUTCOME`); `--settings BACKUP` checks them

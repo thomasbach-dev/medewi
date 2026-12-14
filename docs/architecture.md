@@ -200,6 +200,10 @@ session. See the
 - `program/` — finds machine program runs (warm-up, autotune, pressure and
   flow test, backflush, descale, purge) in report samples and LCD frames;
   pure, no I/O. `logview` feeds it for `levalog programs`.
+- `shotphase/` — where a shot's pre-infusion ends: the profile's clock
+  (from the first `Pressure SP`, moved by `[NEXT]`) against the stored
+  points, `Pressure SP` deciding what the clock cannot place; pure, no
+  I/O. `logview` feeds it for `levalog shots`.
 - `logview/` — offline decoding of raw logs and captures: opens files
   (also a cut or still-written gzip), selects raw logs for a time window,
   reassembles and classifies lines (reports via the vendor XML, display
