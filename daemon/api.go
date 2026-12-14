@@ -46,6 +46,7 @@ func NewHandler(d *Daemon, metrics http.Handler) http.Handler {
 	a.machineRoutes(mux)
 	a.profileRoutes(mux)
 	a.inventoryRoutes(mux)
+	a.maintenanceRoutes(mux)
 	if metrics != nil {
 		mux.Handle("GET /metrics", metrics)
 	}
