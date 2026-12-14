@@ -55,16 +55,56 @@ hand-written format. The supported subset:
 Examples: `medewictl release --until +1h30min`,
 `levalog events --since=-10min`, `levalog events -s '2026-11-10 10:40 UTC'`.
 
+## Output format
+
+A command that prints data takes `--format`. `text` is the default: it
+is for people, and its layout may be improved. The other formats are for
+scripts and are the stable interface: field names and the shape of a
+document change only like a flag does, with a note in the commit.
+
+| Tool | What it prints | Formats |
+| --- | --- | --- |
+| `levabak`, `levalog` | row streams (events, runs, settings) | `text`, `jsonl`, `csv` |
+| `medewictl` | records of medewid's API | `text`, `json` |
+
+`medewictl --format json` prints **one JSON document** per call: an
+object for one record, an array for a list (`[]` when empty, never
+`null`). It uses the daemon's own field names; where a command combines
+several API calls, its help says what the object holds. The document is
+indented by two spaces, as `medewictl export` writes it: it reads well in
+a terminal and `jq` does not mind. A command that has nothing to print as
+a record (`power`, `mark`, `note`, `release`, `reclaim`, `backup`, the
+confirm forms of `apply`) takes no `--format`.
+
+Rules for every tool and format:
+
+- Data goes to stdout only. Notes, warnings and progress go to stderr, in
+  every format (`medewictl apply --dry-run --format json` prints the plan
+  on stdout and the backup line on stderr).
+- An unknown format is a usage error: exit 2, nothing on stdout.
+- A failed command prints no partial document: stdout stays empty and the
+  error goes to stderr as text with exit 1, in every format.
+- Field names do not change; a field may be added.
+
 ## New ids
 
 A command that creates a record (`roaster add`, `coffee add`, `drink add`,
-`batch open`, `recipe add`) prints the record on stdout, and its **first
-`#N` on the first line is the new id**. The line may start with a word
-before it (`recipe add` starts with the mark column: `open     #4  …`).
-`apply --dry-run` prints `plan ID (firmware …` as its first line; `ID` is
-the word after `plan `. Warnings go to stderr, so they never come first.
-`recipe set` makes a version, not a record with an id: it prints
-`vN …`, the number of the new version of the recipe you gave.
+`batch open`, `recipe add`) prints the record on stdout. With
+`--format json` that is the record as the daemon stores it, so a script
+reads its `id` field. `apply --dry-run --format json` prints the plan, and
+its `id` is the plan's id. `recipe set` makes a version, not a record with
+an id: its document is the new version, with `seq` its number.
+
+```sh
+ID=$(medewictl batch open 1 --format json | jq .id)
+PLAN=$(medewictl apply --dry-run --format json --set 'Eco/Eco=50' | jq -r .id)
+```
+
+Without `jq`, the text form keeps working: the **first `#N` on the first
+line is the new id** (a word may come before it: `recipe add` starts with
+the mark column, `open     #4  …`), and `apply --dry-run` prints
+`plan ID (firmware …` first. Warnings go to stderr, so they never come
+first.
 
 ```sh
 ID=$(medewictl batch open 1 | sed -n '1s/^[^#]*#\([0-9]*\).*/\1/p')
