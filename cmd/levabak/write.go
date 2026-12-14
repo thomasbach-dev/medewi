@@ -23,6 +23,7 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	sets := fs.StringArray("set", nil, "set the EEPROM entry of an MCu path: PATH=VALUE (repeatable)")
 	standardEOF := fs.Bool("standard-eof", false, "end with the Intel HEX end record instead of the firmware's")
 	force := fs.Bool("force", false, "overwrite an existing --out file")
+	allowRange := fs.Bool("allow-out-of-range", false, "take a --set value outside the range the menu offers; it is marked, with a warning")
 	if code, done := parse(fs, args, format, stderr); done {
 		return code
 	}
@@ -81,9 +82,19 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			return fail(stderr, 1, "no layout for firmware %s: --set needs one", fw)
 		}
 	}
+	outside := map[string]string{} // the offset of an entry set outside its range: the range
 	for _, e := range edits {
-		if _, err := l.Set(img, e.path, e.value); err != nil {
+		ent, out, err := l.SetWith(img, e.path, e.value, *allowRange)
+		var re *backup.RangeError
+		if errors.As(err, &re) {
+			return fail(stderr, 1, "%v; --allow-out-of-range takes it", err)
+		}
+		if err != nil {
 			return fail(stderr, 1, "%v", err)
+		}
+		if out != nil {
+			warn(stderr, "warning: %v; taken with --allow-out-of-range", out)
+			outside[hex4(ent.Offset)] = out.Text()
 		}
 	}
 	if err := l.CheckOrder(b.MCm.Image, img); err != nil {
@@ -125,6 +136,9 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	t := table{cols: []string{"section", "key", "a", "b", "note"}}
 	edited := &backup.Backup{MCm: &backup.MCm{Image: img}}
 	for _, c := range backup.Diff(&backup.Backup{MCm: b.MCm}, edited, l, true) {
+		if r, ok := outside[c.Key]; ok && c.Section == "eeprom" {
+			c.Note += "; OUT OF RANGE, the menu offers " + r
+		}
 		t.rows = append(t.rows, []string{c.Section, c.Key, c.A, c.B, c.Note})
 	}
 	if err := t.write(stdout, *format); err != nil {

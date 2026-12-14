@@ -31,6 +31,7 @@ const applyForms = "apply needs exactly one of --set PATH=VALUE (or --json FILE)
 type applyOpts struct {
 	sets   map[string]string // the plan's body (from --set or --json)
 	plan   bool              // --set or --json
+	allow  bool              // --allow-out-of-range
 	dryRun bool
 	outDir string
 	action string // "confirm", "retry", "rollback"
@@ -82,6 +83,7 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 	fs.StringVar(&jsonFile, "json", "", "INPUT: send FILE (- for stdin) as the plan: one flat JSON object of strings, {\"PATH\": \"VALUE\"}; a key given twice: the last one wins")
 	fs.StringVar(&format, "format", "text", "OUTPUT: text, or json, the plan (with --dry-run) or the status as one JSON document; not the --json input")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "make the plan, show it, save the backup, and stop")
+	fs.BoolVar(&o.allow, "allow-out-of-range", false, "take a value outside the range the menu offers; the plan marks it, with a warning")
 	fs.StringVar(&o.outDir, "out", "", "directory for the pre-apply backup: the plan's dumps, the settings from before the apply (env "+envBackupDir+")")
 	fs.StringVar(&confirmID, "confirm", "", "confirm the plan ID")
 	fs.StringVar(&retryID, "retry", "", "open apply ID: send the new image again")
@@ -134,6 +136,9 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 	}
 	if o.dryRun && !o.plan {
 		return usageErr("--dry-run goes with --set or --json only")
+	}
+	if o.allow && !o.plan {
+		return usageErr("--allow-out-of-range goes with --set or --json only: it belongs to the plan")
 	}
 	if fs.Changed("out") && !o.plan && !o.status {
 		return usageErr("--out goes with --set, --json or --status only")
@@ -237,7 +242,11 @@ func idPath(id string) string { return "/api/apply/" + url.PathEscape(id) }
 
 // plan makes a plan, saves its backup, shows it, and with a yes confirms it.
 func (c *applyClient) plan(o applyOpts) int {
-	resp, body, err := postJSON(c.client, c.base+"/api/apply/plan", o.sets)
+	u := c.base + "/api/apply/plan"
+	if o.allow {
+		u += "?allow_out_of_range=1"
+	}
+	resp, body, err := postJSON(c.client, u, o.sets)
 	if err != nil {
 		return c.fail("%v", err)
 	}
@@ -345,14 +354,20 @@ func changesText(cs []apijson.Change) string {
 	}
 	var b strings.Builder
 	changed := false
+	outside := 0
 	for _, ch := range cs {
 		pad := strings.Repeat(" ", width-len([]rune(ch.Path)))
+		mark := ""
+		if ch.OutOfRange != "" {
+			mark = "   OUT OF RANGE: the menu offers " + ch.OutOfRange
+			outside++
+		}
 		switch {
 		case ch.AlreadySet && ch.Word:
-			fmt.Fprintf(&b, "  %s%s   %s (already set: stored as %s)\n", ch.Path, pad, ch.Old, ch.New)
+			fmt.Fprintf(&b, "  %s%s   %s (already set: stored as %s)%s\n", ch.Path, pad, ch.Old, ch.New, mark)
 			continue
 		case ch.AlreadySet:
-			fmt.Fprintf(&b, "  %s%s   %s (already set)\n", ch.Path, pad, ch.New)
+			fmt.Fprintf(&b, "  %s%s   %s (already set)%s\n", ch.Path, pad, ch.New, mark)
 			continue
 		}
 		changed = true
@@ -364,10 +379,17 @@ func changesText(cs []apijson.Change) string {
 		if ch.Word {
 			note = " (the number stored; the menu shows a word for it)"
 		}
-		fmt.Fprintf(&b, "  %s%s   %s -> %s%s\n", ch.Path, pad, old, ch.New, note)
+		fmt.Fprintf(&b, "  %s%s   %s -> %s%s%s\n", ch.Path, pad, old, ch.New, note, mark)
 	}
 	if !changed {
 		b.WriteString("nothing changes; the image is written back as it is\n")
+	}
+	switch outside {
+	case 0:
+	case 1:
+		b.WriteString("warning: 1 value outside the range the menu offers (--allow-out-of-range); how the firmware treats it is not known\n")
+	default:
+		fmt.Fprintf(&b, "warning: %d values outside the range the menu offers (--allow-out-of-range); how the firmware treats them is not known\n", outside)
 	}
 	return b.String()
 }

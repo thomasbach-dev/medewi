@@ -277,19 +277,22 @@ type MachineShow struct {
 
 // Apply is an apply: its plan, its steps and its outcome.
 type Apply struct {
-	ID       string     `json:"id"`
-	State    string     `json:"state"`
-	Action   string     `json:"action"`
-	Firmware string     `json:"firmware"`
-	Changes  []Change   `json:"changes"`
-	Power    string     `json:"power"`
-	Blind    bool       `json:"blind"`
-	Expires  *time.Time `json:"expires"` // null unless planned
-	Steps    []Step     `json:"steps"`
-	Result   string     `json:"result"`
-	Message  string     `json:"message"`
-	Findings []string   `json:"findings"`
-	Advice   string     `json:"advice"`
+	ID       string   `json:"id"`
+	State    string   `json:"state"`
+	Action   string   `json:"action"`
+	Firmware string   `json:"firmware"`
+	Changes  []Change `json:"changes"`
+	// AllowOutOfRange: the plan was made with the override; a change
+	// may lie outside its range (Change.OutOfRange).
+	AllowOutOfRange bool       `json:"allow_out_of_range"`
+	Power           string     `json:"power"`
+	Blind           bool       `json:"blind"`
+	Expires         *time.Time `json:"expires"` // null unless planned
+	Steps           []Step     `json:"steps"`
+	Result          string     `json:"result"`
+	Message         string     `json:"message"`
+	Findings        []string   `json:"findings"`
+	Advice          string     `json:"advice"`
 	// FirstOpen is the first reason the apply was open; a retry or
 	// rollback keeps it. "" while it never was open.
 	FirstOpen string `json:"first_open"`
@@ -304,6 +307,9 @@ type Change struct {
 	// Word: the machine shows the setting as a word (old); new is the
 	// number stored.
 	Word bool `json:"word"`
+	// OutOfRange: new lies outside the range the menu offers; this is
+	// the range with its source, "" when inside or unknown.
+	OutOfRange string `json:"out_of_range"`
 }
 
 // Step is one step of an apply, as it happened.

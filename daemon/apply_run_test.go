@@ -40,7 +40,7 @@ func startApply(t *testing.T, s *sim.Server, cfgFn func(*Config), tune ...func(*
 // planApply makes a plan and fails the test on an error.
 func planApply(t *testing.T, d *Daemon, sets ...ApplySet) Apply {
 	t.Helper()
-	a, err := d.PlanApply(reqCtx(t), sets)
+	a, err := d.PlanApply(reqCtx(t), sets, false)
 	if err != nil {
 		t.Fatalf("PlanApply: %v", err)
 	}
@@ -793,7 +793,7 @@ func TestMCuFindings(t *testing.T) {
 				old = applyImage()
 			}
 			before := backup.ParseMCu(applyMCuLines(old))
-			img, changes, err := edit(applyLayout, before, old, []ApplySet{tc.set})
+			img, changes, err := edit(applyLayout, before, old, []ApplySet{tc.set}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -948,7 +948,7 @@ func TestMCuFindingsHiddenSetpoint(t *testing.T) {
 			t.Parallel()
 			old := setpointImage(tc.before)
 			before := backup.ParseMCu(setpointMCu(t, old, tc.blankBefore, nil))
-			img, changes, err := edit(l, before, old, []ApplySet{tc.set})
+			img, changes, err := edit(l, before, old, []ApplySet{tc.set}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1292,7 +1292,7 @@ func TestApplyRunningRefusals(t *testing.T) {
 	if _, err := e.d.DumpMCm(reqCtx(t)); !errors.Is(err, ErrApplyRunning) {
 		t.Errorf("DumpMCm: %v", err)
 	}
-	if _, err := e.d.PlanApply(reqCtx(t), nil); !errors.Is(err, ErrApplyRunning) {
+	if _, err := e.d.PlanApply(reqCtx(t), nil, false); !errors.Is(err, ErrApplyRunning) {
 		t.Errorf("PlanApply: %v", err)
 	}
 	if err := e.d.ConfirmApply(reqCtx(t), p.ID); !errors.Is(err, ErrApplyRunning) {

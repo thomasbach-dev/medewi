@@ -36,7 +36,23 @@ var layout32 = Layout{Firmware: "3.2", Entries: sorted(
 	profileEntries32(),
 	doseEntries32(),
 	warmUpEntries32(),
-), State: state32, Tables: tables32(), Checksum: checksum32, Ordered: ordered32}
+), State: state32, Tables: tables32(), Checksum: checksum32, Ordered: ordered32, Ranges: ranges32()}
+
+// ranges32 are the ranges the menu offered in the mapping sessions of
+// 2026-12-07 (issue #117). Profiles/Use also offers "off"; how it is
+// stored is not mapped, so the range holds the slots only.
+func ranges32() map[string]Range {
+	const menu = "menu, 2026-12-07"
+	r := map[string]Range{
+		"Profiles/Limit":          {Min: 0.2, Max: 1.0, Unit: "g", Source: menu},
+		"Profiles/Flood/Pressure": {Min: 0.1, Max: 1.0, Off: "-", Unit: "bar", Source: menu},
+		"Profiles/Use":            {Min: 1, Max: profileSlots, Source: menu},
+	}
+	for slot := 1; slot <= profileSlots; slot++ {
+		r[fmt.Sprintf("Profiles/Edit/%d/End", slot)] = Range{Names: []string{"STOP", "SUSTAIN", "FULL POWER"}, Source: menu}
+	}
+	return r
+}
 
 // The warm-up program (menu Warm-Up) and its Ramp & Soak profile (menu
 // PID 1/Ramp&Soak/Warm-Up), mapped on 2026-12-10: one round of menu

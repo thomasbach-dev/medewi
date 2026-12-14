@@ -319,7 +319,7 @@ func TestLayoutCmd(t *testing.T) {
 	if code != 0 {
 		t.Fatal(code)
 	}
-	if got := keys(t, out); got != "firmware offset type scale name confidence evidence" {
+	if got := keys(t, out); got != "firmware offset type scale name confidence evidence range range_source" {
 		t.Errorf("keys %q", got)
 	}
 	r := jsonRows(t, out)

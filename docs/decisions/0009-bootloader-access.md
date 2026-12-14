@@ -73,7 +73,9 @@ hold for every restore:
   2. A checked image: the plan takes a fresh `MCu` and `MCm` and checks
      them as `levabak check` does; the confirm takes `MCm` again and
      refuses when the settings changed since the plan. Only entries
-     that `backup.Layout.Set` takes can change.
+     that `backup.Layout.Set` takes can change, and only to a value in
+     the range the menu offers where the layout knows one (issue #117;
+     an override lets the plan through, marked in it).
   3. A read-back: after every transfer that was acknowledged, medewid
      reads `MCm` and compares it with the image sent, then reads `MCu`.
      A result that is not verified leaves the apply open; the barista
