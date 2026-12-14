@@ -128,10 +128,12 @@ local, gitignored `.envrc` — see the README's Configuration section.
   clamp is vacuous and the watchdog is the firmware's own eco/standby
   timers; verify-after-write is still mandatory. An apply (`medewictl
   apply`: an edited EEPROM image through the bootloader) is such a
-  planned feature: no clamp beyond the entry's encoding, and in its
-  place the plan shows every old and new value before the yes; the
-  watchdog is the firmware's own; verify-after-write is the `MCm` and
-  `MCu` read-backs. The clamp stays a requirement for live writes.
+  planned feature: its clamp is the range the menu offers where the
+  layout knows one (`--allow-out-of-range` overrides it, marked in the
+  plan), else only the entry's encoding; the plan shows every old and
+  new value before the yes; the watchdog is the firmware's own;
+  verify-after-write is the `MCm` and `MCu` read-backs. The clamp stays
+  a requirement for live writes.
 - **The Wifi chip's web interface (port 80): GET only.** It has no
   login, and its POST endpoints reset the controller, send text to it
   and change Wifi, MQTT and serial settings

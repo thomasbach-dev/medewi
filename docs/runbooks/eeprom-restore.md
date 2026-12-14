@@ -295,10 +295,30 @@ Write each value as a number, as `levabak show` prints it. The unit
 after the number is ignored, so it may be left out: `50` or `50min`.
 `-` means "not set" where the setting has that. A word is not taken:
 for a setting that the menu shows as a word, write the number behind it
-(the `value` of `levabak show --eeprom`). There are no range limits:
-medewid takes every value that the entry can store (not negative, a
-multiple of the entry's step, not too wide). So read the plan: it shows
-each old and new value.
+(the `value` of `levabak show --eeprom`). Every value must fit the
+entry (not negative, a multiple of the entry's step, not too wide).
+Where the layout knows the range the menu offers (`levabak layout`,
+column `range`, with its source), a value that would change the entry
+to one outside it is refused:
+
+```
+plan refused (400 Bad Request): daemon: the plan cannot be made: Profiles/Limit: 1.5 g is outside 0.2–1.0 g (menu, 2026-12-07)
+```
+
+`--allow-out-of-range` takes such a value. How the firmware treats it
+is not known; use it only when you know why. The plan marks the line and
+warns, in `--dry-run`, in the question and at `--confirm ID`:
+
+```
+  Profiles/Limit   0.2g -> 1.5g   OUT OF RANGE: the menu offers 0.2–1.0 g (menu, 2026-12-07)
+warning: 1 value outside the range the menu offers (--allow-out-of-range); how the firmware treats it is not known
+```
+
+The flag lifts the range check only, and belongs to the plan it is
+given with. A value already outside its range on the machine is no
+refusal when the plan leaves it as it is: not set, or set to the value
+it holds (shown as `already set`, without a mark). Most settings have no known range: for them read
+the plan, it shows each old and new value.
 
 A path is the one that `levabak show` prints for a setting. Take a
 backup and list it:
@@ -317,7 +337,8 @@ backup, with no image written:
 levabak write --check --newest --set 'PID 1/Eco=79' "$D"
 ```
 
-It prints the change rows or refuses as the apply would.
+It prints the change rows or refuses as the apply would, ranges
+included (`levabak write --allow-out-of-range` is the same override).
 
 Some names appear in more than one menu; the unit tells them apart
 (minutes, degrees).

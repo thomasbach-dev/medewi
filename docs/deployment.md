@@ -784,7 +784,7 @@ The API, all on the mTLS listener with the client-CA protection of
 
 | Endpoint | Body | Reply |
 | --- | --- | --- |
-| `POST /api/apply/plan` | one flat JSON object `{"PATH": "VALUE"}`, both strings; `{}` for no change | the plan: `id`, `changes`, `power`, `blind`, `expires` |
+| `POST /api/apply/plan` | one flat JSON object `{"PATH": "VALUE"}`, both strings; `{}` for no change; `?allow_out_of_range=1` takes values outside their range | the plan: `id`, `changes` (each with `out_of_range`: the range it lies outside, or `""`), `allow_out_of_range`, `power`, `blind`, `expires` |
 | `POST /api/apply/{id}/confirm` | `{}` | 202 `{"ok": true}`; the apply runs on in medewid |
 | `POST /api/apply/{id}/retry` | `{}` | 202; open apply: sends the new image again |
 | `POST /api/apply/{id}/rollback` | `{}` | 202; open apply: sends the old image |
