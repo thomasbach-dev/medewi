@@ -28,6 +28,9 @@ type Sample struct {
 	Temp, Setpoint, Pressure, PressureSP, Flow, Heat, Volume *float64 // Flow is factor-scaled (ml/s)
 	// Ticks is the raw flow-meter tick counter; it resets with Volume.
 	Ticks *float64
+	// VolumeDerived is set by Feed when the field was masked and Volume
+	// was derived from Ticks.
+	VolumeDerived bool
 }
 
 // Kind classifies a finished brew.
@@ -241,7 +244,7 @@ func (r *Recorder) fillVolume(s Sample) Sample {
 		}
 	case s.Volume == nil && s.Ticks != nil && r.mlPerTick > 0:
 		v := math.Round(*s.Ticks * r.mlPerTick) // whole ml, like the field
-		s.Volume = &v
+		s.Volume, s.VolumeDerived = &v, true
 	}
 	return s
 }

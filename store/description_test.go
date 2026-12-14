@@ -47,8 +47,8 @@ func TestOpenUpgradesV3(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	if v := userVersion(t, s.db); v != 4 {
-		t.Fatalf("user_version = %d, want 4", v)
+	if v := userVersion(t, s.db); v != schemaUserVersion {
+		t.Fatalf("user_version = %d, want %d", v, schemaUserVersion)
 	}
 	r, err := s.Recipe(context.Background(), 1)
 	if err != nil {

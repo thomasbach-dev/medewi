@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -60,6 +61,11 @@ type Reported struct {
 type Point struct {
 	TMs                                  int64 // milliseconds since the brew started
 	Temp, Setpoint, Pressure, Flow, Heat *float64
+	// PressureSP is the pressure setpoint (bar), Volume the Volume field
+	// (ml; nil above 999 ml, where it reads ?), Ticks the flow-meter tick
+	// counter. All three are nil for points stored before schema 5.
+	PressureSP, Volume *float64
+	Ticks              *int64
 }
 
 // Close closes the database.
@@ -100,19 +106,39 @@ func (s *Store) AddPoints(ctx context.Context, brewID int64, startedAt time.Time
 		return err
 	}
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO brew_points
-		(brew_id, seq, t_ms, temp, setpoint, pressure, flow, heat) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+		(brew_id, seq, t_ms, temp, setpoint, pressure, flow, heat, pressure_setpoint, volume, ticks)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, p := range pts {
 		if _, err := stmt.ExecContext(ctx, brewID, seq, p.At.Sub(startedAt).Milliseconds(),
-			p.Temp, p.Setpoint, p.Pressure, p.Flow, p.Heat); err != nil {
+			p.Temp, p.Setpoint, p.Pressure, p.Flow, p.Heat, p.PressureSP, readVolume(p), wholeTicks(p.Ticks)); err != nil {
 			return err
 		}
 		seq++
 	}
 	return tx.Commit()
+}
+
+// readVolume is the Volume field as read: nil when the recorder derived
+// it from the ticks because the field was masked.
+func readVolume(p brew.Sample) *float64 {
+	if p.VolumeDerived {
+		return nil
+	}
+	return p.Volume
+}
+
+// wholeTicks is the tick counter as an integer; nil when it is masked or,
+// which a counter never is, not whole.
+func wholeTicks(t *float64) *int64 {
+	if t == nil || *t != math.Trunc(*t) {
+		return nil
+	}
+	n := int64(*t)
+	return &n
 }
 
 // FinishBrew records the summary of a closed brew. An unknown volume
@@ -307,8 +333,8 @@ func (s *Store) Points(ctx context.Context, brewID int64) ([]Point, error) {
 		}
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT t_ms, temp, setpoint, pressure, flow, heat
-		FROM brew_points WHERE brew_id = ? ORDER BY seq`, brewID)
+	rows, err := s.db.QueryContext(ctx, `SELECT t_ms, temp, setpoint, pressure, flow, heat,
+		pressure_setpoint, volume, ticks FROM brew_points WHERE brew_id = ? ORDER BY seq`, brewID)
 	if err != nil {
 		return nil, err
 	}
@@ -316,11 +342,13 @@ func (s *Store) Points(ctx context.Context, brewID int64) ([]Point, error) {
 	var out []Point
 	for rows.Next() {
 		var p Point
-		var temp, sp, pr, fl, heat sql.NullFloat64
-		if err := rows.Scan(&p.TMs, &temp, &sp, &pr, &fl, &heat); err != nil {
+		var temp, sp, pr, fl, heat, psp, vol sql.NullFloat64
+		var ticks sql.NullInt64
+		if err := rows.Scan(&p.TMs, &temp, &sp, &pr, &fl, &heat, &psp, &vol, &ticks); err != nil {
 			return nil, err
 		}
 		p.Temp, p.Setpoint, p.Pressure, p.Flow, p.Heat = nf(temp), nf(sp), nf(pr), nf(fl), nf(heat)
+		p.PressureSP, p.Volume, p.Ticks = nf(psp), nf(vol), ni(ticks)
 		out = append(out, p)
 	}
 	return out, rows.Err()
