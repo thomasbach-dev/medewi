@@ -161,7 +161,11 @@ detail.
      shots that were examined when they closed are counted, not brews
      from before schema version 3.
    - The curve comes only when asked for (`--curve`), as a list of
-     column names and rows. It is not thinned out.
+     column names and rows. It is not thinned out. Schema version 5
+     added three columns at the end (`pressure_setpoint_bar`,
+     `volume_ml`, `flow_meter_ticks`; null for older shots) under the
+     same format mark: a reader that goes by the names or the
+     positions keeps working.
    - The export reads only. An agent's result comes back as a new
      recipe version (`medewictl recipe set`).
 

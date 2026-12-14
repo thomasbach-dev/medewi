@@ -168,6 +168,10 @@ levalog events -s yesterday --event report --fields pressure_sp                 
 levalog events -s yesterday --event notice --match ready                         # the [READY] notices
 ```
 
+A recorded brew's curve is in medewid's database too: `medewictl brew points
+ID [--every SPAN]` prints it without the raw logs, with the same buckets; the
+raw logs hold the rest (every field, the notices, the LCD).
+
 `--run-at TIME` names a run by its start time, as `medewictl brew show` prints
 it, so the number does not depend on the window: it takes the run holding TIME
 or starting at most 1 s after it (60 s for a time to the minute) and reads the
@@ -293,6 +297,7 @@ medewictl recipe next 2                                     # the next shot only
 medewictl recipe describe 1 "spicy, dark chocolate"         # how the drink tastes: the line on the panel's button
 medewictl brews --limit 5                                   # the newest brews with their recipe
 medewictl brew show 42                                      # one brew: what it reported, and a levalog line for its raw log
+medewictl brew points 42 --every 1s                         # its curve from the database: pressure and setpoint, flow, volume, temperature
 medewictl brew move 42 --to 2                               # a shot is linked once, when it ends; move it by hand
 medewictl brew weigh 42 --in 18.2 --out 44                  # grams in and out of this shot
 medewictl export --output export.json                       # everything as one JSON document, for an agent

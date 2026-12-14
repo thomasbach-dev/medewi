@@ -633,6 +633,18 @@ After the upgrade:
 - The panel's times and its "today" are in the time zone of the host
   medewid runs on.
 
+### Upgrading to schema version 5 (pressure setpoint and volume per point)
+
+The release with `medewictl brew points` upgrades the database from
+schema version 4 (or older) to 5 at start, in one transaction. It adds
+three columns to `brew_points`: the pressure setpoint, the volume and
+the flow-meter ticks of each sample. It changes no existing rows: the
+points of older brews have no value there, and `brew points` shows `-`.
+Nothing else is to do. Copy the file first (stop medewid, then `cp`
+the database file): an older medewid refuses a version 5 file at start
+("store: unsupported schema version 5 (want 4)"), so going back needs
+that copy.
+
 ## Brew notes
 
 A recorded brew can carry one short note, for example a verdict after

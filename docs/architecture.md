@@ -155,7 +155,7 @@ session. See the
   free-text note per brew (`notes`, set via `POST /api/brews/{id}/note`),
   the machine release and the one apply record. Settings backups are files
   that `medewictl backup` writes, not database rows. The schema is at
-  version 3. Slice 1 started it again at version 1
+  version 5. Slice 1 started it again at version 1
   ([decision 0010](decisions/0010-recipe-data-model.md)), with the
   inventory and recipe tables:
   `roasters`, `coffees`, `drinks`, `batches`, `recipes` and
@@ -173,8 +173,15 @@ session. See the
   (`reported_label`, `reported_setpoint_c`, `reported_profile_id`), the
   shot's own `grams_in_g` and `grams_out_g`, and the stored
   `suggested_recipe_id`. The table `choice` has one row: the default
-  recipe, the next recipe and when it was tapped. A new database gets
-  all three steps; a version 1 or 2 file is upgraded in place.
+  recipe, the next recipe and when it was tapped. Schema version 4 adds
+  a recipe's `description`. Schema version 5 adds to each curve point
+  in `brew_points` the pressure setpoint (`pressure_setpoint`, bar), the
+  Volume field (`volume`, ml) and the flow-meter tick counter (`ticks`,
+  an integer). Masked values are NULL, as in the other columns; so is
+  `volume` above 999 ml, where the field reads `?` (the brew's own
+  volume is then derived from the ticks, issue #67). Points from before
+  have NULL in all three. A new database gets all the steps; an older
+  file is upgraded in place.
 - `backup/` also decodes one `MCm` image into profile slots, the shared
   profile settings, the doses and the setpoint (`Layout.Machine`). A
   reserved byte with another value gives a `ReservedError` and no read.
@@ -319,6 +326,8 @@ More routes under `/api`:
   and the suggestion), `GET /api/brews/{id}`,
   `POST /api/brews/{id}/move` (to a recipe or to none),
   `PUT /api/brews/{id}/weights` (grams in 1-40, out 1-200, or null),
+  `GET /api/brews/{id}/points` (the curve, one object per stored
+  sample; `?format=csv` gives the same columns as CSV),
   `DELETE /api/brews/{id}/suggestion`
 - A recipe has `default`, `next` and `next_until`. A finished batch's
   reply has `cleared`. A new recipe or version that sets a temperature
@@ -329,8 +338,8 @@ A linked brew's `recipe` object has the batch's grams in
 `deviation.says` is what the version says: profile id, name and label,
 temperature, dose and dose volume. The status's `last_brew` is the
 newest closed brew; it is refreshed after a move, a weights change, a
-dropped suggestion and a note. `medewictl brews`, `brew show|move|weigh|
-drop-suggestion` and `recipe default|next` use these routes.
+dropped suggestion and a note. `medewictl brews`, `brew show|points|move|
+weigh|drop-suggestion` and `recipe default|next` use these routes.
 
 ## Profiles and machine reads
 
