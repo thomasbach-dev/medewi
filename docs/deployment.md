@@ -645,6 +645,15 @@ the database file): an older medewid refuses a version 5 file at start
 ("store: unsupported schema version 5 (want 4)"), so going back needs
 that copy.
 
+### Upgrading to schema version 6 (the maintenance log)
+
+The release with `medewictl maintenance` upgrades the database from
+schema version 5 (or older) to 6 at start, in one transaction. It adds
+one table, `maintenance`, and changes no existing rows. Nothing else is
+to do. Copy the file first (stop medewid, then `cp` the database file):
+an older medewid refuses a version 6 file at start ("store: unsupported
+schema version 6 (want 5)"), so going back needs that copy.
+
 ## Brew notes
 
 A recorded brew can carry one short note, for example a verdict after

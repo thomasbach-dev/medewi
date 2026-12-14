@@ -155,7 +155,7 @@ session. See the
   free-text note per brew (`notes`, set via `POST /api/brews/{id}/note`),
   the machine release and the one apply record. Settings backups are files
   that `medewictl backup` writes, not database rows. The schema is at
-  version 5. Slice 1 started it again at version 1
+  version 6. Slice 1 started it again at version 1
   ([decision 0010](decisions/0010-recipe-data-model.md)), with the
   inventory and recipe tables:
   `roasters`, `coffees`, `drinks`, `batches`, `recipes` and
@@ -180,8 +180,12 @@ session. See the
   an integer). Masked values are NULL, as in the other columns; so is
   `volume` above 999 ml, where the field reads `?` (the brew's own
   volume is then derived from the ticks, issue #67). Points from before
-  have NULL in all three. A new database gets all the steps; an older
-  file is upgraded in place.
+  have NULL in all three. Schema version 6 adds `maintenance`, the log of
+  what was done to the machine: a kind (one of six fixed keys, package
+  `maintenance`), when it was done, a note, when the entry was made and a
+  `source` (`manual`; room for entries that program detection makes
+  later). A wrong entry is deleted, a correction overwrites it. A new
+  database gets all the steps; an older file is upgraded in place.
 - `backup/` also decodes one `MCm` image into profile slots, the shared
   profile settings, the doses and the setpoint (`Layout.Machine`). A
   reserved byte with another value gives a `ReservedError` and no read.
@@ -276,6 +280,13 @@ The API under `/api` (mTLS, JSON) has these routes:
   `POST /api/batches/{id}/portion`, `/finish` and `/reopen`
 - `GET /api/recipes`, `POST /api/recipes`, `GET /api/recipes/{id}`,
   `POST /api/recipes/{id}/versions`
+- `GET /api/maintenance` (newest first; `kind`, `since`, `until`,
+  `limit`), `POST /api/maintenance`, `GET`, `PUT` and `DELETE
+  /api/maintenance/{id}`, `GET /api/maintenance/last` (the newest entry
+  of each of the six kinds, `null` when none). The log is the store
+  alone; `medewictl maintenance` (UC9) enters and corrects it by hand.
+  It is not in `medewictl export`: the export is the recipes and their
+  shots.
 
 `medewictl` has a command group for each: `roaster`, `coffee`, `drink`,
 `batch` and `recipe`. A recipe list shows the current version and the

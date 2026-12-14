@@ -134,6 +134,12 @@ backflush) or the machine cannot see (group gasket, shower screen, water
 filter). Reminders derive from UC7's throughput counters; the panel shows
 last-done/due per kind.
 
+Status: the manual half exists as `medewictl maintenance`: entries of six
+fixed kinds (backflush with water, backflush with detergent, descale,
+group gasket, shower screen, water filter), each with a time and a note,
+and the last time per kind. Detected runs, reminders and the panel are
+still to come.
+
 ## UC10: Coffee inventory
 
 The coffees in the house are entities (name, roaster, roast date); since
