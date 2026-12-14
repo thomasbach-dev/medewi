@@ -47,20 +47,26 @@ func TestLayout32Ranges(t *testing.T) {
 	for slot := 1; slot <= 4; slot++ {
 		cases = append(cases, tc{"Profiles/Edit/" + string(rune('0'+slot)) + "/End", []string{"0", "1", "2"}, []string{"3", "255"}})
 	}
+	// Limit 0.5 g, so that 0 is a change.
+	base := func() []byte {
+		img := backuptest.Image32()
+		img[limit32] = 5
+		return img
+	}
 	for _, c := range cases {
 		for _, v := range c.in {
-			if _, err := l.Set(backuptest.Image32(), c.path, v); err != nil {
+			if _, err := l.Set(base(), c.path, v); err != nil {
 				t.Errorf("Set(%s=%s): %v", c.path, v, err)
 			}
 		}
 		for _, v := range c.out {
-			img := backuptest.Image32()
+			img := base()
 			_, err := l.Set(img, c.path, v)
 			var re *RangeError
 			if !errors.As(err, &re) || re.Path != c.path {
 				t.Errorf("Set(%s=%s): %v, want a RangeError", c.path, v, err)
 			}
-			if !bytes.Equal(img, backuptest.Image32()) {
+			if !bytes.Equal(img, base()) {
 				t.Errorf("Set(%s=%s) changed the image", c.path, v)
 			}
 		}
@@ -164,5 +170,28 @@ func TestLayoutRangeNoRange(t *testing.T) {
 	}
 	if r, ok := l.Range("Profiles/Limit"); !ok || r.Source != "menu, 2026-12-07" {
 		t.Errorf("Profiles/Limit: %+v, %v", r, ok)
+	}
+}
+
+// TestSetAlreadyOutOfRange: a set that leaves the entry's bytes as they
+// are is no range refusal; one that changes them to another value
+// outside the range is.
+func TestSetAlreadyOutOfRange(t *testing.T) {
+	l, _ := LayoutFor("3.2")
+	src := backuptest.Image32()
+	src[limit32] = 30 // 3.0 g
+	img := bytes.Clone(src)
+	if _, out, err := l.SetWith(img, "Profiles/Limit", "3.0", false); err != nil || out != nil {
+		t.Errorf("same value: %v, %v", out, err)
+	}
+	if !bytes.Equal(img, src) {
+		t.Error("the image changed")
+	}
+	var re *RangeError
+	if _, err := l.Set(img, "Profiles/Limit", "2.0"); !errors.As(err, &re) {
+		t.Errorf("another value outside: %v", err)
+	}
+	if !bytes.Equal(img, src) {
+		t.Error("the image changed")
 	}
 }

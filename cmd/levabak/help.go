@@ -286,7 +286,8 @@ factor from raw to value), name, confidence, evidence (why we believe
 it), range (the values the menu offers, where known: "0.2–1.0 g", or
 named values "0 STOP, 1 SUSTAIN") and range_source ("menu, DATE": the
 lowest and highest value the encoder offered; or a manual page). write
-refuses a value outside the range. Without BACKUP it lists the layout
+refuses a value that would change the entry to one outside the range.
+Without BACKUP it lists the layout
 for --firmware, default 3.2. With BACKUPs it lists the layout of each
 distinct firmware among them. A firmware without a layout is an error
 (exit 1). These entries are what
@@ -326,8 +327,9 @@ prints these changes like diff does (section, key, a, b, note).
 
 write refuses (exit 1, no file written): a path without an EEPROM
 entry, an entry of confidence guess, a value that is no multiple of the
-entry's scale, is negative or does not fit, a value outside the range
-the menu offers (layout's range column), a change to a byte outside
+entry's scale, is negative or does not fit, a value that would change
+the entry to one outside the range the menu offers (layout's range
+column), a change to a byte outside
 the region the checksum is known to cover (the state block with the
 current setpoints lies outside), a table left in another order than
 the firmware keeps it (warm-up flushes, Ramp & Soak points: the active
@@ -341,7 +343,8 @@ knows one; nothing else checks that a value makes sense to the firmware
 treats it is not known. Each such value gets a warning on stderr and
 "OUT OF RANGE" with the range in its row's note. It lifts the range
 check only; every other refusal stays. A value already outside its
-range in the source, and not set, is no refusal.
+range in the source is no refusal, whether it is not set or set to the
+value it holds (no change).
 
 --check does everything write does (the same edits, refusals, change
 rows and exit codes) and writes no file, not even a temporary one. It is

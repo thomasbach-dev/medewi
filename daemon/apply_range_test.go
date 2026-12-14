@@ -154,3 +154,36 @@ func TestAPIApplyPlanRange(t *testing.T) {
 		}
 	}
 }
+
+// TestPlanRangeAlreadySet: setting the value the machine already holds
+// is no refusal, also outside the range: already set, no mark, and a
+// confirm without the override goes through.
+func TestPlanRangeAlreadySet(t *testing.T) {
+	t.Parallel()
+	s := applySim(t, sim.Config{})
+	s.SetImage(level12())
+	e := startApply(t, s, nil)
+	p, err := e.d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "12"}}, false)
+	if err != nil {
+		t.Fatalf("PlanApply: %v", err)
+	}
+	if len(p.Changes) != 1 || !p.Changes[0].AlreadySet || p.Changes[0].OutOfRange != "" || p.AllowOutOfRange {
+		t.Errorf("plan %+v", p)
+	}
+	if _, err := e.d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "11"}}, false); !errors.Is(err, ErrApplyInvalid) {
+		t.Errorf("another value outside: %v", err)
+	}
+	p, err = e.d.PlanApply(reqCtx(t), []ApplySet{{Path: "Alpha/Level", Value: "12"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.ConfirmApply(reqCtx(t), p.ID); err != nil {
+		t.Fatalf("ConfirmApply: %v", err)
+	}
+	if got := waitApplyEnd(t, e.d); got.Result != ResultApplied {
+		t.Errorf("result %q, message %q", got.Result, got.Message)
+	}
+	if !bytes.Equal(s.Image(), level12()) {
+		t.Error("the sim's image changed")
+	}
+}

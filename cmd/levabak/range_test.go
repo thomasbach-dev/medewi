@@ -119,3 +119,23 @@ func TestWriteRangeUntouched(t *testing.T) {
 		t.Errorf("code %d err %q", code, errs)
 	}
 }
+
+// TestWriteRangeAlreadySet: setting the value the source already holds
+// is no refusal, also outside the range.
+func TestWriteRangeAlreadySet(t *testing.T) {
+	d := t.TempDir()
+	img := make([]byte, 4096)
+	img[0x04FD] = 30 // 3.0 g
+	src := filepath.Join(d, "2026-11-10T094200Z_3.2.mcm.hex")
+	if err := os.WriteFile(src, backup.EncodeMCm(img, false), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, errs := run0(t, "write", "--check", "--set", "Profiles/Limit=3.0", src)
+	if code != 0 || stdout != "" || strings.Contains(errs, "OUT OF RANGE") || strings.Contains(errs, "outside") ||
+		!strings.Contains(errs, "already in the image") {
+		t.Errorf("same value: code %d out %q err %q", code, stdout, errs)
+	}
+	if code, _, errs := run0(t, "write", "--check", "--set", "Profiles/Limit=2.0", src); code != 1 || !strings.Contains(errs, "is outside") {
+		t.Errorf("another value: code %d err %q", code, errs)
+	}
+}

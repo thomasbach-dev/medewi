@@ -78,7 +78,8 @@ func (e Entry) Encode(value string) (uint32, error) {
 // Set writes value into the entry of img that has the MCu path, and
 // XORs the change into the checksum byte. It refuses, leaving img as it
 // was: a path without an entry, an entry of confidence "guess", a value
-// Encode rejects, a value outside the entry's Range (a *RangeError),
+// Encode rejects, a value that would change the entry to one outside
+// its Range (a *RangeError),
 // and a change to a byte outside the region the checksum is known to
 // cover (the state block lies outside it).
 func (l Layout) Set(img []byte, path, value string) (Entry, error) {
@@ -107,7 +108,11 @@ func (l Layout) SetWith(img []byte, path, value string, allowOutOfRange bool) (e
 	if e.Offset+e.Width() > len(img) {
 		return fail("the entry at %#04x lies past the image", e.Offset)
 	}
-	out = l.checkRange(e, path, raw)
+	// A value that leaves the bytes as they are is not put there by
+	// this edit: no range check.
+	if old, _, _ := e.Decode(img); old != raw {
+		out = l.checkRange(e, path, raw)
+	}
 	if out != nil && !allowOutOfRange {
 		return Entry{}, nil, out
 	}

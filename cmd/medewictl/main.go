@@ -176,8 +176,9 @@ func usage(w io.Writer) {
   The warm-up flushes and the Ramp & Soak points stay as the menu keeps
   them: active ones first, sorted by time; a plan that breaks that order
   is refused (set Duration 0 to switch a flush off).
-  A value outside the range the menu offers is refused, where the layout
-  knows one (levabak layout, column range). With --allow-out-of-range
+  A value that would change the entry to one outside the range the menu
+  offers is refused, where the layout knows one (levabak layout, column
+  range); setting the value the machine already holds is no change. With --allow-out-of-range
   the plan takes it, marks its line OUT OF RANGE and warns: how the
   firmware treats it is not known. It lifts the range check only, and
   only for the plan it is given with; a retry or rollback sends the
