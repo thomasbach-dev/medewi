@@ -20,7 +20,7 @@
 </main>
 {{template "foot"}}{{end}}
 
-{{define "coffeeshot"}}<div class="name">{{.Day}} · {{.Drink}}<span class="coffee">v{{.Seq}}{{if .Interrupted}} · interrupted{{end}}</span></div>
+{{define "coffeeshot"}}<div class="name">{{.Day}} · {{.Drink}} · v{{.Seq}}{{if .Interrupted}} · interrupted{{end}}</div>
   <div class="meta">{{.Stats}}</div>
   {{- if .Deviation}}
   <div class="meta">{{.Deviation}}</div>

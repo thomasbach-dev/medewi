@@ -99,8 +99,9 @@ func TestPanelCoffeeShots(t *testing.T) {
 	x := newCoffeeEnv(t)
 	page := x.get(coffeePath(x.coffee, ""), "barista")
 	wantHTML(t, page, "<!doctype html>", "medium roast A · 4 shots", `href="/"`, "‹ back",
-		"Today 07:51", "Tue 8 Dec 16:02", "Mon 7 Dec 09:00",
-		"v2", "v1", "interrupted", "Flat white",
+		// A line's head is one line, as in the design: day, drink, version.
+		"Today 07:51 · Cappuccino · v2</div>", "Tue 8 Dec 16:02 · Cappuccino · v2 · interrupted</div>",
+		"Mon 7 Dec 09:00 · Cappuccino · v1</div>", "Flat white · v1</div>",
 		"grinder 2.3 · 18.0 g in → 36 g out · 27.8 s · peak 9.1 bar",
 		"grinder 2.3 · 18.0 g in · 30.0 s", "“sour”",
 		"ran with DARK; the recipe says soak",
