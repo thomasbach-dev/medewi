@@ -135,12 +135,12 @@ func TestSetWithAllowOutOfRange(t *testing.T) {
 	}
 	// The override covers the range only.
 	for _, c := range []struct{ path, value string }{
-		{"Profiles/Limit", "x"},          // no number
-		{"Profiles/Limit", "0.15"},       // no multiple of the scale
-		{"Profiles/Limit", "26"},         // does not fit u8
-		{"Profiles/Nope", "1"},           // no entry
-		{"PID 1/Setpoint", "90"},         // state block: no entry the edit may take
-		{"Profiles/Flood/Pressure", "-"}, // "-" is not known for this entry
+		{"Profiles/Limit", "x"},    // no number
+		{"Profiles/Limit", "0.15"}, // no multiple of the scale
+		{"Profiles/Limit", "26"},   // does not fit u8
+		{"Profiles/Nope", "1"},     // no entry
+		{"PID 1/Setpoint", "90"},   // state block: no entry the edit may take
+		{"Profiles/Limit", "-"},    // "-" is not known for this entry
 	} {
 		img := backuptest.Image32()
 		if _, _, err := l.SetWith(img, c.path, c.value, true); err == nil {

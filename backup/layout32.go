@@ -36,7 +36,26 @@ var layout32 = Layout{Firmware: "3.2", Entries: sorted(
 	profileEntries32(),
 	doseEntries32(),
 	warmUpEntries32(),
-), State: state32, Tables: tables32(), Checksum: checksum32, Ordered: ordered32, Ranges: ranges32()}
+), State: state32, Tables: tables32(), Checksum: checksum32, Ordered: ordered32, Ranges: ranges32(), Unset: unset32(), Words: words32}
+
+// unset32 are the entries whose 0 the menu shows as "-": the flood
+// pressure (its range's Off; mapped "0.7 -> 0.9 -> 0.7; 0 is -") and a
+// profile's PID 1 setpoint (mapped "- -> 93.3 -> -"; 0 is "no setpoint
+// of its own", see Profile.PID1C).
+func unset32() map[string]bool {
+	u := map[string]bool{"Profiles/Flood/Pressure": true}
+	for slot := 1; slot <= profileSlots; slot++ {
+		u[fmt.Sprintf("Profiles/Edit/%d/PID 1", slot)] = true
+	}
+	return u
+}
+
+// words32 are the menu's words of entries without a range; the words of
+// a profile's End are its range's Names. Warm-Up/Signal: all three were
+// seen in the mapping (warmUpEntries32); what 0 is is not known.
+var words32 = map[string][]string{
+	"Warm-Up/Signal": {"", "BUZZER", "LED", "BUZZ+LED"},
+}
 
 // ranges32 are the ranges the menu offered in the mapping sessions of
 // 2026-12-07 (issue #117). Profiles/Use also offers "off"; how it is

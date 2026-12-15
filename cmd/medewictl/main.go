@@ -200,7 +200,8 @@ func usage(w io.Writer) {
        levabak write --check --newest --set 'PATH=VALUE' DIR   # levabak write --help
   VALUE is a number as levabak show prints it; the unit may be left out
   (50 or 50min); - means "not set" where the setting has that.
-  Times take minutes and seconds (03m:30s or 3:30) or seconds (2.5s);
+  Some words stand for their number (End: STOP; see levabak write --help).
+  Times take minutes and seconds (03m:30s, 3:30, 00m:02.5s) or seconds (2.5s);
   a pump power is a phase angle (88 or 88°), not a flow rate; a
   Ramp & Soak target is PID, -, an output (40%) or a setpoint (105.0°).
   The warm-up flushes and the Ramp & Soak points stay as the menu keeps

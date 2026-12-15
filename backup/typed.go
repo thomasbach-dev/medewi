@@ -14,7 +14,8 @@ import (
 //
 //	mmss16    u16, tenths of a second; "03m:30s" (Scale 0.1, the value
 //	          in seconds). The MCu cuts tenths off: 2.5 s shows as
-//	          "00m:02s"; Format shows them ("00m:02.5s").
+//	          "00m:02s"; Format shows them ("00m:02.5s"), and
+//	          Encode takes that form too.
 //	target16  u16, a Ramp & Soak target (Scale 1, the value is raw):
 //	          0 "-", 1 "PID", 2-102 a heat output of 0-100 % ("40%"),
 //	          103 and up a setpoint in tenths of a degree above 0
@@ -94,21 +95,32 @@ func (e Entry) encodeTyped(value string) (raw uint32, ok bool, err error) {
 	return raw, true, err
 }
 
-// encodeMMSS takes "03m:30s" or "3:30" (whole seconds, as the menu) or
-// a number of seconds, "2.5s" or "2.5", in tenths.
+// encodeMMSS takes "03m:30s" or "3:30" (whole seconds, as the menu),
+// minutes and seconds with one digit of tenths as Format prints them
+// ("00m:02.5s", "0:2.5") or a number of seconds, "2.5s" or "2.5", in
+// tenths.
 func encodeMMSS(value string) (uint32, error) {
-	bad := fmt.Errorf(`%q is no time: want minutes and seconds ("03m:30s", "3:30") or seconds ("2.5s")`, value)
+	bad := fmt.Errorf(`%q is no time: want minutes and seconds ("03m:30s", "3:30", "00m:02.5s") or seconds ("2.5s")`, value)
 	var tenths int
 	if mm, ss, found := strings.Cut(value, ":"); found {
+		ss = strings.TrimSuffix(ss, "s")
+		t := 0
+		if whole, tenth, dotted := strings.Cut(ss, "."); dotted {
+			// Tenths: digits, a dot, one digit.
+			if !allDigits(whole) || len(tenth) != 1 || !allDigits(tenth) {
+				return 0, bad
+			}
+			ss, t = whole, int(tenth[0]-'0')
+		}
 		m, err1 := strconv.Atoi(strings.TrimSuffix(mm, "m"))
-		s, err2 := strconv.Atoi(strings.TrimSuffix(ss, "s"))
+		s, err2 := strconv.Atoi(ss)
 		if err1 != nil || err2 != nil || m < 0 || s < 0 {
 			return 0, bad
 		}
 		if m > 99 || s > 59 {
 			return 0, fmt.Errorf("%q: the menu takes 00m:00s to 99m:59s", value)
 		}
-		tenths = (m*60 + s) * 10
+		tenths = (m*60+s)*10 + t
 	} else {
 		f, err := strconv.ParseFloat(strings.TrimSuffix(value, "s"), 64)
 		if err != nil || f < 0 {
@@ -123,6 +135,11 @@ func encodeMMSS(value string) (uint32, error) {
 		return 0, fmt.Errorf("%q is longer than the menu's 99m:59s", value)
 	}
 	return uint32(tenths), nil
+}
+
+// allDigits reports whether s is one or more ASCII digits.
+func allDigits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }
 
 // encodeTarget takes "-", "PID", a heat output ("40%") or a setpoint

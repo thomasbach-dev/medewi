@@ -1,6 +1,9 @@
 package backup
 
 import (
+	"errors"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -25,6 +28,12 @@ func TestTypedEncode(t *testing.T) {
 		{mmss, "2.5", 25},
 		{mmss, "90s", 900},
 		{mmss, "0", 0},
+		{mmss, "00m:02.5s", 25}, // Format's form of tenths
+		{mmss, "00m:02.0s", 20},
+		{mmss, "99m:59.0s", 59990},
+		{mmss, "03m:30.9s", 2109},
+		{mmss, "3:5.5", 1855},
+		{mmss, " 01m:00.1s ", 601},
 		{target, "-", 0},
 		{target, "PID", 1},
 		{target, "0%", 2},
@@ -54,7 +63,16 @@ func TestTypedEncode(t *testing.T) {
 	}{
 		{mmss, "100m:00s"}, // past the menu's 99m:59s
 		{mmss, "03m:60s"},
-		{mmss, "3:5.5"}, // tenths only in the seconds form
+		{mmss, "99m:59.5s"}, // past the menu's 99m:59s
+		{mmss, "03m:59.95s"},
+		{mmss, "03m:60.0s"},
+		{mmss, "03m:02.s"},
+		{mmss, "03m:.5s"},
+		{mmss, "03m:+2.5s"},
+		{mmss, "03m:02.5.5s"},
+		{mmss, "03m:02,5s"},
+		{mmss, "03m:2e0.5s"},
+		{mmss, "03.5m:02s"},
 		{mmss, "6000s"},
 		{mmss, "2.55"},
 		{mmss, "-1"},
@@ -272,5 +290,79 @@ func TestLayout32WarmUp(t *testing.T) {
 			(e.Offset < l.Checksum.From || e.Offset+e.Width() > l.Checksum.To) {
 			t.Errorf("%s at %#x is outside the checksum region", e.MCuPath, e.Offset)
 		}
+	}
+}
+
+// encodeMMSSBefore is encodeMMSS before it took tenths in the
+// minutes-and-seconds form ("00m:02.5s"), kept to prove that every form
+// it took still gives the same raw value.
+func encodeMMSSBefore(value string) (uint32, error) {
+	var tenths int
+	if mm, ss, found := strings.Cut(value, ":"); found {
+		m, err1 := strconv.Atoi(strings.TrimSuffix(mm, "m"))
+		s, err2 := strconv.Atoi(strings.TrimSuffix(ss, "s"))
+		if err1 != nil || err2 != nil || m < 0 || s < 0 || m > 99 || s > 59 {
+			return 0, errors.New("refused")
+		}
+		tenths = (m*60 + s) * 10
+	} else {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(value, "s"), 64)
+		if err != nil || f < 0 {
+			return 0, errors.New("refused")
+		}
+		tenths = int(math.Round(f * 10))
+		if math.Abs(float64(tenths)-f*10) > 1e-6 {
+			return 0, errors.New("refused")
+		}
+	}
+	if tenths > mmssMax*10 {
+		return 0, errors.New("refused")
+	}
+	return uint32(tenths), nil
+}
+
+// tenthsTime is the new time form: minutes and seconds with one digit of
+// tenths ("00m:02.5s", "3:5.5").
+func tenthsTime(value string) bool {
+	_, ss, found := strings.Cut(strings.TrimSpace(value), ":")
+	return found && strings.Contains(ss, ".")
+}
+
+// timeCorpus is a set of times in minutes and seconds, the forms
+// encodeMMSS takes and near misses.
+func timeCorpus() []string {
+	var c []string
+	for _, m := range []string{"0", "00", "3", "03", "99", "100", "+3", "-1", ""} {
+		for _, s := range []string{"0", "00", "5", "05", "30", "59", "60", "+5", "-5", ""} {
+			for _, t := range []string{"", ".0", ".5", ".9", ".55", ".", ".+5", ".a", "..5", "e1"} {
+				for _, unit := range [][2]string{{"", ""}, {"m", "s"}, {"m", ""}, {"", "s"}} {
+					c = append(c, m+unit[0]+":"+s+t+unit[1])
+				}
+			}
+		}
+	}
+	return append(c, "2.5s", "2.5", "90s", "5999s", "5999.5s", "6000s", "0", "-", "", "1e1", "0x10")
+}
+
+// TestEncodeMMSSOldForms: every time encodeMMSS took before gives the
+// same tenths; of the ones it refused, it takes only minutes and seconds
+// with one digit of tenths.
+func TestEncodeMMSSOldForms(t *testing.T) {
+	var taken int
+	for _, s := range timeCorpus() {
+		before, errBefore := encodeMMSSBefore(s)
+		now, errNow := encodeMMSS(s)
+		switch {
+		case errBefore == nil && (errNow != nil || now != before):
+			t.Errorf("%q gave %d, now %d, %v", s, before, now, errNow)
+		case errBefore != nil && errNow == nil:
+			if !tenthsTime(s) {
+				t.Errorf("%q was refused, now %d", s, now)
+			}
+			taken++
+		}
+	}
+	if taken == 0 {
+		t.Error("no time with tenths taken")
 	}
 }

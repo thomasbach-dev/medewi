@@ -41,10 +41,10 @@ func (l Layout) ApplyForm(u *MCu, img []byte, prefix string) (vals []FormValue, 
 		case math.IsNaN(v) && raw == 0:
 			candidates = []string{"-"}
 		case math.IsNaN(v):
-		case e.Type == "mmss16":
-			// Format shows tenths as "00m:02.5s", which Encode does not
-			// take: then the seconds form "2.5s".
-			candidates = []string{e.Format(v), strconv.FormatFloat(v, 'f', 1, 64) + "s"}
+		case e.Type == "mmss16" && raw%10 != 0:
+			// A time with tenths is written in seconds ("2.5s"), not as
+			// Format shows it ("00m:02.5s"), which Encode takes too.
+			candidates = []string{strconv.FormatFloat(v, 'f', 1, 64) + "s"}
 		default:
 			candidates = []string{e.Format(v)}
 		}
