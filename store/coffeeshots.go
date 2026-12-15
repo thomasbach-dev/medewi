@@ -54,6 +54,22 @@ func (s *Store) CoffeeShots(ctx context.Context, coffeeID int64, offset, limit i
 	return shots, total, rows.Err()
 }
 
+// OlderRecipeShot returns the brew before b in CoffeeShots' order that is
+// linked to recipe recipeID: closed, started before b (or at the same time
+// with a lower id). nil for none.
+func (s *Store) OlderRecipeShot(ctx context.Context, recipeID int64, b Brew) (*Brew, error) {
+	o, err := scanBrew(s.db.QueryRowContext(ctx, brewSelect+`
+	WHERE r.id = ? AND b.ended_at IS NOT NULL AND (b.started_at < ? OR (b.started_at = ? AND b.id < ?))
+	ORDER BY b.started_at DESC, b.id DESC LIMIT 1`, recipeID, ts(b.StartedAt), ts(b.StartedAt), b.ID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
 // Coffee returns the coffee id, or ErrNotFound.
 func (s *Store) Coffee(ctx context.Context, id int64) (Coffee, error) {
 	all, err := s.Coffees(ctx)

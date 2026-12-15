@@ -174,6 +174,28 @@ func TestPanelCoffeeShotsPages(t *testing.T) {
 	wantHTML(t, e.get(coffeePath(coffee, "?pick="+id(shots[3])), "barista"), "?offset=50&amp;pick="+id(shots[3]))
 }
 
+// The change line above the oldest shot of a page looks past the page.
+func TestPanelCoffeeShotsChangeAtPageEnd(t *testing.T) {
+	t.Parallel()
+	e := newPanelEnv(t)
+	_, espresso := e.twoRecipes()
+	oldest := e.shot(espresso, dec(1, 8, 0), store.Reported{}, false)
+	e.version(espresso, panelVersion(2, "1.8", ""), dec(1, 9, 0))
+	var shots []int64
+	for i := range 50 {
+		shots = append(shots, e.shot(espresso, dec(2, 8, 0).Add(time.Duration(i)*time.Minute), store.Reported{}, false))
+	}
+	coffee := e.coffeeOf(espresso)
+	first := e.get(coffeePath(coffee, ""), "barista")
+	const change = `<p class="meta change">version 2: grinder 1.9 → 1.8</p>`
+	wantHTML(t, first, change)
+	lacksHTML(t, first, `href="`+shotPath(oldest, "")+`"`)
+	if i, j := strings.Index(first, change), strings.Index(first, `href="`+shotPath(shots[0], "")+`"`); i < 0 || i > j {
+		t.Errorf("change line at %d, the page's oldest shot at %d", i, j)
+	}
+	lacksHTML(t, e.get(coffeePath(coffee, "?offset=50"), "barista"), "change")
+}
+
 func TestPanelCoffeeShotsPick(t *testing.T) {
 	t.Parallel()
 	x := newCoffeeEnv(t)

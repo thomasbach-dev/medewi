@@ -117,3 +117,49 @@ func TestCoffee(t *testing.T) {
 		t.Errorf("unknown: %v, want ErrNotFound", err)
 	}
 }
+
+func TestOlderRecipeShot(t *testing.T) {
+	ctx := context.Background()
+	x := newShotSet(t)
+	recipeOf := func(id int64) int64 {
+		t.Helper()
+		b, err := x.s.Brew(ctx, id)
+		if err != nil || b.RecipeID == nil {
+			t.Fatalf("brew %d: %+v, %v", id, b, err)
+		}
+		return *b.RecipeID
+	}
+	r11, r22 := recipeOf(x.a), recipeOf(x.c)
+	e := shotAt(t, x.s, at10(6, 0))
+	f := closedBrew(t, x.s, at10(7, 0), "truncated-lost")
+	for id, r := range map[int64]int64{e: r11, f: r22} {
+		if err := x.s.MoveBrew(ctx, id, &r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closedBrew(t, x.s, at10(5, 30), brew.Flush)
+	got := func(recipe, of int64) int64 {
+		t.Helper()
+		b, err := x.s.Brew(ctx, of)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, err := x.s.OlderRecipeShot(ctx, recipe, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o == nil {
+			return 0
+		}
+		return o.ID
+	}
+	if g := got(r11, e); g != x.a {
+		t.Errorf("before E: %d, want A (%d); D is another recipe", g, x.a)
+	}
+	if g := got(r11, x.a); g != 0 {
+		t.Errorf("before A: %d, want none", g)
+	}
+	if g := got(r22, f); g != x.c {
+		t.Errorf("before F: %d, want C (%d), interrupted runs count", g, x.c)
+	}
+}

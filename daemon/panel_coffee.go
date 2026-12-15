@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -123,26 +124,35 @@ func (a *api) panelCoffeeShots(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		line.Stats = shotStats(b, ver)
-		// The next older shot of the same recipe on the page.
-		for _, older := range shots[i+1:] {
-			if *older.RecipeID != *b.RecipeID {
-				continue
+		older, err := olderOf(ctx, st, shots[i+1:], b)
+		if err != nil {
+			panelFail(w, err)
+			return
+		}
+		if older != nil && *older.VersionID != *b.VersionID {
+			prev, err := v.version(*older.RecipeID, *older.VersionID)
+			if err != nil {
+				panelFail(w, err)
+				return
 			}
-			if *older.VersionID != *b.VersionID {
-				prev, err := v.version(*older.RecipeID, *older.VersionID)
-				if err != nil {
-					panelFail(w, err)
-					return
-				}
-				if ch := versionChanges(prev, ver); len(ch) > 0 {
-					line.Change = changeLine(b, len(recipes) > 1, ch)
-				}
+			if ch := versionChanges(prev, ver); len(ch) > 0 {
+				line.Change = changeLine(b, len(recipes) > 1, ch)
 			}
-			break
 		}
 		p.Shots = append(p.Shots, line)
 	}
 	a.render(w, "coffeepage", p)
+}
+
+// olderOf is the next older shot of b's recipe: the first in rest (the
+// page's shots after b), else the store's beyond the page; nil for none.
+func olderOf(ctx context.Context, st *store.Store, rest []store.Brew, b store.Brew) (*store.Brew, error) {
+	for i := range rest {
+		if *rest[i].RecipeID == *b.RecipeID {
+			return &rest[i], nil
+		}
+	}
+	return st.OlderRecipeShot(ctx, *b.RecipeID, b)
 }
 
 // shotStats is the grind setting, the grams, the time and the peak of a
