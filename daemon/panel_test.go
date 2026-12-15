@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -129,6 +130,7 @@ func TestPanelStatic(t *testing.T) {
 	h := NewHandler(New(daemonConfig("127.0.0.1:1", openStore(t))), nil)
 	for file, ct := range map[string]string{
 		"htmx.min.js": "text/javascript", "panel.js": "text/javascript", "panel.css": "text/css",
+		"uplot.min.js": "text/javascript", "uplot.min.css": "text/css",
 	} {
 		rec := panelGet(t, h, "/panel/static/"+file, "")
 		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), ct) || rec.Body.Len() == 0 {
@@ -141,6 +143,9 @@ func TestPanelStatic(t *testing.T) {
 		if file == "htmx.min.js" && !strings.Contains(rec.Body.String(), `version="4.`) {
 			t.Error("htmx.min.js is not htmx 4")
 		}
+		if file == "uplot.min.js" && !strings.Contains(rec.Body.String(), "uPlot") {
+			t.Error("uplot.min.js is not uPlot")
+		}
 	}
 	for _, file := range []string{"nope", "layout.html", "..%2Flayout.html"} {
 		if rec := panelGet(t, h, "/panel/static/"+file, ""); rec.Code != 404 {
@@ -149,14 +154,17 @@ func TestPanelStatic(t *testing.T) {
 	}
 }
 
+// fetchedStatic are the pinned files the flake fetches; they are not ours.
+var fetchedStatic = map[string]bool{"htmx.min.js": true, "uplot.min.js": true, "uplot.min.css": true}
+
 // The panel loads nothing from another host: what medewid writes itself
-// names no outside address. (htmx.min.js is not ours and holds namespace
-// URLs.)
+// names no outside address. (htmx.min.js, uplot.min.js and uplot.min.css
+// are not ours and hold namespace or licence URLs.)
 func TestPanelNoOutsideResource(t *testing.T) {
 	t.Parallel()
 	n := 0
 	err := fs.WalkDir(panelFS, "panel", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasSuffix(path, "htmx.min.js") {
+		if err != nil || d.IsDir() || fetchedStatic[filepath.Base(path)] {
 			return err
 		}
 		b, err := fs.ReadFile(panelFS, path)

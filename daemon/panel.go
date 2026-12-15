@@ -44,6 +44,9 @@ var panelStatic = map[string]string{
 	"htmx.min.js": "text/javascript; charset=utf-8",
 	"panel.js":    "text/javascript; charset=utf-8",
 	"panel.css":   "text/css; charset=utf-8",
+
+	"uplot.min.js":  "text/javascript; charset=utf-8",
+	"uplot.min.css": "text/css; charset=utf-8",
 }
 
 func (a *api) panelRoutes(mux *http.ServeMux) {

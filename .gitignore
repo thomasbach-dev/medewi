@@ -7,4 +7,6 @@ captures/
 /private/
 # Fetched and pinned by the flake; the dev shell puts it here (flake.nix).
 /daemon/panel/static/htmx.min.js
+/daemon/panel/static/uplot.min.js
+/daemon/panel/static/uplot.min.css
 CLAUDE.local.md
