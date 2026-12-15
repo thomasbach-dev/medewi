@@ -79,12 +79,11 @@ func (a *api) runningOf(ctx context.Context, b store.Brew, now time.Time) (*runn
 	}
 	rc := &runningCard{Chart: chartData{BrewID: b.ID, Open: true, Points: true}}
 	id := c.NextRecipeID
-	rc.Link = "next"
-	if id == nil {
-		id, rc.Link = c.DefaultRecipeID, "default"
-	}
-	if id == nil {
-		rc.Link = ""
+	if id != nil {
+		rc.Link = "next"
+	} else if id = c.DefaultRecipeID; id != nil {
+		rc.Link = "default"
+	} else {
 		return rc, nil
 	}
 	r, err := st.Recipe(ctx, *id)

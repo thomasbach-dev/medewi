@@ -84,5 +84,5 @@ details summary::-webkit-details-marker { display: none; }
   .chart { position: relative; left: 50%; width: 100vw; margin-left: -50vw; background: var(--card); }
   .chips { flex-wrap: nowrap; overflow-x: auto; }
 }
-.running { color: var(--go); font-weight: bold; }
+h2.running { color: var(--go); font-weight: bold; }
 .clockbig { float: right; font-size: 1.6rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--go); line-height: 1.1; }

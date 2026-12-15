@@ -158,7 +158,7 @@ func TestPanelShots(t *testing.T) {
 func TestPanelShotsOpenBrew(t *testing.T) {
 	t.Parallel()
 	e := newPanelEnv(t)
-	cappuccino, espresso := e.twoRecipes()
+	_, espresso := e.twoRecipes()
 	last := e.linked(dec(9, 7, 14), store.Reported{})
 	open, err := e.st.BeginBrew(t.Context(), dec(9, 7, 50), store.Reported{})
 	if err != nil {
@@ -190,7 +190,6 @@ func TestPanelShotsOpenBrew(t *testing.T) {
 	if err := e.st.SetDefault(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	_ = cappuccino
 	body = e.get("/panel/shots", "barista")
 	wantHTML(t, body, "Shot running", running, "not linked", "data-chart-clock")
 	lacksHTML(t, body, append(gone, "data-behind", "target")...)
