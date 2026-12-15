@@ -81,10 +81,9 @@ machine-wide one.
   changed: the `MCm` image read back was identical to the image sent.
   The menu hides the value that the profile overrides. A later backup
   with the profile's setpoint equal to the machine-wide one showed the
-  number again (#138): the blank comes with the two values differing.
-  The only blank dump is the apply's read-back, about 16 s after the
-  restart. An apply's `MCu` check expects the blank (and the number
-  back) from the new image, and reports neither as a finding.
+  number again (#138), but later ones with the same values did not (see
+  the last point). An apply's `MCu` check expects the blank (and the
+  number back) from the new image, and reports neither as a finding.
 - **No `[READY]` since then.** The raw logs hold 124 `[READY]` notices
   from 2026-11-01 up to the last one, an hour before the apply: two to
   four a day in the two weeks before. From the apply until 2026-12-09
@@ -101,15 +100,75 @@ machine-wide one.
   profile holds it lower. Not tried: a profile setpoint above the
   machine-wide one (READY then would come early, before the boiler is
   at the profile's value).
-- **With both values equal the menu shows the number again.** A backup
-  on 2026-12-10, with the profile in use carrying its own PID 1 setpoint
+- **The blank cell does not follow the values.** A backup on 2026-12-10
+  (12:08 UTC), with the profile in use carrying its own PID 1 setpoint
   equal to the machine-wide one, has `PID 1/Setpoint` with its value in
-  `MCu` (and the same value at state+0x02 in `MCm`); `levabak check`
-  passes. So the blank cell is not caused by a profile setpoint as such,
-  but appears when it differs from the machine-wide one (seen with the
-  profile's value lower). One other reading is not ruled out: the
-  blank dump was read about 16 s after the apply's restart, and no
-  other `MCu` was taken while the values differed.
+  `MCu` (and the same value at state+0x02 in `MCm`). The next backups
+  with the same two values (2026-12-10 21:03 and 21:13, 2026-12-15 20:19
+  and 21:29) have the cell blank again. A backup on 2026-12-15 with a
+  profile without its own setpoint in use (`Profiles/Use` another slot)
+  shows the number. So far the cell was blank only while the profile in
+  use had its own setpoint, but not always then; what decides it is not
+  known. `levabak check` passes either way.
+
+## Serial-menu writes
+
+One probe session on 2026-12-15 (#81,
+[runbooks/serial-menu-probe.md](runbooks/serial-menu-probe.md)): the
+barista typed each command on a second port-23 connection while medewid
+streamed and recorded; images were read through medewid. Values below
+are relative to the machine-wide PID 1 setpoint `S0`.
+
+- **Spelling.** `MCc` takes the function name with the spaces inside it
+  and none before a digit: `MCcPROFILE1`, `MCcSP USER1`,
+  `MCcTEMP RESET` work; `MCcPROFILE 1` does not.
+- **No reply.** A write gets no line back, accepted or not. The machine
+  sounds: a click on an accepted command, a long beep on a refused or
+  unknown one (an `MCs` typo too). Both are Buzzer settings ("Button
+  click", likely "Error"): with button clicks off, an accepted command is
+  silent. Only the report stream tells whether a write took effect: the
+  first report after it, 0.1–0.3 s later, shows the new setpoint or
+  profile.
+- **Every client sees every reply.** A reply to `MC?` on the second
+  connection also reached medewid's (the raw log noted a dropped line);
+  the report stream reaches every client.
+- **Selection.** `MCcPROFILEn` selects slot n; `selected_profile` names
+  it in the next report. The selection is stored (`Profiles/Use`,
+  0x04F9, followed each selection in the images). Selecting the profile
+  already in use during a shot's main phase was accepted and changed
+  nothing: the pressure target ramped on without a jump.
+- **`MC+`/`MC-` act on the setpoint in effect:** the machine-wide one
+  (state+0x02) while the profile in use has no setpoint of its own; that
+  profile's own setpoint (slot offset 0x67) while it has one; the eco
+  setpoint (0x0134) in eco. The machine-wide setpoint stays in the
+  latter two cases. `MC1` selected PID 1 (it was shown already).
+- **Step size.** It was 1.0 before the session. `MC#` cycles it
+  1.0 → 10 → 0.1 → 1.0, one step per command, without a reply.
+- **`SP USER1`** sets the stored machine-wide setpoint to `SP User 1`
+  and **PID 2's setpoint to the same value**, although PID 2's own
+  `SP User 1` was unset and PID 2 was off. **`TEMP RESET`** sets the
+  stored machine-wide setpoint to `Reset`; PID 2 stayed.
+- **When a step is stored.** Not after 1.1 s, not after 2.6 s; a single
+  step was in the image within 5.2 s (and in reads 18 s and 66 s after
+  a step).
+  Of three steps about 2 s apart only the first was stored 1 s after the
+  last; of three about 1 s apart none was 2.6 s after the last. That
+  rules out a 2-s save timer restarted by each step (the manual's "power
+  must stay on for about 2 s", p. 53, 234). Left open: a delay of about
+  5 s per step, or a periodic save every 5 s or more. Assumed: `MCm`
+  reads the EEPROM, not a copy in RAM.
+- **`Serial menu` permission off:** `MC?` is answered; `MCcPROFILEn` and
+  `MC-` get the long beep and change nothing.
+- **Eco and standby: a write wakes the machine and takes effect**, in
+  the same report (0.1–0.3 s). The manual says serial commands do not
+  end eco (p. 238); `MC-`, `MC+` and `MCcPROFILEn` do. In standby, with
+  a profile with its own setpoint in use, `MC-` lowered that profile's
+  setpoint. The display showed the old setpoint for a moment after the
+  wake; the stream had the new one.
+- Not probed: during a program; the step size after a restart; whether
+  the stream's setpoint follows a newly selected profile's own setpoint
+  (no slot had one inside the session's clamp); the dose names (they
+  start the pump).
 
 ## Shots and flushes
 
