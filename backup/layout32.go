@@ -38,14 +38,36 @@ var layout32 = Layout{Firmware: "3.2", Entries: sorted(
 	warmUpEntries32(),
 ), State: state32, Tables: tables32(), Checksum: checksum32, Ordered: ordered32, Ranges: ranges32(), Unset: unset32(), Words: words32, Switches: switches32}
 
-// unset32 are the entries whose 0 the menu shows as "-": the flood
-// pressure (its range's Off; mapped "0.7 -> 0.9 -> 0.7; 0 is -") and a
-// profile's PID 1 setpoint (mapped "- -> 93.3 -> -"; 0 is "no setpoint
-// of its own", see Profile.PID1C).
+// unset32 are the entries whose 0 the menu shows as "-". The evidence,
+// besides every backup showing "-" exactly where they hold 0:
+//
+//   - the flood pressure: its range's Off, mapped "0.7 -> 0.9 -> 0.7; 0
+//     is -";
+//   - a profile's PID 1 setpoint (0 is "no setpoint of its own", see
+//     Profile.PID1C), PID 2 setpoint, Resize PI, Resize S, Track, Cue,
+//     PI Wait and PI Repeat: mapped in slot 4, "- -> value -> -" (their
+//     entries); the other slots have the same structure. Track is the
+//     path of the flow and the time; Set writes the flow, so "-" sets
+//     the flow to 0 and leaves the time;
+//   - PID 1/SP User 1: mapped "- -> 92.2 -> -";
+//   - PID 1/SP User 2 and 3: the backups only (never set);
+//   - Warm-Up/Vent/Duration: the warm-up mapping of 2026-12-10 (0 is
+//     "-" there, see its entry).
+//
+// Not here: Profiles/Flood/PumpPwr (mapped "- -> 16 -> -"), whose raw 0
+// the MCu shows as a flow rate once a flow test ran, not as "-".
 func unset32() map[string]bool {
-	u := map[string]bool{"Profiles/Flood/Pressure": true}
+	u := map[string]bool{
+		"Profiles/Flood/Pressure": true,
+		"PID 1/SP User 1":         true,
+		"PID 1/SP User 2":         true,
+		"PID 1/SP User 3":         true,
+		"Warm-Up/Vent/Duration":   true,
+	}
 	for slot := 1; slot <= profileSlots; slot++ {
-		u[fmt.Sprintf("Profiles/Edit/%d/PID 1", slot)] = true
+		for _, f := range []string{"PID 1", "PID 2", "Resize PI", "Resize S", "Track", "Cue", "Edit PI.../Wait", "Edit PI.../Repeat"} {
+			u[fmt.Sprintf("Profiles/Edit/%d/%s", slot, f)] = true
+		}
 	}
 	return u
 }
