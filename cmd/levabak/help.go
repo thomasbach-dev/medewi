@@ -228,18 +228,19 @@ entries with an MCu path, not a guess, with a byte in the region the
 checksum covers, in the menu's order (from the MCu file; without one,
 in the image's order). Each value is written so that applying the
 unedited file changes nothing: every line comes back "already set".
-So a time with tenths is in seconds ("2.5s"), a setting the menu shows
-as a word is its number ("End": 1 is SUSTAIN), unset is "-", and a value
-already outside its range stays as it is. A path two entries share
-(a profile's Track: flow and time) is listed once, with the entry an
-apply sets (the flow). Profile names are not listed (no apply sets
-text). An entry whose bytes no value gives back is left out, with a
-line on stderr. --path narrows the object to a menu (--path
-'Profiles/'), --hide-unset leaves out the "-" values; leaving a path
-out of the file leaves that setting as it is. --fields and --eeprom are
-usage errors with it, and so is more than one backup. A backup without
-an MCm file, a damaged MCm dump or a firmware without a layout is an
-error (exit 1), as for write.`,
+The values are in the menu's forms: a time with its tenths
+("00m:02.5s"), a word where the layout knows it ("End": "SUSTAIN"),
+"on" or "off" for a switch, "-" where the menu shows 0 as "-", else the
+number; a value already outside its range stays as it is. A path two
+entries share (a profile's Track: flow and time) is listed once, with
+the entry an apply sets (the flow). Profile names are not listed (no
+apply sets text). An entry whose bytes no value gives back (a switch at
+another value than 0 or 1, say) is left out, with a line on stderr.
+--path narrows the object to a menu (--path 'Profiles/'), --hide-unset
+leaves out the "-" values; leaving a path out of the file leaves that
+setting as it is. --fields and --eeprom are usage errors with it, and
+so is more than one backup. A backup without an MCm file, a damaged MCm
+dump or a firmware without a layout is an error (exit 1), as for write.`,
 		examples: []string{
 			"  levabak show x.mcu.txt                                  # the settings of one backup",
 			"  levabak show --path 'PID 1/' --format csv BACKUP > pid1.csv  # one menu, as a spreadsheet",
@@ -353,10 +354,15 @@ record ":00000001FF" instead.
 MCu path, as show --eeprom --path PATH lists it, and fixes the settings
 checksum (it XORs the change into the checksum byte). VALUE is a number
 in the entry's unit; a unit after it is ignored ("3.3b"), and "-" means
-not set where the entry knows that (profile points, a profile's PID 1,
-also "-°"; Profiles/Flood/Pressure, where it is 0). A word stands for
-its number, in any case, where the layout knows it: a profile's End
-(STOP, SUSTAIN, FULL POWER) and Warm-Up/Signal (BUZZER, LED, BUZZ+LED).
+not set where the entry knows that, also with its unit ("-°"): the
+profile points, and 0 where the menu shows 0 as "-" (a profile's PID 1,
+PID 2, Resize PI, Resize S, Track, Cue, PI Wait and PI Repeat; PID 1/SP
+User 1-3; Profiles/Flood/Pressure; Warm-Up/Vent/Duration). A word
+stands for its number, in any case, where the layout knows it: a
+profile's End (STOP, SUSTAIN, FULL POWER), Warm-Up/Signal (BUZZER, LED,
+BUZZ+LED), and "on" (1) and "off" (0) for the switches Profiles/Execute
+PI, Profiles/Execute shot, Profiles/Drop ends PI and PID 1/Ramp&Soak/
+Warm-Up/Enabled (the MCu shows them as "/" and "-"; "/" is no value).
 Some entries have a text form of their own (show --eeprom's type
 column): mmss16 a time, "03m:30s", "3:30", with tenths "00m:02.5s", or
 seconds "2.5s"; angle8 a pump power as a phase
