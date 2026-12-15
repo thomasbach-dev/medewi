@@ -70,6 +70,18 @@ func (s *RunStats) Header() []string {
 	return out
 }
 
+// srcCols reports for each column of Header whether it is a srcmin or
+// srcmax, whose value is a source reference.
+func (s *RunStats) srcCols() []bool {
+	var out []bool
+	for i := range s.keys {
+		for _, a := range s.aggs[i] {
+			out = append(out, a.Name == "srcmin" || a.Name == "srcmax")
+		}
+	}
+	return out
+}
+
 // Values returns the aggregates of run n in Header order.
 func (s *RunStats) Values(n int) []AggValue {
 	var accs []Acc

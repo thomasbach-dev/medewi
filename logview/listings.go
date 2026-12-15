@@ -123,6 +123,15 @@ func relTo(dir, path string) string {
 	return rel
 }
 
+// relSrc is relTo for a source reference "path:line".
+func relSrc(dir, ref string) string {
+	i := strings.LastIndexByte(ref, ':')
+	if i < 0 {
+		return ref
+	}
+	return relTo(dir, ref[:i]) + ref[i:]
+}
+
 // WriteRuns lists runs: RUN KIND START T DURATION PEAK_BAR VOLUME_ML
 // TRUNCATED XML SRC, all of the run's first sample, then the Stats
 // columns (lowercase also in text). START is Run.Start in Loc (text) or
@@ -134,8 +143,9 @@ func WriteRuns(w io.Writer, f Format, runs []Run, opt RunsOptions) error {
 	}
 	header := []string{"run", "kind", "start", "t", "duration", "peak_bar", "volume_ml", "truncated", "xml", "src"}
 	var statCols []string
+	var srcCols []bool
 	if opt.Stats != nil {
-		statCols = opt.Stats.Header()
+		statCols, srcCols = opt.Stats.Header(), opt.Stats.srcCols()
 	}
 	var tw *tabwriter.Writer
 	var cw *csv.Writer
@@ -177,7 +187,11 @@ func WriteRuns(w io.Writer, f Format, runs []Run, opt RunsOptions) error {
 			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%.3f\t%s\t%s\t%s\t%s\t%s\t%s",
 				n, r.Kind, orDash(start), e.Offset.Seconds(), seconds(r.Duration), orDash(peak), orDash(vol),
 				yesNo(r.Truncated), orDash(r.XML), src)
-			for _, v := range stats {
+			for i, v := range stats {
+				if srcCols[i] && v.Str != nil {
+					rel := relSrc(opt.Dir, *v.Str)
+					v.Str = &rel
+				}
 				_, _ = fmt.Fprintf(tw, "\t%s", aggTextCell(v))
 			}
 			_, _ = fmt.Fprintln(tw)

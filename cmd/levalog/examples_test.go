@@ -275,3 +275,36 @@ func TestRunsSrcRelativeToDir(t *testing.T) {
 		t.Errorf("jsonl: %s, want the full path", got)
 	}
 }
+
+// TestRunsStatsSrcRelativeToDir: the srcmin/srcmax columns of --stats
+// follow SRC: relative to --dir in text, the full path in csv and jsonl.
+func TestRunsStatsSrcRelativeToDir(t *testing.T) {
+	noEnv(t)
+	dir, _ := exampleDir(t)
+	xml := runXML(t)
+	lastOf := func(args ...string) string {
+		t.Helper()
+		args = append([]string{"--xml", xml, "runs", "--dir", dir, "--stats", "pressure", "--agg", "srcmax"}, args...)
+		code, out, errs := runCmd(t, args...)
+		if code != 0 || errs != "" {
+			t.Fatalf("%q: exit %d, stderr %q", args, code, errs)
+		}
+		ls := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		return ls[len(ls)-1]
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.jsonl.gz"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files %q, %v", files, err)
+	}
+	name := filepath.Base(files[0])
+	f := strings.Fields(lastOf())
+	if got := f[len(f)-1]; !strings.HasPrefix(got, name+":") {
+		t.Errorf("text: srcmax %q, want %s:N", got, name)
+	}
+	if got := lastOf("--format", "csv"); !strings.Contains(got, ","+dir+"/") || strings.Count(got, dir) != 2 {
+		t.Errorf("csv: %q, want the full path twice", got)
+	}
+	if got := lastOf("--format", "jsonl"); !strings.Contains(got, `"pressure_srcmax":"`+dir) {
+		t.Errorf("jsonl: %s, want the full path", got)
+	}
+}
