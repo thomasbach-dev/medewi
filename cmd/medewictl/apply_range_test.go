@@ -133,3 +133,21 @@ func TestApplyOutOfRangeUsage(t *testing.T) {
 		}
 	}
 }
+
+// A retry whose apply cannot be read says so in the question: no silent
+// gap where the warning would be.
+func TestApplyRetryUnreadPlanNote(t *testing.T) {
+	f, srv := newFake(t)
+	other := outOfRangePlan()
+	other.ID, other.State = "zzzzzz", "open"
+	f.polls = []any{other}
+	tty := newTTY("no\n")
+	_, _, _ = execApply(t, srv, tty, "apply", "--retry", testID)
+	if len(tty.writes) != 1 {
+		t.Fatalf("tty %q", tty.writes)
+	}
+	inOrder(t, tty.writes[0], "note: the apply could not be read", "This resets the controller.")
+	if strings.Contains(tty.writes[0], rangeWarn) {
+		t.Errorf("warning for another apply: %q", tty.writes[0])
+	}
+}

@@ -519,10 +519,12 @@ func (c *applyClient) restart(action, id string, yes bool) int {
 	sum := fmt.Sprintf("%s %s: medewid sends %s.\n", action, id, what)
 	if action == "retry" {
 		// The new image carries the plan's values; a rollback sends the old
-		// ones, so it has nothing to warn about. A plan that cannot be read
-		// leaves the warning out: the retry does not depend on it.
+		// ones, so it has nothing to warn about. The retry does not depend
+		// on the plan, but the question says so when it could not be read.
 		if p, err := c.getApply(); err == nil && p != nil && p.ID == id {
 			sum += outOfRangeWarning(outOfRange(p.Changes))
+		} else {
+			sum += "note: the apply could not be read; values outside the menu's range, if any, are not shown here\n"
 		}
 	}
 	sum += resetText
