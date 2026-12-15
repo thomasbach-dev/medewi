@@ -39,6 +39,7 @@ type Brew struct {
 	VersionID *int64 // the linked recipe version; nil when unlinked
 	// Of the linked version; zero values when unlinked.
 	RecipeID   *int64
+	CoffeeID   *int64 // the coffee of the version's batch
 	VersionSeq int
 	CoffeeName string
 	DrinkName  string
@@ -224,7 +225,7 @@ func (s *Store) ClearRelease(ctx context.Context) error {
 const brewSelect = `SELECT b.id, b.started_at, b.ended_at, b.kind,
 	b.duration_s, b.peak_bar, b.volume_ml, b.notes,
 	b.reported_label, b.reported_setpoint_c, b.reported_profile_id,
-	b.link, b.recipe_version_id, r.id, v.seq, c.name, d.name,
+	b.link, b.recipe_version_id, r.id, v.seq, c.id, c.name, d.name,
 	b.grams_in_g, b.grams_out_g, b.suggested_recipe_id, ba.grams_in
 	FROM brews b
 	LEFT JOIN recipe_versions v ON v.id = b.recipe_version_id
@@ -241,11 +242,11 @@ func scanBrew(row rowScanner) (Brew, error) {
 		dur, peak, volume, setpoint       sql.NullFloat64
 		gin, gout, bgin                   sql.NullFloat64
 		profile, version, recipe, suggest sql.NullInt64
-		seq                               sql.NullInt64
+		seq, coffeeID                     sql.NullInt64
 	)
 	if err := row.Scan(&b.ID, &started, &ended, &kind, &dur, &peak, &volume, &b.Notes,
 		&b.Reported.Label, &setpoint, &profile,
-		&b.Link, &version, &recipe, &seq, &coffee, &drink,
+		&b.Link, &version, &recipe, &seq, &coffeeID, &coffee, &drink,
 		&gin, &gout, &suggest, &bgin); err != nil {
 		return Brew{}, err
 	}
@@ -264,7 +265,7 @@ func scanBrew(row rowScanner) (Brew, error) {
 	b.VolumeML = nf(volume)
 	b.Reported.SetpointC = nf(setpoint)
 	b.Reported.ProfileID = ni(profile)
-	b.VersionID, b.RecipeID = ni(version), ni(recipe)
+	b.VersionID, b.RecipeID, b.CoffeeID = ni(version), ni(recipe), ni(coffeeID)
 	b.VersionSeq, b.CoffeeName, b.DrinkName = int(seq.Int64), coffee.String, drink.String
 	b.GramsInG, b.GramsOutG = nf(gin), nf(gout)
 	b.SuggestedRecipeID = ni(suggest)
@@ -326,6 +327,12 @@ func (s *Store) BrewsBetween(ctx context.Context, since, until *time.Time, limit
 
 // Points returns a brew's curve in recorded order, or ErrNotFound.
 func (s *Store) Points(ctx context.Context, brewID int64) ([]Point, error) {
+	return s.PointsFrom(ctx, brewID, 0)
+}
+
+// PointsFrom returns a brew's curve in recorded order without the first
+// from points, or ErrNotFound. A from at or past the count gives none.
+func (s *Store) PointsFrom(ctx context.Context, brewID int64, from int) ([]Point, error) {
 	var one int
 	if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM brews WHERE id = ?`, brewID).Scan(&one); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -334,7 +341,8 @@ func (s *Store) Points(ctx context.Context, brewID int64) ([]Point, error) {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT t_ms, temp, setpoint, pressure, flow, heat,
-		pressure_setpoint, volume, ticks FROM brew_points WHERE brew_id = ? ORDER BY seq`, brewID)
+		pressure_setpoint, volume, ticks FROM brew_points WHERE brew_id = ? ORDER BY seq
+		LIMIT -1 OFFSET ?`, brewID, from)
 	if err != nil {
 		return nil, err
 	}

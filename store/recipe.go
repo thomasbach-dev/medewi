@@ -27,6 +27,7 @@ type RecipeVersion struct {
 // Recipe is the recipe of one drink from one batch, with its newest version.
 type Recipe struct {
 	ID, BatchID, DrinkID  int64
+	CoffeeID              int64 // the batch's
 	CoffeeName, DrinkName string
 	GramsIn               *float64 // the batch's
 	DosesLeft             *int     // the batch's
@@ -222,7 +223,7 @@ func (s *Store) Recipe(ctx context.Context, id int64) (Recipe, error) {
 	if err != nil {
 		return Recipe{}, err
 	}
-	r.CoffeeName, r.GramsIn, r.DosesLeft, r.BatchFinished = b.CoffeeName, b.GramsIn, b.DosesLeft(), b.FinishedAt != nil
+	r.CoffeeID, r.CoffeeName, r.GramsIn, r.DosesLeft, r.BatchFinished = b.CoffeeID, b.CoffeeName, b.GramsIn, b.DosesLeft(), b.FinishedAt != nil
 	r.Current, err = scanVersion(s.db.QueryRowContext(ctx,
 		versionSelect+` WHERE v.recipe_id = ? ORDER BY v.seq DESC LIMIT 1`, id))
 	if err != nil {

@@ -51,6 +51,16 @@ func TestAddRecipe(t *testing.T) {
 	if r.GramsIn == nil || *r.GramsIn != 18 {
 		t.Errorf("GramsIn = %v, want 18", r.GramsIn)
 	}
+	if r.CoffeeID != cid {
+		t.Errorf("Recipe CoffeeID = %d, want %d", r.CoffeeID, cid)
+	}
+	all, err := s.Recipes(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || all[0].CoffeeID != cid {
+		t.Errorf("Recipes = %+v, want one with CoffeeID %d", all, cid)
+	}
 	if rt := r.Ratio(); rt == nil || *rt != 2.5 {
 		t.Errorf("Ratio = %v, want 2.5", rt)
 	}
