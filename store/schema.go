@@ -20,7 +20,7 @@ var ErrOldSchema = errors.New("store: database of the old schema")
 var ErrConflict = errors.New("store: conflict")
 
 // schemaUserVersion is the PRAGMA user_version this code reads and writes.
-const schemaUserVersion = 5
+const schemaUserVersion = 6
 
 // ErrStale is returned when a write was made on top of a state that is no
 // longer the newest.
@@ -36,6 +36,22 @@ const schemaV5 = `
 ALTER TABLE brew_points ADD COLUMN pressure_setpoint REAL;
 ALTER TABLE brew_points ADD COLUMN volume REAL;
 ALTER TABLE brew_points ADD COLUMN ticks INTEGER;
+`
+
+// schemaV6 adds the maintenance log: what was done to the machine, when,
+// and when the entry was made. source says where the entry came from;
+// "manual" is the only one so far, and a detected program run can use
+// another value later without a new migration. Times use ts().
+const schemaV6 = `
+CREATE TABLE maintenance (
+	id INTEGER PRIMARY KEY,
+	kind TEXT NOT NULL,
+	done_at TEXT NOT NULL,
+	note TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	source TEXT NOT NULL DEFAULT 'manual'
+);
+CREATE INDEX maintenance_done ON maintenance (kind, done_at);
 `
 
 // schema is the version 1 schema, applied to a new, empty database before
@@ -234,7 +250,7 @@ func (s *Store) initSchema() error {
 		return nil
 	case version == 0 && tables == 0, version >= 1 && version < schemaUserVersion:
 		// steps[i] takes a database from version i to i+1.
-		steps := []string{schema, schemaV2, schemaV3, schemaV4, schemaV5}
+		steps := []string{schema, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6}
 		for _, q := range steps[version:] {
 			if _, err := tx.Exec(q); err != nil {
 				return err

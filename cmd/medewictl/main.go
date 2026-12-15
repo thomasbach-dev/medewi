@@ -151,6 +151,17 @@ func usage(w io.Writer) {
   profile unarchive ID       a profile is never changed or deleted; only its
                              name, its "made from" and its archive mark are
 
+  maintenance [last]         the last time each kind was done, never if not
+  maintenance list [--kind KIND] [--since T] [--until T] [--limit N]
+                             the log, newest first (default 20)
+  maintenance add KIND [--at TIME] [--note TEXT]
+                             enter what was done (--at default: now)
+  maintenance set ID [--kind KIND] [--at TIME] [--note TEXT]
+  maintenance remove ID      correct an entry, or delete a wrong one
+                             KIND is backflush-water, backflush-detergent,
+                             descale, group-gasket, shower-screen or
+                             water-filter
+
   --format json, after the action, on every command that prints a record
   or a list (not on power, mark, note, release, reclaim, backup, export,
   recipe default|next, apply --confirm|--retry|--rollback|--close): one

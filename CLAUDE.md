@@ -30,7 +30,9 @@ and profiles as one JSON document; the panel (`daemon/panel*.go`,
 `daemon/panel/`: Go templates and htmx) has a regular's view (pick a
 drink, see the steps) and a barista's view (last shot, recipes, an
 "adjust" form, the machine controls); it sets no temperature and sends
-the machine nothing new. Recipe execution is still to come.
+the machine nothing new; `medewictl maintenance` is a hand-kept log of
+backflushes, descales and part changes (schema 6). Recipe execution is
+still to come.
 Start with
 [docs/architecture.md](docs/architecture.md); decisions live in
 [docs/decisions/](docs/decisions/), plans in `docs/superpowers/plans/`,

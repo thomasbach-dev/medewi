@@ -300,6 +300,8 @@ medewictl brew show 42                                      # one brew: what it 
 medewictl brew points 42 --every 1s                         # its curve from the database: pressure and setpoint, flow, volume, temperature
 medewictl brew move 42 --to 2                               # a shot is linked once, when it ends; move it by hand
 medewictl brew weigh 42 --in 18.2 --out 44                  # grams in and out of this shot
+medewictl maintenance add descale --note "citric acid"      # the maintenance log: add|list|set|remove; bare: last time per kind
+medewictl maintenance                                       # backflush-water ... water-filter: last day and "6 days ago", or never
 medewictl export --output export.json                       # everything as one JSON document, for an agent
 medewictl export --coffee 1                                 # one coffee with all its batches
 medewictl export --batch 1 --curve                          # one batch, with every shot's curve

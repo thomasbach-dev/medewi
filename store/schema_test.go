@@ -130,7 +130,7 @@ func TestOpenRefusesUnknownVersion(t *testing.T) {
 		_ = s2.Close()
 		t.Fatal("Open accepted user_version 7")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 7 (want 5)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 7 (want 6)") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -150,7 +150,7 @@ func TestOpenRefusesForeignTables(t *testing.T) {
 		_ = s.Close()
 		t.Fatal("Open accepted a foreign database")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 0 (want 5)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 0 (want 6)") {
 		t.Errorf("err = %v", err)
 	}
 	db, err = sql.Open("sqlite", "file:"+path)
@@ -417,16 +417,16 @@ func TestOpenRefusesNewer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 6`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version = 7`); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
 	s, err := Open(path)
 	if err == nil {
 		_ = s.Close()
-		t.Fatal("Open accepted user_version 6")
+		t.Fatal("Open accepted user_version 7")
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version 6 (want 5)") {
+	if !strings.Contains(err.Error(), "unsupported schema version 7 (want 6)") {
 		t.Errorf("err = %v", err)
 	}
 }

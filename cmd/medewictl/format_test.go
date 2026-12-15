@@ -65,6 +65,12 @@ func formatCases() []formatCase {
 		{name: "machine read", reply: `{"read":` + readBody + `,"changed":true}`, args: []string{"machine", "read"}, key: "changed", value: true},
 		{name: "machine show", lists: map[string]string{"/api/machine": `{"read":` + readBody + `,"stale":true,"stale_label":"TEST C","last_refusal":null}`}, args: []string{"machine", "show"}, key: "stale", value: true},
 		{name: "machine history", lists: map[string]string{"/api/machine/reads": `{"reads":[` + readBody + `]}`}, args: []string{"machine", "history"}, array: true, key: "id", value: 3.0, length: 1},
+		{name: "maintenance last", lists: map[string]string{"/api/maintenance/last": maintLast}, args: []string{"maintenance", "last"}, array: true, key: "kind", value: "backflush-water", length: 6},
+		{name: "maintenance bare", lists: map[string]string{"/api/maintenance/last": maintLast}, args: []string{"maintenance"}, array: true, key: "kind", value: "backflush-water", length: 6},
+		{name: "maintenance list", lists: map[string]string{"/api/maintenance": "[" + maintDescale + "]"}, args: []string{"maintenance", "list"}, array: true, key: "id", value: 3.0, length: 1},
+		{name: "maintenance add", reply: maintDescale, args: []string{"maintenance", "add", "descale"}, key: "id", value: 3.0},
+		{name: "maintenance set", lists: map[string]string{"/api/maintenance/3": maintDescale}, reply: maintDescale, args: []string{"maintenance", "set", "3", "--note", "x"}, key: "id", value: 3.0},
+		{name: "maintenance remove", reply: maintDescale, args: []string{"maintenance", "remove", "3"}, key: "id", value: 3.0},
 		{name: "status", lists: map[string]string{"/api/status": statusJSON}, args: []string{"status"}, key: "power", value: "eco"},
 	}
 }
@@ -132,6 +138,7 @@ func TestFormatJSONEmptyList(t *testing.T) {
 		{"coffee", "list"},
 		{"drink", "list"},
 		{"batch", "list"},
+		{"maintenance", "list"},
 		{"recipe", "list"},
 		{"profile", "list"},
 		{"machine", "history"},

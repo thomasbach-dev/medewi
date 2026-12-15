@@ -321,3 +321,20 @@ type Step struct {
 	At   time.Time `json:"at"`
 	Text string    `json:"text"`
 }
+
+// Maintenance is one entry of the maintenance log. Kind is one of the keys
+// of package maintenance.
+type Maintenance struct {
+	ID        int64     `json:"id"`
+	Kind      string    `json:"kind"`
+	DoneAt    time.Time `json:"done_at"`
+	Note      string    `json:"note"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// MaintenanceLast is the newest entry of one kind; Last is null when none
+// was made.
+type MaintenanceLast struct {
+	Kind string       `json:"kind"`
+	Last *Maintenance `json:"last"`
+}
