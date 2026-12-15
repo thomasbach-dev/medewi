@@ -392,9 +392,11 @@ medewid renders the panel itself
   (`html/template`), embedded in the binary. A page is made of parts:
   elements with an id that ask for themselves again every 2 s
   (`GET /panel/…`). A form in a part posts to a `/panel/` route and gets
-  the part back. [htmx](https://htmx.org) does the swapping; it is the
-  one script the panel does not write itself, fetched and pinned by the
-  flake (`htmx` in `flake.nix`) and not in the repository.
+  the part back. [htmx](https://htmx.org) does the swapping. It and
+  [uPlot](https://github.com/leeoniya/uPlot) (a script and a style sheet,
+  for the shot chart) are the files the panel does not write itself:
+  fetched and pinned by the flake (`fetchedStatic` in `flake.nix`),
+  embedded in medewid and not in the repository.
 - **The rules are Go.** What a screen shows is built in
   `daemon/panelview.go` from store values and the daemon's status, with
   tests that read the HTML. The panel's handlers (`daemon/panel_*.go`)
@@ -405,13 +407,33 @@ medewid renders the panel itself
   view: the last shot, the recipes, today's shots, the machine controls.
   The cookie is no permission; both views are open to every client that
   reaches medewid.
+- **The shot chart** ([design](superpowers/specs/2026-12-15-shot-ui-design.md)).
+  The barista's view and a shot's page carry a chart element that Go
+  renders with the brew's id, whether it is open, and the shot behind it
+  (the previous shot of the same coffee, chosen in Go). `chart.js` draws
+  it with uPlot from `GET /panel/shots/{id}/points?from=N`: the brew's
+  points by columns, without the first N. A running shot is asked again
+  about three times a second, from the pump's start until the answer
+  says it has ended; the running card's clock shows its time. The chart
+  outlives the card around it: when htmx replaces the card, the chart of
+  the same shot moves into the new one, so the finished card takes the
+  running chart over. Which series are on, and whether the shot behind
+  is drawn, is kept in the browser's `localStorage` (`medewi.chart`).
+  `chart.js` decides nothing about shots and has no automated test; it
+  was checked in a browser against `levasim`.
+- **Lists.** `GET /panel/coffees/{id}/shots` lists the shots of one
+  coffee, 50 at a time, with a line where the recipe's version changed
+  saying what changed; with `?pick=ID` it picks another shot to draw
+  behind a chart. `GET /panel/shots/older` is a plain list of every
+  brew by day, flushes included.
 - **`panel.js`** keeps what the user did. A part is not replaced while
   the user is in one of its fields, has typed something unsaved, has a
-  fold-out open, waits for a form's answer, or for 8 s after a message
-  appeared in it. An action in a part with unsaved typing in another
-  form is not sent; the part says "Save what you typed first". When
-  medewid does not answer, a line at the top says so. The script has no
-  automated test; it was checked in a browser.
+  fold-out open, waits for a form's answer, while a chart in it runs or
+  has a finger on it, or for 8 s after a message appeared in it. An
+  action in a part with unsaved typing in another form is not sent; the
+  part says "Save what you typed first". When medewid does not answer, a
+  line at the top says so. The script has no automated test; it was
+  checked in a browser.
 - **No outside resource, no cross-site post.** The pages load nothing
   from another host, and every route sits under the handler's
   `http.CrossOriginProtection`.

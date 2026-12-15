@@ -5,7 +5,7 @@ captures/
 .claude/settings.local.json
 .envrc
 /private/
-# Fetched and pinned by the flake; the dev shell puts it here (flake.nix).
+# Fetched and pinned by the flake; the dev shell puts them here (flake.nix).
 /daemon/panel/static/htmx.min.js
 /daemon/panel/static/uplot.min.js
 /daemon/panel/static/uplot.min.css
