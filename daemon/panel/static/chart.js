@@ -229,10 +229,14 @@ function chartChip(c, d) {
   return b;
 }
 
-// chartAt is the index of the point of shot s nearest to t ms; -1 for none.
+// chartAt is the index of the point of shot s nearest to t ms; -1 for
+// none, and for a t before or after the shot by more than one sample
+// interval (its mean step), so that a shot that has ended shows a dash.
 function chartAt(s, t) {
   var a = s.t_ms, lo = 0, hi = a.length - 1;
   if (hi < 0 || t == null) return -1;
+  var step = hi > 0 ? (a[hi] - a[0]) / hi : 0;
+  if (t < a[0] - step || t > a[hi] + step) return -1;
   while (lo < hi) {
     var m = (lo + hi) >> 1;
     if (a[m] < t) lo = m + 1; else hi = m;
