@@ -100,13 +100,10 @@
     {{- if .CanAdjust}}
     <a class="button act" href="/panel/recipes/{{.Recipe.RecipeID}}/adjust?shot={{.ID}}">Adjust the recipe</a>
     {{- end}}
-    {{- if .PreviousID}}
-    <a href="/panel/shots/{{.PreviousID}}">previous shot of this coffee</a>
-    {{- end}}
-    {{- if .CoffeeID}}
-    <a href="/panel/coffees/{{.CoffeeID}}/shots">shots of this coffee</a>
-    {{- end}}
   </div>
+  {{- if .CoffeeID}}
+  <p class="meta">{{if .PreviousID}}<a href="/panel/shots/{{.PreviousID}}">previous shot of this coffee</a> · {{end}}<a href="/panel/coffees/{{.CoffeeID}}/shots">shots of this coffee</a></p>
+  {{- end}}
 </div>{{end}}
 
 {{define "chart"}}

@@ -143,10 +143,14 @@ func TestPanelShotBehind(t *testing.T) {
 		`<a href="/panel/coffees/`+id(*e.brewOf(d).CoffeeID)+`/shots?pick=`+id(d)+`">other…</a>`,
 		prev, `href="/panel/shots/`+id(a)+`"`)
 	lacksHTML(t, body, behind(other))
+	// The two links sit in a line of their own below the row of actions,
+	// so the row's button keeps one line on a phone.
+	coffee := `<a href="/panel/coffees/` + id(*e.brewOf(d).CoffeeID) + `/shots">shots of this coffee</a>`
+	wantHTML(t, body, `<p class="meta"><a href="/panel/shots/`+id(a)+`">`+prev+`</a> · `+coffee+`</p>`)
 
 	body = e.get(shotPath(a, ""), "barista")
 	lacksHTML(t, body, "data-behind", "behind:", prev)
-	wantHTML(t, body, "shots of this coffee")
+	wantHTML(t, body, `<p class="meta">`+coffee+`</p>`)
 
 	body = e.get(shotPath(unlinked, ""), "barista")
 	lacksHTML(t, body, "data-behind", "behind:", prev, "shots of this coffee")
