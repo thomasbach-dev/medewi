@@ -260,3 +260,19 @@ func TestWriteApplyForm(t *testing.T) {
 		}
 	}
 }
+
+// The settings file keeps its forms: a time with tenths in seconds.
+func TestApplyFormKeepsSecondsForm(t *testing.T) {
+	l, _ := LayoutFor("3.2")
+	img := backuptest.Image32()
+	img[warmUpEnd32] = 25                                 // 2.5 s
+	img[warmUpFlush32], img[warmUpFlush32+1] = 0x35, 0x08 // 03m:30.1s
+	img[warmUpFlush32+2] = 20                             // 2 s
+	vals, _ := l.ApplyForm(nil, img, "Warm-Up/")
+	want := map[string]string{"Warm-Up/End": "2.5s", "Warm-Up/1/Time": "210.1s", "Warm-Up/1/Duration": "00m:02s"}
+	for _, v := range vals {
+		if w, ok := want[v.Path]; ok && v.Value != w {
+			t.Errorf("%s = %q, want %q", v.Path, v.Value, w)
+		}
+	}
+}
