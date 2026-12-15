@@ -29,7 +29,8 @@ import (
 
 // running is a medewid run() started in a goroutine by start.
 type running struct {
-	addr   string
+	addr   string // API listener
+	health string // health listener
 	done   chan struct{}
 	exit   chan int
 	once   sync.Once
@@ -61,10 +62,11 @@ func init() { settle = 50 * time.Millisecond }
 func start(t *testing.T, args ...string) *running {
 	t.Helper()
 	r := &running{done: make(chan struct{}), exit: make(chan int, 1)}
-	ready := make(chan string, 1)
+	ready := make(chan boundAddrs, 1)
 	go func() { r.exit <- run(args, &r.stderr, ready, r.done) }()
 	select {
-	case r.addr = <-ready:
+	case b := <-ready:
+		r.addr, r.health = b.api, b.health
 	case c := <-r.exit:
 		t.Fatalf("exited early with %d\nstderr: %s", c, r.stderr.String())
 	case <-time.After(5 * time.Second):
@@ -104,16 +106,6 @@ func runExit(t *testing.T, args ...string) (int, string) {
 	}
 }
 
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().String()
-}
-
 // startSim runs a sim answering MC? with XML=synthetic and returns its address
 // and the spec path (synthetic.xml, so SpecName is "synthetic").
 func startSim(t *testing.T) (addr, xml string) {
@@ -137,7 +129,7 @@ func baseArgs(t *testing.T, machine, xml string) []string {
 		"--db", filepath.Join(t.TempDir(), "m.db"),
 		"--listen", "127.0.0.1:0",
 		"--raw-dir", filepath.Join(t.TempDir(), "raw"),
-		"--health-addr", freeAddr(t),
+		"--health-addr", "127.0.0.1:0",
 	}
 }
 
@@ -213,7 +205,7 @@ func TestRawLogEnv(t *testing.T) {
 	t.Setenv("MEDEWID_RAW_MAX_MB", "1")
 	args := []string{
 		"--machine", machine, "--xml", xml, "--insecure-http", "--listen", "127.0.0.1:0",
-		"--health-addr", freeAddr(t), "--db", filepath.Join(t.TempDir(), "m.db"),
+		"--health-addr", "127.0.0.1:0", "--db", filepath.Join(t.TempDir(), "m.db"),
 	}
 	r := start(t, args...)
 	if code := r.shutdown(); code != 0 {
@@ -391,8 +383,7 @@ func TestHealthPlaintext(t *testing.T) {
 	clearEnv(t)
 	machine, xml := startSim(t)
 	args := append(baseArgs(t, machine, xml), "--insecure-http")
-	health := args[len(args)-2] // --health-addr value, set by baseArgs
-	start(t, args...)
+	health := start(t, args...).health
 
 	resp, err := http.Get("http://" + health + "/healthz")
 	if err != nil {
@@ -418,7 +409,7 @@ func TestEnvFallback(t *testing.T) {
 	t.Setenv("MEDEWI_MACHINE_ADDR", machine)
 	t.Setenv("MEDEWI_XML_PATH", xml)
 	args := []string{
-		"--insecure-http", "--listen", "127.0.0.1:0", "--health-addr", freeAddr(t),
+		"--insecure-http", "--listen", "127.0.0.1:0", "--health-addr", "127.0.0.1:0",
 		"--db", filepath.Join(t.TempDir(), "m.db"),
 	}
 	r := start(t, args...)
