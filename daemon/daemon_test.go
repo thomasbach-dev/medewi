@@ -57,11 +57,10 @@ func TestStatusFollowsStream(t *testing.T) {
 		t.Errorf("Setpoint = %v, want 93", st.Setpoint)
 	}
 	stop()
-	// The sim reads the final command asynchronously.
-	waitFor(t, "MC<space> at shutdown", func() bool {
-		rcv := s.Received()
-		return len(rcv) > 0 && rcv[len(rcv)-1] == "MC "
-	})
+	waitSimHandled(t, s)
+	if rcv := s.Received(); len(rcv) == 0 || rcv[len(rcv)-1] != "MC " {
+		t.Errorf("last command not \"MC \": %q", rcv)
+	}
 	assertOnlyAllowed(t, s)
 }
 
@@ -389,7 +388,9 @@ func TestStalledStreamReconnects(t *testing.T) {
 		st := d.Status()
 		return st.Connected && st.SpecOK && count(s.Received(), "MCr") >= 2
 	})
+	_ = c.Close() // the sim counts the second client until it hangs up
 	stop()
+	waitSimHandled(t, s)
 	assertOnlyAllowed(t, s)
 }
 

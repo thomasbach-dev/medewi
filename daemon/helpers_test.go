@@ -264,6 +264,15 @@ func count(cmds []string, want string) int {
 	return n
 }
 
+// waitSimHandled waits until the sim has handled everything medewid sent:
+// a client counts until then. Call it after stop (or Release), before the
+// test reads what the sim received; medewid's last bytes may still be unread
+// when the daemon has returned.
+func waitSimHandled(t *testing.T, s *sim.Server) {
+	t.Helper()
+	waitFor(t, "the sim to handle all medewid sent", func() bool { return s.Clients() == 0 })
+}
+
 // assertOnlyAllowed fails if the daemon sent anything but the handshake and
 // stream commands, plus the extra commands a test expects.
 func assertOnlyAllowed(t *testing.T, s *sim.Server, extra ...string) {

@@ -226,7 +226,7 @@ func TestShutdownStopsAfterSample(t *testing.T) {
 		waitActive(t, d)
 		waitFor(t, "a sample", func() bool { return count(s.Received(), "MC@") >= 1 })
 		stop()
-		waitFor(t, "the sim to handle all medewid sent", func() bool { return s.Clients() == 0 })
+		waitSimHandled(t, s)
 		if cmds := s.Received(); cmds[len(cmds)-1] != "MC " {
 			t.Fatalf("last command %q, want \"MC \": %q", cmds[len(cmds)-1], cmds[max(0, len(cmds)-4):])
 		}
@@ -259,6 +259,7 @@ func TestNoSamplingByDefault(t *testing.T) {
 	waitActive(t, d)
 	time.Sleep(200 * time.Millisecond)
 	stop()
+	waitSimHandled(t, s)
 	assertOnlyAllowed(t, s)
 }
 
