@@ -53,11 +53,51 @@ type shotLine struct {
 	Flush         bool // a flush cannot be opened
 }
 
-// shotsData is the barista's shots part: the last shot and today's others.
+// runningCard is the card of the brew that is open.
+type runningCard struct {
+	Recipe *store.Recipe // what the shot would count for now; nil for none
+	Link   string        // "next" or "default"; "" without a recipe
+	Chart  chartData     // Open true
+}
+
+// shotsData is the barista's shots part: the running shot or the last
+// shot, and today's others.
 type shotsData struct {
 	BrewOpen bool
+	Running  *runningCard
 	Last     *shotCard
 	Earlier  []shotLine
+}
+
+// runningOf is the card of the open brew b: its recipe is the choice's
+// next while that holds, else the default.
+func (a *api) runningOf(ctx context.Context, b store.Brew, now time.Time) (*runningCard, error) {
+	st := a.d.Store()
+	c, err := st.Choice(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	rc := &runningCard{Chart: chartData{BrewID: b.ID, Open: true, Points: true}}
+	id := c.NextRecipeID
+	rc.Link = "next"
+	if id == nil {
+		id, rc.Link = c.DefaultRecipeID, "default"
+	}
+	if id == nil {
+		rc.Link = ""
+		return rc, nil
+	}
+	r, err := st.Recipe(ctx, *id)
+	if err != nil {
+		return nil, err
+	}
+	rc.Recipe = &r
+	prev, err := st.PreviousShot(ctx, r.CoffeeID, b.StartedAt)
+	if err != nil {
+		return nil, err
+	}
+	rc.Chart.Behind = a.behindOf(prev)
+	return rc, nil
 }
 
 // shotView builds shot cards for one request.
@@ -126,7 +166,12 @@ func (a *api) shotsPart(ctx context.Context) (shotsData, error) {
 		return out, err
 	}
 	last := lastShot(recent)
-	if last != nil {
+	if out.BrewOpen && len(recent) > 0 && recent[0].EndedAt == nil {
+		if out.Running, err = a.runningOf(ctx, recent[0], now); err != nil {
+			return out, err
+		}
+	}
+	if last != nil && out.Running == nil {
 		c, err := v.card(*last, "", "", "")
 		if err != nil {
 			return out, err
@@ -139,8 +184,8 @@ func (a *api) shotsPart(ctx context.Context) (shotsData, error) {
 		return out, err
 	}
 	for _, b := range today {
-		if b.EndedAt == nil || (last != nil && b.ID == last.ID) {
-			continue // the running brew has its own line; the last shot its card
+		if b.EndedAt == nil || (out.Last != nil && b.ID == last.ID) {
+			continue // the running brew has its card; the last shot, when it has one, too
 		}
 		out.Earlier = append(out.Earlier, shotLine{
 			ID: b.ID, At: b.StartedAt.In(v.loc), Kind: b.Kind, Drink: b.DrinkName, Coffee: b.CoffeeName,

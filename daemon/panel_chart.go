@@ -70,10 +70,15 @@ func (a *api) behind(ctx context.Context, b store.Brew, with string) (*behindSho
 			return nil, err
 		}
 	}
+	return a.behindOf(shot), nil
+}
+
+// behindOf is shot as the shot drawn behind a chart; nil for nil.
+func (a *api) behindOf(shot *store.Brew) *behindShot {
 	if shot == nil {
-		return nil, nil
+		return nil
 	}
-	return &behindShot{ID: shot.ID, At: shot.StartedAt.In(a.d.tn.now().Location()), DurationS: shot.DurationS}, nil
+	return &behindShot{ID: shot.ID, At: shot.StartedAt.In(a.d.tn.now().Location()), DurationS: shot.DurationS}
 }
 
 func (a *api) panelChartRoutes(mux *http.ServeMux) {

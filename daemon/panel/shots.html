@@ -1,10 +1,21 @@
 {{define "shots"}}<section id="shots" hx-get="/panel/shots" hx-trigger="every 2s [panelIdle(this)]" hx-swap="outerHTML">
+  {{- if .Running}}
+  <h2 class="running">Shot running</h2>
+  <div class="card shot">
+    <span class="clockbig" data-chart-clock></span>
+    {{- with .Running.Recipe}}
+    <div class="name">{{.DrinkName}}<span class="coffee">{{.CoffeeName}}</span></div>
+    <div class="meta">{{$.Running.Link}} · target {{num .Current.TargetOutG}} g out</div>
+    {{- else}}
+    <div class="name">Shot<span class="coffee">not linked</span></div>
+    {{- end}}
+    {{- template "chart" .Running.Chart}}
+  </div>
+  {{- else}}
   <h2>Last shot</h2>
-  {{- if .BrewOpen}}
-  <p class="said">A shot is running.</p>
-  {{- end}}
   {{- if .Last}}{{template "shot" .Last}}{{else}}
   <p class="meta">No shot yet.</p>
+  {{- end}}
   {{- end}}
   {{- if .Earlier}}
   <h2>Earlier today</h2>
