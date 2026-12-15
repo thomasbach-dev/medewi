@@ -82,12 +82,17 @@ func main() {
 	os.Exit(code)
 }
 
+// boundAddrs are the addresses run's listeners are bound to, which differ
+// from the flags when a port is 0.
+type boundAddrs struct{ api, health string }
+
 // run parses args, starts the daemon and its listeners and serves until done
 // is closed, then shuts down and returns the exit code (0 ok, 1 runtime
 // error, 2 usage or configuration error). ready, if non-nil, receives the
-// main listener's bound address once it serves; it must be buffered or read
-// promptly. done must be non-nil. Flags override environment variables.
-func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struct{}) int {
+// bound addresses of the main and the health listener once they serve; it
+// must be buffered or read promptly. done must be non-nil. Flags override
+// environment variables.
+func run(args []string, stderr io.Writer, ready chan<- boundAddrs, done <-chan struct{}) int {
 	fset := pflag.NewFlagSet("medewid", pflag.ContinueOnError)
 	fset.SetOutput(stderr)
 	machine := fset.String("machine", cli.Env("", "MEDEWID_MACHINE_ADDR", "MEDEWI_MACHINE_ADDR"), "machine command address host:port (env MEDEWID_MACHINE_ADDR, MEDEWI_MACHINE_ADDR)")
@@ -341,7 +346,7 @@ func run(args []string, stderr io.Writer, ready chan<- string, done <-chan struc
 	})
 	logger.Info("medewid serving", "addr", mainLn.Addr().String(), "health", healthLn.Addr().String(), "tls", tlsCfg != nil, "spec", specName)
 	if ready != nil {
-		ready <- mainLn.Addr().String()
+		ready <- boundAddrs{api: mainLn.Addr().String(), health: healthLn.Addr().String()}
 	}
 
 	code := 0
