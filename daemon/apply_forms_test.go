@@ -103,3 +103,94 @@ func TestEditImagesPinned(t *testing.T) {
 		t.Errorf("hash %s, want %s", got, want)
 	}
 }
+
+// menuSets32 are the menu's forms, each with the number it stands for.
+var menuSets32 = []struct{ path, form, number string }{
+	{"Profiles/Execute PI", "off", "0"},
+	{"Profiles/Execute PI", "ON", "1"},
+	{"Profiles/Drop ends PI", "on", "1"},
+	{"PID 1/Ramp&Soak/Warm-Up/Enabled", "Off", "0"},
+	{"Profiles/Edit/1/End", "SUSTAIN", "1"},
+	{"Profiles/Edit/2/End", "full power", "2"},
+	{"Warm-Up/Signal", "LED", "2"},
+	{"Profiles/Flood/Pressure", "-", "0"},
+	{"Profiles/Edit/1/PID 1", "-°", "0.0"},
+	{"Profiles/Edit/3/PID 2", "-", "0.0"},
+	{"Profiles/Edit/1/Track", "-", "0.0"},
+	{"Profiles/Edit/4/Edit PI.../Repeat", "-", "0"},
+	{"PID 1/SP User 2", "-", "0.0"},
+	{"Warm-Up/Vent/Duration", "-", "0.0"},
+	{"Warm-Up/End", "00m:02.5s", "2.5s"},
+	{"Warm-Up/1/Time", "03m:30.1s", "210.1"},
+}
+
+// A menu's form plans the same bytes and the same AlreadySet as its
+// number, on synthetic images; only the display fields may differ.
+func TestEditMenuFormsLikeNumbers(t *testing.T) {
+	t.Parallel()
+	l, _ := backup.LayoutFor("3.2")
+	u := backup.ParseMCu(nil)
+	for seed := range uint64(3) {
+		img := backuptest.Image32()
+		if seed > 0 {
+			r := rand.New(rand.NewPCG(seed, 171))
+			for i := l.Checksum.From; i < l.Checksum.To; i++ {
+				img[i] = byte(r.IntN(256))
+			}
+		}
+		for _, s := range menuSets32 {
+			a, ca, errA := edit(l, u, img, []ApplySet{{Path: s.path, Value: s.form}}, true)
+			b, cb, errB := edit(l, u, img, []ApplySet{{Path: s.path, Value: s.number}}, true)
+			if errA != nil || errB != nil {
+				// Refused alike (a random image's table out of order).
+				if errA == nil || errB == nil || errA.Error() != errB.Error() {
+					t.Errorf("seed %d %s: %q: %v; %q: %v", seed, s.path, s.form, errA, s.number, errB)
+				}
+				continue
+			}
+			if !slices.Equal(a, b) || ca[0].AlreadySet != cb[0].AlreadySet || ca[0].NewMenu != cb[0].NewMenu {
+				t.Errorf("seed %d %s: %q and %q differ: %+v, %+v", seed, s.path, s.form, s.number, ca[0], cb[0])
+			}
+		}
+	}
+}
+
+// The plan shows old and new as the menu does (backup.Layout.Menu), from
+// the image's bytes; Old and New stay the MCu's and the edited entry's
+// text, as the read-back expects.
+func TestEditMenuDisplay(t *testing.T) {
+	t.Parallel()
+	l, _ := backup.LayoutFor("3.2")
+	img := backuptest.Image32() // both Execute bytes on
+	u := backup.ParseMCu([]string{
+		backuptest.Cell(0, "Profiles..."),
+		backuptest.Cell(1, "Execute PI   /"),
+		backuptest.Cell(1, "Edit..."),
+		backuptest.Cell(2, "1..."),
+		backuptest.Cell(3, "End      STOP"),
+		backuptest.Cell(3, "PID 2       -\xb0"),
+		backuptest.Cell(0, "Warm-Up..."),
+		backuptest.Cell(1, "End    00m:00s"),
+		backuptest.Cell(0, "Cancel"),
+	})
+	_, changes, err := edit(l, u, img, []ApplySet{
+		{Path: "Profiles/Execute PI", Value: "0"},
+		{Path: "Profiles/Edit/1/End", Value: "1"},
+		{Path: "Profiles/Edit/1/PID 2", Value: "95.5"},
+		{Path: "Warm-Up/End", Value: "2.5s"},
+		{Path: "Profiles/Execute shot", Value: "on"},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ApplyChange{
+		{Path: "Profiles/Execute PI", Old: "/", New: "0", OldMenu: "on", NewMenu: "off", Word: true},
+		{Path: "Profiles/Edit/1/End", Old: "STOP", New: "1", OldMenu: "STOP (0)", NewMenu: "SUSTAIN (1)", Word: true},
+		{Path: "Profiles/Edit/1/PID 2", Old: "-°", New: "95.5°", OldMenu: "-", NewMenu: "95.5°"},
+		{Path: "Warm-Up/End", Old: "00m:00s", New: "00m:02.5s", OldMenu: "00m:00s", NewMenu: "00m:02.5s"},
+		{Path: "Profiles/Execute shot", Old: "", New: "1", OldMenu: "on", NewMenu: "on", AlreadySet: true},
+	}
+	if !slices.Equal(changes, want) {
+		t.Errorf("changes\n%+v\nwant\n%+v", changes, want)
+	}
+}

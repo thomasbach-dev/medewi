@@ -29,6 +29,8 @@ type tChange struct {
 	Path       string `json:"path"`
 	Old        string `json:"old"`
 	New        string `json:"new"`
+	OldMenu    string `json:"old_menu"`
+	NewMenu    string `json:"new_menu"`
 	AlreadySet bool   `json:"already_set"`
 	Word       bool   `json:"word"`
 	OutOfRange string `json:"out_of_range"`
@@ -733,6 +735,13 @@ func TestApplyPlanLines(t *testing.T) {
 		{Path: "Alpha/New", Old: "", New: "12"},
 		{Path: "Alpha/Mode", Old: "STOP", New: "1", Word: true},
 		{Path: "Alpha/Kind", Old: "Auto", New: "2", AlreadySet: true, Word: true},
+		// The menu's forms, where medewid sends them: in place of Old and
+		// New, a word without the note.
+		{Path: "Menu/End", Old: "STOP", New: "1", OldMenu: "STOP (0)", NewMenu: "SUSTAIN (1)", Word: true},
+		{Path: "Menu/Switch", Old: "/", New: "0", OldMenu: "on", NewMenu: "off", Word: true},
+		{Path: "Menu/On", Old: "/", New: "1", OldMenu: "on", NewMenu: "on", AlreadySet: true, Word: true},
+		{Path: "Menu/Unset", Old: "-°", New: "0.0°", OldMenu: "93.3°", NewMenu: "-"},
+		{Path: "Menu/Gone", Old: "", New: "5", OldMenu: "", NewMenu: "-"},
 	}
 	f.plan.Power, f.plan.Blind = "cold", true
 	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "x=1")
@@ -745,6 +754,11 @@ func TestApplyPlanLines(t *testing.T) {
 		"  Alpha/New      (not shown) -> 12\n",
 		"  Alpha/Mode     STOP -> 1 (the number stored; the menu shows a word for it)\n",
 		"  Alpha/Kind     Auto (already set: stored as 2)\n",
+		"  Menu/End       STOP (0) -> SUSTAIN (1)\n",
+		"  Menu/Switch    on -> off\n",
+		"  Menu/On        on (already set)\n",
+		"  Menu/Unset     93.3° -> -\n",
+		"  Menu/Gone      (not shown) -> -\n",
 		"The machine is in cold mode; cold mode will be lost.\n",
 		"medewid cannot see whether a program runs.\n",
 	)
