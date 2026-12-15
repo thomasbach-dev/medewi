@@ -350,6 +350,8 @@ levabak write --check --newest --set 'PID 1/Eco=79' "$D"
 
 It prints the change rows or refuses as the apply would, ranges
 included (`levabak write --allow-out-of-range` is the same override).
+The rows show the menu's forms as the plan does (`SUSTAIN (1)`, `on`,
+`-`), without units.
 
 Some names appear in more than one menu; the unit tells them apart
 (minutes, degrees).

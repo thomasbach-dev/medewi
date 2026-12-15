@@ -659,17 +659,14 @@ func setpointExpected(l backup.Layout, img []byte, c backup.Change) bool {
 		return false
 	}
 	m, err := l.Machine(img)
-	if err != nil || m.SetpointC == nil || m.InUse == 0 {
+	if err != nil || m.SetpointC == nil {
 		return false
 	}
-	own := m.Slots[m.InUse-1].Profile.PID1C
-	hidden := own != nil && math.Abs(*own-*m.SetpointC) > 0.05
-	blank := func(v string) bool { return strings.TrimSpace(v) == "°" }
-	if hidden {
-		return blank(c.B)
+	if m.SetpointHidden() {
+		return backup.SetpointBlank(c.B)
 	}
 	n, _, ok := backup.SplitNumber(strings.TrimSpace(c.B))
-	if !blank(c.A) || !ok {
+	if !backup.SetpointBlank(c.A) || !ok {
 		return false
 	}
 	v, err := strconv.ParseFloat(n, 64)

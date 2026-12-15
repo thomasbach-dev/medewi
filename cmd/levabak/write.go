@@ -82,7 +82,8 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			return fail(stderr, 1, "no layout for firmware %s: --set needs one", fw)
 		}
 	}
-	outside := map[string]string{} // the offset of an entry set outside its range: the range
+	outside := map[string]string{}   // the offset of an entry set outside its range: the range
+	set := map[string]backup.Entry{} // the offset of each entry set
 	for _, e := range edits {
 		ent, out, err := l.SetWith(img, e.path, e.value, *allowRange)
 		var re *backup.RangeError
@@ -92,6 +93,7 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(stderr, 1, "%v", err)
 		}
+		set[hex4(ent.Offset)] = ent
 		if out != nil {
 			warn(stderr, "warning: %v; taken with --allow-out-of-range", out)
 			outside[hex4(ent.Offset)] = out.Text()
@@ -136,6 +138,9 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	t := table{cols: []string{"section", "key", "a", "b", "note"}}
 	edited := &backup.Backup{MCm: &backup.MCm{Image: img}}
 	for _, c := range backup.Diff(&backup.Backup{MCm: b.MCm}, edited, l, true) {
+		if e, ok := set[c.Key]; ok && c.Section == "eeprom" {
+			c.A, c.B = menuForm(l, e, b.MCm.Image, c.A), menuForm(l, e, img, c.B)
+		}
 		if r, ok := outside[c.Key]; ok && c.Section == "eeprom" {
 			c.Note += "; OUT OF RANGE, the menu offers " + r
 		}
@@ -149,6 +154,22 @@ func writeCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	}
 	warn(stderr, "%s", done)
 	return 0
+}
+
+// menuForm is the value of e in img as the menu shows it
+// (backup.Layout.Menu, as the plan of an apply shows it), without a
+// unit: "-", a word with its number, on or off, a typed entry's own
+// form, else the number. It is shown, the value where the menu has no
+// form for it.
+func menuForm(l backup.Layout, e backup.Entry, img []byte, shown string) string {
+	raw, _, ok := e.Decode(img)
+	if !ok {
+		return shown
+	}
+	if m := l.Menu(e, raw).Text(""); m != "" {
+		return m
+	}
+	return shown
 }
 
 // sameFile reports whether a and b name the same file; a file that does

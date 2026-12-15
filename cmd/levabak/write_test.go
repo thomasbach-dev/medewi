@@ -236,3 +236,32 @@ func TestWriteCheck(t *testing.T) {
 		t.Errorf("directory changed: %q, was %q", got, before)
 	}
 }
+
+// The change rows show the menu's forms, as the plan of an apply does
+// (backup.Layout.Menu): a word with its number, on and off, "-".
+func TestWriteMenuForms(t *testing.T) {
+	d := t.TempDir()
+	src, _ := image32(t, d, "2026-11-10T094200Z_3.2.mcm.hex")
+	code, stdout, errs := run0(t, "write", "--check", "--format", "csv",
+		"--set", "Profiles/Edit/4/End=sustain",
+		"--set", "Profiles/Execute PI=on", src)
+	if code != 0 {
+		t.Fatalf("code %d err %q", code, errs)
+	}
+	for _, want := range []string{",STOP (0),SUSTAIN (1),", ",off,on,"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("no %q in\n%s", want, stdout)
+		}
+	}
+
+	code, stdout, errs = run0(t, "write", "--check", "--format", "csv",
+		"--set", "Eco/Eco=46", "--set", "PID 1/SP User 1=93.0", src)
+	if code != 0 {
+		t.Fatalf("code %d err %q", code, errs)
+	}
+	for _, want := range []string{",45,46,", ",-,93.0,"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("no %q in\n%s", want, stdout)
+		}
+	}
+}
