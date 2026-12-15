@@ -145,6 +145,11 @@ Only "SRC: ok" means the whole backup was checked. Exit 1 if any backup
 has a problem, else 0. With --format jsonl or csv there are no verdict
 lines; warnings on stderr say what was not checked.
 
+A backup with an MCm file and a known layout also gets a warning on stderr
+for each EEPROM entry whose value lies outside the range the menu offers
+("Profiles/Limit: 3.0 g is outside 0.2–1.0 g (menu, 2026-12-07)"). It
+does not change the exit code; write refuses such values.
+
 "ok" does not mean that the settings checksum in the EEPROM is right.
 check does not test it: the layout knows which byte holds it and which
 bytes it is known to cover, but not the whole formula. The tools update
@@ -169,10 +174,15 @@ menu labels joined with "/" (a label that repeats among siblings gets #2,
 raw is the cell itself, so a bad split never loses data. number and unit
 split the value ("88.0°" is 88.0 and "°"; a JSON number in jsonl); both
 are empty when the value is not a plain number ("1:30"). flag is
-"damaged" for a setting in a damaged region (see check), else empty.
+"damaged" for a setting in a damaged region (see check), "out-of-range"
+for one whose value in the backup's EEPROM image lies outside the range
+the menu offers (see check; needs the MCm file), else empty.
 Text omits number and unit, and flag when no printed row has one. For a
-backup with damaged regions show warns on stderr once. Menus (cells
-ending in "...") are not listed.
+backup with damaged regions show warns on stderr once. When the MCu shows
+PID 1/Setpoint without a number ("°"), show says once on stderr that the
+menu hides it while the profile in use has its own PID 1 setpoint, and
+the stored value (from the MCm file, if the backup has it); the rows stay
+as they are. Menus (cells ending in "...") are not listed.
 
 --path PREFIX keeps only the settings whose path starts with PREFIX; end
 it with "/" for a whole menu (--path 'PID 1/'). Over many backups, show
@@ -199,9 +209,10 @@ backup has it, show exits 2.
 With --eeprom it lists the known EEPROM entries of each backup's MCm
 instead: src, note, offset, type (u8, u16, u24), raw (the integer), value
 (raw times the entry's scale), name, confidence (confirmed, likely,
-guess). Entries that lie past the end of the image are skipped. The
-counters and the current setpoints sit in a state block that the
-firmware moves: its entries are read where the block is in that image
+guess), flag ("out-of-range" as above, else empty; text omits the column
+when no row has one). Entries that lie past the end of the image are
+skipped. The counters and the current setpoints sit in a state block that
+the firmware moves: its entries are read where the block is in that image
 (so their offsets differ between backups) and are left out when the
 image holds no such block. The flow test and the pressure test each
 store a curve: one row per phase angle, the angle in name ("flow test
@@ -270,7 +281,9 @@ pump power as a flow rate; the stored value is not compared. A setting
 in a damaged region of a damaged backup (see check) is marked damaged in
 note instead of being reported as added or removed; with any damage a
 path on one side only is "damaged; only in A" or "damaged; only in B".
-Damaged input still diffs, with a warning.
+Damaged input still diffs, with a warning. A blank PID 1/Setpoint ("°")
+in either backup's MCu gets the note show gives (on stderr, once per
+backup); its row stays, since the shown value did change.
 
 A summary line says per section what was compared, after the rows in
 text and on stderr in jsonl and csv:

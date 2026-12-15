@@ -246,7 +246,7 @@ func TestShowEEPROM(t *testing.T) {
 	if code != 0 {
 		t.Fatal(code)
 	}
-	if got := keys(t, out); got != "src note offset type raw value name confidence" {
+	if got := keys(t, out); got != "src note offset type raw value name confidence flag" {
 		t.Errorf("keys %q", got)
 	}
 	for _, r := range jsonRows(t, out) {
