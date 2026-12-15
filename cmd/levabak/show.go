@@ -31,13 +31,6 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			return fail(stderr, 2, "--format apply reads the EEPROM anyway: it takes no --eeprom")
 		}
 	}
-	bks, code := loadBackups(fs.Args(), *newest, stderr)
-	if code != 0 {
-		return code
-	}
-	if *format == "apply" {
-		return showApply(bks, firmware, *prefix, *hideUnset, stdout, stderr)
-	}
 	t := table{
 		cols: []string{"src", "note", "line", "path", "label", "value", "number", "unit", "flag", "raw"},
 		num:  map[string]bool{"line": true, "number": true},
@@ -47,6 +40,18 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			cols: []string{"src", "note", "offset", "type", "raw", "value", "name", "confidence"},
 			num:  map[string]bool{"raw": true, "value": true},
 		}
+	}
+	if *fields != "" { // a usage error: before the files are read
+		if _, bad := t.pick(strings.Split(*fields, ",")); len(bad) > 0 {
+			return fail(stderr, 2, "--fields: unknown columns %s (this output has: %s)", strings.Join(bad, ", "), strings.Join(t.cols, ", "))
+		}
+	}
+	bks, code := loadBackups(fs.Args(), *newest, stderr)
+	if code != 0 {
+		return code
+	}
+	if *format == "apply" {
+		return showApply(bks, firmware, *prefix, *hideUnset, stdout, stderr)
 	}
 	ls := &layouts{stderr: stderr, why: "its EEPROM entries are not known, so none are shown"}
 	flagged := false
@@ -95,10 +100,7 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		t.textHide = map[string]bool{"number": true, "unit": true, "flag": !flagged}
 	}
 	if *fields != "" {
-		var bad []string
-		if t, bad = t.pick(strings.Split(*fields, ",")); len(bad) > 0 {
-			return fail(stderr, 2, "--fields: unknown columns %s (this output has: %s)", strings.Join(bad, ", "), strings.Join(t.cols, ", "))
-		}
+		t, _ = t.pick(strings.Split(*fields, ","))
 	}
 	if err := t.write(stdout, *format); err != nil {
 		return fail(stderr, 1, "%v", err)

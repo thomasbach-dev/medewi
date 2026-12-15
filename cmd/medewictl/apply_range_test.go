@@ -84,6 +84,37 @@ func TestApplyOutOfRange(t *testing.T) {
 	inOrder(t, strings.Join(tty.writes, ""), limitLine, rangeWarn, `Type "apply"`)
 }
 
+// The question before --retry repeats the warning: the new image carries
+// the out-of-range values. --rollback sends the old image: no warning.
+func TestApplyOutOfRangeRetry(t *testing.T) {
+	for _, tc := range []struct {
+		form string
+		warn bool
+	}{{"retry", true}, {"rollback", false}} {
+		f, srv := newFake(t)
+		open := outOfRangePlan()
+		open.State = "open"
+		f.polls = append([]any{open}, goodPolls()...)
+		if !tc.warn { // a rollback reads no plan for its question: this poll is for the follow
+			open.State = "running"
+			f.polls = append([]any{open}, goodPolls()...)
+		}
+		tty := newTTY("apply\n")
+		if code, _, stderr := execApply(t, srv, tty, "apply", "--"+tc.form, testID); code != 0 {
+			t.Fatalf("%s: exit %d, stderr %q", tc.form, code, stderr)
+		}
+		if len(tty.writes) != 1 {
+			t.Fatalf("%s: tty %q", tc.form, tty.writes)
+		}
+		if got := strings.Contains(tty.writes[0], rangeWarn); got != tc.warn {
+			t.Errorf("%s: warning shown %v, want %v: %q", tc.form, got, tc.warn, tty.writes[0])
+		}
+		if tc.warn {
+			inOrder(t, tty.writes[0], rangeWarn, "This resets the controller.", `Type "apply"`)
+		}
+	}
+}
+
 func TestApplyOutOfRangeUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"--confirm", testID, "--allow-out-of-range"},
@@ -100,5 +131,23 @@ func TestApplyOutOfRangeUsage(t *testing.T) {
 		if c := f.seen(); len(c) != 0 {
 			t.Errorf("%v: sent %v", args, c)
 		}
+	}
+}
+
+// A retry whose apply cannot be read says so in the question: no silent
+// gap where the warning would be.
+func TestApplyRetryUnreadPlanNote(t *testing.T) {
+	f, srv := newFake(t)
+	other := outOfRangePlan()
+	other.ID, other.State = "zzzzzz", "open"
+	f.polls = []any{other}
+	tty := newTTY("no\n")
+	_, _, _ = execApply(t, srv, tty, "apply", "--retry", testID)
+	if len(tty.writes) != 1 {
+		t.Fatalf("tty %q", tty.writes)
+	}
+	inOrder(t, tty.writes[0], "note: the apply could not be read", "This resets the controller.")
+	if strings.Contains(tty.writes[0], rangeWarn) {
+		t.Errorf("warning for another apply: %q", tty.writes[0])
 	}
 }
