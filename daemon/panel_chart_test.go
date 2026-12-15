@@ -1,0 +1,81 @@
+package daemon
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thomasbach-dev/medewi/brew"
+	"github.com/thomasbach-dev/medewi/store"
+)
+
+// samples are n samples 250 ms apart from start; PressureSP, Volume and
+// Ticks stay nil.
+func samples(start time.Time, n int) []brew.Sample {
+	var out []brew.Sample
+	for i := range n {
+		out = append(out, brew.Sample{
+			At:   start.Add(time.Duration(i) * 250 * time.Millisecond),
+			Temp: f64(91 - 0.1*float64(i)), Setpoint: f64(91), Pressure: f64(float64(i)),
+			Flow: f64(5), Heat: f64(12),
+		})
+	}
+	return out
+}
+
+func TestPanelPoints(t *testing.T) {
+	t.Parallel()
+	e := newPanelEnv(t)
+	ctx := t.Context()
+	start := dec(9, 7, 0)
+	id := e.closed(start, brew.Shot, store.Reported{})
+	if err := e.st.AddPoints(ctx, id, start, samples(start, 3)); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) (int, string, string) {
+		rec := panelGet(t, e.h, path, "barista")
+		return rec.Code, rec.Body.String(), rec.Header().Get("Content-Type")
+	}
+
+	code, body, ct := get(shotPath(id, "/points"))
+	if code != http.StatusOK || !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("%d %q: %s", code, ct, body)
+	}
+	for _, want := range []string{`"open":false`, `"t_ms":[0,250,500]`, `"setpoint":[91,91,91]`, `"pressure_setpoint":[null,null,null]`, `"volume":[null,null,null]`, `"ticks":[null,null,null]`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s in %s", want, body)
+		}
+	}
+
+	_, body, _ = get(shotPath(id, "/points?from=2"))
+	if !strings.Contains(body, `"t_ms":[500]`) || !strings.Contains(body, `"temp":[90.8]`) {
+		t.Errorf("from=2: %s", body)
+	}
+	for _, from := range []string{"3", "99"} {
+		_, body, _ = get(shotPath(id, "/points?from="+from))
+		for _, col := range []string{"t_ms", "temp", "setpoint", "pressure", "flow", "heat", "pressure_setpoint", "volume", "ticks"} {
+			if !strings.Contains(body, `"`+col+`":[]`) {
+				t.Errorf("from=%s: no empty %s in %s", from, col, body)
+			}
+		}
+	}
+
+	open, err := e.st.BeginBrew(ctx, start.Add(time.Hour), store.Reported{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, body, _ = get(shotPath(open, "/points")); !strings.Contains(body, `"open":true`) {
+		t.Errorf("open brew: %s", body)
+	}
+
+	for path, want := range map[string]int{
+		shotPath(id, "/points?from=-1"): http.StatusBadRequest,
+		shotPath(id, "/points?from=x"):  http.StatusBadRequest,
+		shotPath(9999, "/points"):       http.StatusNotFound,
+	} {
+		if code, _, _ := get(path); code != want {
+			t.Errorf("%s: %d, want %d", path, code, want)
+		}
+	}
+}

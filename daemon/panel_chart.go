@@ -1,0 +1,80 @@
+package daemon
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+)
+
+func (a *api) panelChartRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /panel/shots/{id}/points", a.panelPoints)
+}
+
+// pointColumns are the points of a brew by columns, as the chart reads
+// them. Every column has one entry per point; a missing value is null.
+type pointColumns struct {
+	Open       bool       `json:"open"` // the brew has not ended
+	TMs        []int64    `json:"t_ms"`
+	Temp       []*float64 `json:"temp"`
+	Setpoint   []*float64 `json:"setpoint"`
+	Pressure   []*float64 `json:"pressure"`
+	Flow       []*float64 `json:"flow"`
+	Heat       []*float64 `json:"heat"`
+	PressureSP []*float64 `json:"pressure_setpoint"`
+	Volume     []*float64 `json:"volume"`
+	Ticks      []*int64   `json:"ticks"`
+}
+
+// panelPoints answers the points of a shot without the first N (query
+// from, default 0) as JSON by columns.
+func (a *api) panelPoints(w http.ResponseWriter, r *http.Request) {
+	id, ok := shotID(w, r)
+	if !ok {
+		return
+	}
+	from := 0
+	if s := r.URL.Query().Get("from"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 {
+			http.Error(w, "want from as a number of points, 0 or more", http.StatusBadRequest)
+			return
+		}
+		from = n
+	}
+	st := a.d.Store()
+	b, err := st.Brew(r.Context(), id)
+	if err != nil {
+		panelFail(w, err)
+		return
+	}
+	pts, err := st.PointsFrom(r.Context(), id, from)
+	if err != nil {
+		panelFail(w, err)
+		return
+	}
+	c := pointColumns{
+		Open: b.EndedAt == nil,
+		TMs:  []int64{}, Temp: []*float64{}, Setpoint: []*float64{}, Pressure: []*float64{},
+		Flow: []*float64{}, Heat: []*float64{}, PressureSP: []*float64{}, Volume: []*float64{},
+		Ticks: []*int64{},
+	}
+	for _, p := range pts {
+		c.TMs = append(c.TMs, p.TMs)
+		c.Temp = append(c.Temp, p.Temp)
+		c.Setpoint = append(c.Setpoint, p.Setpoint)
+		c.Pressure = append(c.Pressure, p.Pressure)
+		c.Flow = append(c.Flow, p.Flow)
+		c.Heat = append(c.Heat, p.Heat)
+		c.PressureSP = append(c.PressureSP, p.PressureSP)
+		c.Volume = append(c.Volume, p.Volume)
+		c.Ticks = append(c.Ticks, p.Ticks)
+	}
+	body, err := json.Marshal(c)
+	if err != nil {
+		panelFail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(append(body, '\n'))
+}

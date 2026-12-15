@@ -58,6 +58,7 @@ func (a *api) panelRoutes(mux *http.ServeMux) {
 	a.panelRegularRoutes(mux)
 	a.panelRecipeRoutes(mux)
 	a.panelShotRoutes(mux)
+	a.panelChartRoutes(mux)
 	a.panelAdjustRoutes(mux)
 }
 
