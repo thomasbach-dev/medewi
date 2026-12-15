@@ -293,9 +293,15 @@ path (see below for the path).
 
 Write each value as a number, as `levabak show` prints it. The unit
 after the number is ignored, so it may be left out: `50` or `50min`.
-`-` means "not set" where the setting has that. A word is not taken:
-for a setting that the menu shows as a word, write the number behind it
-(the `value` of `levabak show --eeprom`). Every value must fit the
+`-` means "not set" where the setting has that: the profile points, a
+profile's `PID 1` (also `-°`: no setpoint of its own) and
+`Profiles/Flood/Pressure` (`-` is 0). A time takes the menu's form
+(`03m:30s`), the one `levabak show --eeprom` prints with tenths
+(`00m:02.5s`) or seconds (`2.5s`). Words are taken where the layout
+knows the number behind them, in any case: a profile's `End` (`STOP`,
+`SUSTAIN`, `FULL POWER`) and `Warm-Up/Signal` (`BUZZER`, `LED`,
+`BUZZ+LED`). For any other setting that the menu shows as a word, write
+the number behind it (the `value` of `levabak show --eeprom`). Every value must fit the
 entry (not negative, a multiple of the entry's step, not too wide).
 Where the layout knows the range the menu offers (`levabak layout`,
 column `range`, with its source), a value that would change the entry

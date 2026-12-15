@@ -340,9 +340,13 @@ record ":00000001FF" instead.
 MCu path, as show --eeprom --path PATH lists it, and fixes the settings
 checksum (it XORs the change into the checksum byte). VALUE is a number
 in the entry's unit; a unit after it is ignored ("3.3b"), and "-" means
-not set where the entry knows that (profile points). Some entries have
-a text form of their own (show --eeprom's type column): mmss16 a time,
-"03m:30s", "3:30" or seconds "2.5s"; angle8 a pump power as a phase
+not set where the entry knows that (profile points, a profile's PID 1,
+also "-°"; Profiles/Flood/Pressure, where it is 0). A word stands for
+its number, in any case, where the layout knows it: a profile's End
+(STOP, SUSTAIN, FULL POWER) and Warm-Up/Signal (BUZZER, LED, BUZZ+LED).
+Some entries have a text form of their own (show --eeprom's type
+column): mmss16 a time, "03m:30s", "3:30", with tenths "00m:02.5s", or
+seconds "2.5s"; angle8 a pump power as a phase
 angle, "88" or "88°" (a flow rate is refused); target16 a Ramp & Soak
 target, "PID", "-", an output "40%" or a setpoint "105.0°". The result differs
 from the source only in the entries' bytes and the checksum byte; write
