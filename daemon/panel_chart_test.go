@@ -113,3 +113,48 @@ func TestPanelChartFiles(t *testing.T) {
 	wantHTML(t, e.get(shotPath(shot, ""), "barista"), files...)
 	lacksHTML(t, e.get("/", "regular"), files...)
 }
+
+func TestPanelShotBehind(t *testing.T) {
+	t.Parallel()
+	e := newPanelEnv(t)
+	cappuccino, espresso := e.twoRecipes()
+	withPoints := func(shot int64, start time.Time) int64 {
+		t.Helper()
+		if err := e.st.AddPoints(t.Context(), shot, start, samples(start, 3)); err != nil {
+			t.Fatal(err)
+		}
+		return shot
+	}
+	shot := func(recipe int64, start time.Time) int64 {
+		return withPoints(e.shot(recipe, start, store.Reported{}, false), start)
+	}
+	a := shot(cappuccino, dec(8, 7, 40))
+	other := shot(espresso, dec(8, 7, 50))
+	d := shot(cappuccino, dec(9, 7, 0))
+	extra := shot(cappuccino, dec(9, 7, 30))
+	flush := e.closed(dec(8, 7, 55), brew.Flush, store.Reported{})
+	unlinked := withPoints(e.closed(dec(9, 7, 45), brew.Shot, store.Reported{}), dec(9, 7, 45))
+
+	behind := func(id int64) string { return `data-behind="` + strconvID(id) + `"` }
+	prev := "previous shot of this coffee"
+	body := e.get(shotPath(d, ""), "barista")
+	wantHTML(t, body, behind(a), `behind: Tue 8 Dec 07:40 · 30.0 s`,
+		`<a href="/panel/shots/`+id(a)+`">open</a>`,
+		`<a href="/panel/coffees/`+id(*e.brewOf(d).CoffeeID)+`/shots?pick=`+id(d)+`">other…</a>`,
+		prev, `href="/panel/shots/`+id(a)+`"`)
+	lacksHTML(t, body, behind(other))
+
+	body = e.get(shotPath(a, ""), "barista")
+	lacksHTML(t, body, "data-behind", "behind:", prev)
+	wantHTML(t, body, "shots of this coffee")
+
+	body = e.get(shotPath(unlinked, ""), "barista")
+	lacksHTML(t, body, "data-behind", "behind:", prev, "shots of this coffee")
+
+	// ?with= names another shot of the coffee; anything else is the default.
+	wantHTML(t, e.get(shotPath(d, "?with="+id(extra)), "barista"), behind(extra))
+	for _, with := range []string{"x", "999999", "", id(d), id(flush), id(other)} {
+		body := e.get(shotPath(d, "?with="+with), "barista")
+		wantHTML(t, body, behind(a))
+	}
+}

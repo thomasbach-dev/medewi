@@ -1,11 +1,14 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -25,13 +28,52 @@ type behindShot struct {
 	DurationS float64
 }
 
-// chart is the chart element of brew b's card.
-func (v *shotView) chart(b store.Brew) (chartData, error) {
+// chart is the chart element of brew b's card; with is the ?with= value
+// (see behind).
+func (v *shotView) chart(b store.Brew, with string) (chartData, error) {
 	has, err := v.a.d.Store().HasPoints(v.ctx, b.ID)
 	if err != nil {
 		return chartData{}, err
 	}
-	return chartData{BrewID: b.ID, Open: b.EndedAt == nil, Points: has}, nil
+	c := chartData{BrewID: b.ID, Open: b.EndedAt == nil, Points: has}
+	if has {
+		if c.Behind, err = v.a.behind(v.ctx, b, with); err != nil {
+			return chartData{}, err
+		}
+	}
+	return c, nil
+}
+
+// behind is the shot drawn behind brew b's chart; nil when b is not
+// linked or has no earlier shot of its coffee. with is the ?with= value:
+// a closed brew, not b, not a flush, linked to a recipe of b's coffee,
+// is drawn instead of the previous shot. Any other value is ignored.
+func (a *api) behind(ctx context.Context, b store.Brew, with string) (*behindShot, error) {
+	if b.CoffeeID == nil {
+		return nil, nil
+	}
+	st := a.d.Store()
+	var shot *store.Brew
+	if id, ok := formID(with); ok && id != b.ID {
+		w, err := st.Brew(ctx, id)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+		case err != nil:
+			return nil, err
+		case w.EndedAt != nil && w.Kind != string(brew.Flush) && w.CoffeeID != nil && *w.CoffeeID == *b.CoffeeID:
+			shot = &w
+		}
+	}
+	if shot == nil {
+		var err error
+		if shot, err = st.PreviousShot(ctx, *b.CoffeeID, b.StartedAt); err != nil {
+			return nil, err
+		}
+	}
+	if shot == nil {
+		return nil, nil
+	}
+	return &behindShot{ID: shot.ID, At: shot.StartedAt.In(a.d.tn.now().Location()), DurationS: shot.DurationS}, nil
 }
 
 func (a *api) panelChartRoutes(mux *http.ServeMux) {

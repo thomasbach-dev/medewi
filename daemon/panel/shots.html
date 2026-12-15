@@ -29,6 +29,9 @@
   <div class="meta">{{clock .At}}{{if .Link}} · {{.Link}}{{end}}{{if ne .Kind "shot"}} · {{.Kind}}{{end}} · {{f1 .DurationS}} s
     {{- with .VolumeML}} · {{num .}} ml{{end}} · peak {{f1 .PeakBar}} bar</div>
   {{- template "chart" .Chart}}
+  {{- with .Chart.Behind}}
+  <p class="meta behind">behind: {{.At.Format "Mon 2 Jan 15:04"}} · {{f1 .DurationS}} s · <a href="/panel/shots/{{.ID}}">open</a> · <a href="/panel/coffees/{{$.CoffeeID}}/shots?pick={{$.ID}}">other…</a></p>
+  {{- end}}
   {{- if or .Deviation .Suggestion}}
   <div class="warn">
     {{- if .Deviation}}<div>{{.Deviation}}</div>{{end}}
@@ -82,6 +85,12 @@
     </details>
     {{- if .CanAdjust}}
     <a class="button act" href="/panel/recipes/{{.Recipe.RecipeID}}/adjust?shot={{.ID}}">Adjust the recipe</a>
+    {{- end}}
+    {{- if .PreviousID}}
+    <a href="/panel/shots/{{.PreviousID}}">previous shot of this coffee</a>
+    {{- end}}
+    {{- if .CoffeeID}}
+    <a href="/panel/coffees/{{.CoffeeID}}/shots">shots of this coffee</a>
     {{- end}}
   </div>
 </div>{{end}}
