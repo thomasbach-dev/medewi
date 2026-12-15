@@ -42,7 +42,7 @@ func EncodeMCm(img []byte, standardEOF bool) []byte {
 // the entry's raw integer. "-" is "not set" (raw 0) for
 // an entry with a Sub. The value must be a multiple of Scale, not
 // negative, and fit the entry's width. Set takes the menu's words and
-// "-" for more entries (Layout.Unset, Layout.Words).
+// "-" for more entries (Layout.Unset, Layout.Words, Layout.Switches).
 func (e Entry) Encode(value string) (uint32, error) {
 	w := e.Width()
 	if w == 0 {
@@ -166,9 +166,16 @@ func (l Layout) encode(e Entry, value string) (uint32, error) {
 	return raw, err
 }
 
+// switchWords are the words of a switch: 0 off, 1 on.
+var switchWords = []string{"off", "on"}
+
 // words returns the menu's words for the values of the entry with the
-// MCu path: the Names of its range, or its Words.
+// MCu path: off and on for a switch, the Names of its range, or its
+// Words.
 func (l Layout) words(path string) []string {
+	if l.Switches[path] {
+		return switchWords
+	}
 	if r, ok := l.Ranges[path]; ok && r.Names != nil {
 		return r.Names
 	}

@@ -605,6 +605,16 @@ func TestApplyUsage(t *testing.T) {
 	if err := os.WriteFile(notShape, []byte(`["a","b"]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The file holds strings only (issue #108): a JSON boolean or number
+	// is refused, and the error says which value and what to write.
+	boolean := filepath.Join(t.TempDir(), "bool.json")
+	if err := os.WriteFile(boolean, []byte(`{"Eco/Eco": "45", "Profiles/Execute PI": true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	number := filepath.Join(t.TempDir(), "number.json")
+	if err := os.WriteFile(number, []byte(`{"Eco/Eco": 45}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -617,6 +627,8 @@ func TestApplyUsage(t *testing.T) {
 		{"empty path", []string{"--set", "=1"}, "--set"},
 		{"json not the shape", []string{"--json", notShape}, notShape},
 		{"json missing", []string{"--json", filepath.Join(t.TempDir(), "none.json")}, "none.json"},
+		{"json boolean", []string{"--json", boolean}, `"Profiles/Execute PI": the value must be a string, such as "on" or "45"`},
+		{"json number", []string{"--json", number}, `"Eco/Eco": the value must be a string, such as "on" or "45"`},
 		{"confirm dry-run", []string{"--confirm", testID, "--dry-run"}, "--dry-run"},
 		{"two forms", []string{"--close", "--status"}, "--set"},
 		{"three forms", []string{"--confirm", testID, "--retry", testID}, "--set"},

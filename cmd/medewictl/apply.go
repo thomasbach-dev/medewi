@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -209,9 +210,33 @@ func readPlanFile(name string, stdin io.Reader) (map[string]string, error) {
 	}
 	var m map[string]string
 	if err := json.Unmarshal(b, &m); err != nil || m == nil {
+		if path, ok := notString(b); ok {
+			return nil, fmt.Errorf(`%q: the value must be a string, such as "on" or "45" (want one JSON object of strings, {"PATH": "VALUE", ...})`, path)
+		}
 		return nil, errors.New(`want one JSON object of strings, {"PATH": "VALUE", ...}`)
 	}
 	return m, nil
+}
+
+// notString returns the first path, in sort order, of a JSON object whose
+// value is no string (true, 45); ok is false when b is no such object.
+func notString(b []byte) (path string, ok bool) {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(b, &raw) != nil {
+		return "", false
+	}
+	var bad []string
+	for p, v := range raw {
+		var s string
+		if json.Unmarshal(v, &s) != nil {
+			bad = append(bad, p)
+		}
+	}
+	if len(bad) == 0 {
+		return "", false
+	}
+	slices.Sort(bad)
+	return bad[0], true
 }
 
 // applyClient talks to medewid's apply API.

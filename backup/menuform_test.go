@@ -28,7 +28,7 @@ func formCorpus() []string {
 		"-", " - ", "-°", "-b", "-s", "-ml/s", "--", "- 1", "-.", "-0",
 		"STOP", "stop", "Stop", "SUSTAIN", "sustain", "SUSTAINED", "FULL POWER", "full power", "Full Power",
 		"FULL  POWER", "FULLPOWER", "FULL_POWER", " SUSTAIN ", "STOP1", "1 STOP",
-		"BUZZER", "buzzer", "LED", "led", "BUZZ+LED", "buzz+led", "BUZZ + LED", "BUZZ", "LEDS", "OFF", "off", "/",
+		"BUZZER", "buzzer", "LED", "led", "BUZZ+LED", "buzz+led", "BUZZ + LED", "BUZZ", "LEDS", "OFF", "off", "Off", "on", "ON", " on ", "onn", "/",
 		"PID", "pid", "40%", "100%", "101%", "110.0°", "105.5C", "0°", "88°", "88", "180°", "181",
 		"4.7ML/S", "abc", "1e1", "0x10",
 		"2.5s", "2.5", "90s", "5999s", "5999.5s", "6000s",
@@ -94,6 +94,15 @@ func TestLayout32MenuForms(t *testing.T) {
 		{"Profiles/Edit/1/End", []string{"STOP", "stop", "Stop", " STOP "}, 0},
 		{"Profiles/Edit/2/End", []string{"SUSTAIN", "sustain"}, 1},
 		{"Profiles/Edit/4/End", []string{"FULL POWER", "full power", "Full Power"}, 2},
+		// Switches: 1 on, 0 off; any case.
+		{"Profiles/Execute PI", []string{"on", "ON", "On", " on ", "1"}, 1},
+		{"Profiles/Execute PI", []string{"off", "OFF", "Off", "0"}, 0},
+		{"Profiles/Execute shot", []string{"on"}, 1},
+		{"Profiles/Execute shot", []string{"off"}, 0},
+		{"Profiles/Drop ends PI", []string{"on"}, 1},
+		{"Profiles/Drop ends PI", []string{"off"}, 0},
+		{"PID 1/Ramp&Soak/Warm-Up/Enabled", []string{"on"}, 1},
+		{"PID 1/Ramp&Soak/Warm-Up/Enabled", []string{"off"}, 0},
 		// Warm-Up/Signal: 1 BUZZER, 2 LED, 3 BUZZ+LED.
 		{"Warm-Up/Signal", []string{"BUZZER", "buzzer"}, 1},
 		{"Warm-Up/Signal", []string{"LED", "led"}, 2},
@@ -124,8 +133,10 @@ func TestLayout32MenuForms(t *testing.T) {
 		{"Profiles/Edit/1/PID 1", "STOP", "not a number"},
 		{"Profiles/Edit/1/PID 2", "-", "not known"},
 		{"Profiles/Flood/Pressure", "-1", "negative"},
-		{"Profiles/Execute PI", "/", "not a number"},
-		{"Profiles/Execute PI", "-", "not known"},
+		{"Profiles/Execute PI", "/", `"/" is no value: want a number or one of off, on (any case)`},
+		{"Profiles/Execute PI", "-", `one of off, on`},
+		{"Profiles/Drop ends PI", "yes", `one of off, on`},
+		{"PID 1/Ramp&Soak/Warm-Up/Enabled", "onn", `one of off, on`},
 		{"Eco/Eco", "-", "not known"},
 	} {
 		e, _ := l.entry(zeroImage(), c.path)
@@ -156,6 +167,10 @@ func TestLayout32MenuFormsLikeNumbers(t *testing.T) {
 		{"Profiles/Edit/1/End", "FULL POWER", "2"}, // no change
 		{"Warm-Up/Signal", "BUZZER", "1"},
 		{"Warm-Up/Signal", "LED", "2"},
+		{"Profiles/Execute PI", "off", "0"},
+		{"Profiles/Execute shot", "OFF", "0"},
+		{"Profiles/Drop ends PI", "on", "1"},
+		{"PID 1/Ramp&Soak/Warm-Up/Enabled", "Off", "0"},
 	} {
 		for _, allow := range []bool{false, true} {
 			a, b := slices.Clone(base), slices.Clone(base)
@@ -209,6 +224,28 @@ func TestLayout32FormTables(t *testing.T) {
 		if len(ws) > 1<<(8*e.Width()) {
 			t.Errorf("Words %q: %d words", p, len(ws))
 		}
+	}
+	var switches []string
+	for p := range l.Switches {
+		switches = append(switches, p)
+		e, ok := l.entry(zeroImage(), p)
+		if !ok || e.Type != "u8" || e.Scale != 1 || e.Sub != 0 {
+			t.Errorf("Switches %q: entry %+v, found %v; want a u8 without Scale and Sub", p, e, ok)
+		}
+		if l.Words[p] != nil || l.Unset[p] {
+			t.Errorf("Switches %q: in Words or Unset too", p)
+		}
+		if _, ok := l.Ranges[p]; ok {
+			t.Errorf("Switches %q: has a range", p)
+		}
+		if got := l.words(p); !slices.Equal(got, []string{"off", "on"}) {
+			t.Errorf("Switches %q: words %q", p, got)
+		}
+	}
+	slices.Sort(switches)
+	wantSwitches := []string{"PID 1/Ramp&Soak/Warm-Up/Enabled", "Profiles/Drop ends PI", "Profiles/Execute PI", "Profiles/Execute shot"}
+	if !slices.Equal(switches, wantSwitches) {
+		t.Errorf("Switches %q, want %q", switches, wantSwitches)
 	}
 	if got := l.words("Warm-Up/Signal"); !slices.Equal(got, []string{"", "BUZZER", "LED", "BUZZ+LED"}) {
 		t.Errorf("Warm-Up/Signal words %q", got)
