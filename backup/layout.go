@@ -32,6 +32,14 @@ type Layout struct {
 	Checksum Checksum
 	Ordered  []Ordered
 	Ranges   map[string]Range // by MCu path; see Range
+	// Unset lists, by MCu path, the entries without a Sub whose raw 0
+	// the menu shows as "-" (with its unit, "-°"): Set takes that form
+	// for 0. An entry with a Sub takes "-" anyway.
+	Unset map[string]bool
+	// Words are, by MCu path, the menu's words for an entry's values
+	// 0, 1, ... ("" where none is known): Set takes a word, in any case,
+	// for its value. The Names of a Range are words too.
+	Words map[string][]string
 }
 
 // Table is the curve a test program stores: one entry per phase angle,

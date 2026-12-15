@@ -41,7 +41,8 @@ func EncodeMCm(img []byte, standardEOF bool) []byte {
 // is ignored; a typed entry takes its own text form, see typed.go) into
 // the entry's raw integer. "-" is "not set" (raw 0) for
 // an entry with a Sub. The value must be a multiple of Scale, not
-// negative, and fit the entry's width.
+// negative, and fit the entry's width. Set takes the menu's words and
+// "-" for more entries (Layout.Unset, Layout.Words).
 func (e Entry) Encode(value string) (uint32, error) {
 	w := e.Width()
 	if w == 0 {
@@ -101,7 +102,7 @@ func (l Layout) SetWith(img []byte, path, value string, allowOutOfRange bool) (e
 	if e.Confidence == "guess" {
 		return fail("the entry at %#04x is a guess", e.Offset)
 	}
-	raw, err := e.Encode(value)
+	raw, err := l.encode(e, value)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -135,6 +136,43 @@ func (l Layout) SetWith(img []byte, path, value string, allowOutOfRange bool) (e
 		img[cs.Offset] ^= sum
 	}
 	return e, out, nil
+}
+
+// encode is Encode with the menu's forms the layout knows for the entry's
+// path: "-" for 0 where Unset lists it, and a word of words (any case)
+// for its value. A value that is no number and no such form is refused
+// with the words there are.
+func (l Layout) encode(e Entry, value string) (uint32, error) {
+	v := strings.TrimSpace(value)
+	if l.Unset[e.MCuPath] && e.Sub == 0 && IsUnset(v) {
+		return 0, nil
+	}
+	words := l.words(e.MCuPath)
+	for i, w := range words {
+		if w != "" && strings.EqualFold(v, w) {
+			return e.Encode(e.Format(float64(i)))
+		}
+	}
+	raw, err := e.Encode(value)
+	if _, isNumber := leadingNumber(v); err != nil && !isNumber && len(words) > 0 {
+		var known []string
+		for _, w := range words {
+			if w != "" {
+				known = append(known, w)
+			}
+		}
+		return 0, fmt.Errorf("%q is no value: want a number or one of %s (any case)", v, strings.Join(known, ", "))
+	}
+	return raw, err
+}
+
+// words returns the menu's words for the values of the entry with the
+// MCu path: the Names of its range, or its Words.
+func (l Layout) words(path string) []string {
+	if r, ok := l.Ranges[path]; ok && r.Names != nil {
+		return r.Names
+	}
+	return l.Words[path]
 }
 
 // entry returns the entry of img with the MCu path.
