@@ -66,6 +66,23 @@ details summary::-webkit-details-marker { display: none; }
 .switch { text-align: center; margin-top: 1.5rem; }
 .switch button { border: 0; background: none; color: var(--soft); text-decoration: underline; font-size: .8rem; }
 
-.chart { margin: .5rem -.2rem 0; min-height: 12rem; }
+.chart { clear: both; margin: .5rem -.2rem 0; min-height: 12rem; }
+/* A finger moving sideways on the chart reads values; up and down it scrolls. */
+.chart .u-over { touch-action: pan-y; }
+/* One toggle per series under a chart (chart.js builds them). */
+.chips { display: flex; flex-wrap: wrap; gap: .2rem .25rem; margin-top: .4rem; }
+.chip { display: flex; align-items: center; gap: .25rem; min-height: 1.4rem; padding: .05rem .4rem; border: 1px solid #bbb; border-radius: .7rem; background: #fff; font-size: .68rem; }
+.chip.off { background: #eee; border-style: dashed; color: var(--soft); }
+.chip.off i { opacity: .25; }
+.chip i { width: 10px; height: 0; border-top: 2px solid; display: inline-block; }
+.chip i.dash { border-top-style: dashed; }
+.chip b { font-variant-numeric: tabular-nums; }
+.chip .was { font-size: inherit; }
+/* Sideways on a phone the chart takes the screen; its height comes from
+   chart.js, as uPlot sizes its own box. */
+@media (orientation: landscape) and (max-height: 32rem) {
+  .chart { position: relative; left: 50%; width: 100vw; margin-left: -50vw; background: var(--card); }
+  .chips { flex-wrap: nowrap; overflow-x: auto; }
+}
 .running { color: var(--go); font-weight: bold; }
 .clockbig { float: right; font-size: 1.6rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--go); line-height: 1.1; }

@@ -192,7 +192,20 @@ func TestPanelScriptJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantHTML(t, string(b), "function panelIdle(", `"htmx:before:swap"`, `"htmx:before:request"`,
-		`"htmx:error"`, `"htmx:response:error"`, "noSwap", ".htmx-request", "details[open]", ".dirty")
+		`"htmx:error"`, `"htmx:response:error"`, "noSwap", ".htmx-request", "details[open]", ".dirty", ".chart-busy")
+}
+
+// chart.js has no tests of its own (spec "Tests"); this pins its jobs:
+// the stored selection, the elements it reads, the class that holds the
+// poll, the swap it follows, the route and the nine columns it draws by.
+func TestChartScriptJobs(t *testing.T) {
+	t.Parallel()
+	b, err := panelFS.ReadFile("panel/static/chart.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHTML(t, string(b), "medewi.chart", "data-chart", "chart-busy", "htmx:after:swap", "/points?from=",
+		`"t_ms"`, `"temp"`, `"setpoint"`, `"pressure"`, `"flow"`, `"heat"`, `"pressure_setpoint"`, `"volume"`, `"ticks"`)
 }
 
 // A page on another origin must not be able to act through the panel's
