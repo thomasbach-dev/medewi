@@ -169,6 +169,17 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// posts keeps the POST calls: what was sent, as against what was read.
+func posts(calls []string) []string {
+	var out []string
+	for _, c := range calls {
+		if strings.HasPrefix(c, "POST ") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func (f *fakeAPI) seen() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -832,12 +843,12 @@ func TestApplyRetryRollback(t *testing.T) {
 				!strings.Contains(tty.writes[0], "This resets the controller.") {
 				t.Errorf("tty %q", tty.writes)
 			}
-			if c := f.seen(); c[0] != "POST /api/apply/"+testID+"/"+form {
+			if c := posts(f.seen()); len(c) == 0 || c[0] != "POST /api/apply/"+testID+"/"+form {
 				t.Errorf("calls %v", c)
 			}
 			// No: nothing is sent.
 			f2, srv2 := newFake(t)
-			if code, _, _ := execApply(t, srv2, newTTY("no\n"), "apply", "--"+form, testID); code != 1 || len(f2.seen()) != 0 {
+			if code, _, _ := execApply(t, srv2, newTTY("no\n"), "apply", "--"+form, testID); code != 1 || len(posts(f2.seen())) != 0 {
 				t.Errorf("no: exit %d, calls %v", code, f2.seen())
 			}
 			// --yes asks nothing.

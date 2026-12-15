@@ -384,14 +384,31 @@ func changesText(cs []apijson.Change) string {
 	if !changed {
 		b.WriteString("nothing changes; the image is written back as it is\n")
 	}
-	switch outside {
-	case 0:
-	case 1:
-		b.WriteString("warning: 1 value outside the range the menu offers (--allow-out-of-range); how the firmware treats it is not known\n")
-	default:
-		fmt.Fprintf(&b, "warning: %d values outside the range the menu offers (--allow-out-of-range); how the firmware treats them is not known\n", outside)
-	}
+	b.WriteString(outOfRangeWarning(outside))
 	return b.String()
+}
+
+// outOfRangeWarning is the warning for n changes outside the range the
+// menu offers; empty for none.
+func outOfRangeWarning(n int) string {
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "warning: 1 value outside the range the menu offers (--allow-out-of-range); how the firmware treats it is not known\n"
+	}
+	return fmt.Sprintf("warning: %d values outside the range the menu offers (--allow-out-of-range); how the firmware treats them is not known\n", n)
+}
+
+// outOfRange counts the changes marked outside the range the menu offers.
+func outOfRange(cs []apijson.Change) int {
+	n := 0
+	for _, ch := range cs {
+		if ch.OutOfRange != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // resetText is what any restore costs.
@@ -499,7 +516,16 @@ func (c *applyClient) restart(action, id string, yes bool) int {
 	if action == "rollback" {
 		what = "the old image (the settings before the apply)"
 	}
-	sum := fmt.Sprintf("%s %s: medewid sends %s.\n", action, id, what) + resetText
+	sum := fmt.Sprintf("%s %s: medewid sends %s.\n", action, id, what)
+	if action == "retry" {
+		// The new image carries the plan's values; a rollback sends the old
+		// ones, so it has nothing to warn about. A plan that cannot be read
+		// leaves the warning out: the retry does not depend on it.
+		if p, err := c.getApply(); err == nil && p != nil && p.ID == id {
+			sum += outOfRangeWarning(outOfRange(p.Changes))
+		}
+	}
+	sum += resetText
 	if yes {
 		c.out(sum)
 	} else {
