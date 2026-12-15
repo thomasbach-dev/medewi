@@ -265,14 +265,59 @@ func (v adjustView) Summary() string {
 // adjustChanges names what differs from cur: the grind setting (trimmed)
 // and the target out (from 0.05 g on). Empty when neither does.
 func adjustChanges(cur store.RecipeVersion, grind string, targetOut float64) []string {
+	typed := cur
+	typed.Grind, typed.TargetOutG = strings.TrimSpace(grind), targetOut
+	return versionChanges(cur, typed)
+}
+
+// versionChanges names what cur changed against old, in this order: the
+// grind setting, the target out and the temperature (each from 0.05 on),
+// the profile (by id), the dose (its name and volume). Empty when nothing
+// did.
+func versionChanges(old, cur store.RecipeVersion) []string {
 	var out []string
-	if g := strings.TrimSpace(grind); g != cur.Grind {
-		out = append(out, fmt.Sprintf("grinder %s → %s", cur.Grind, g))
+	if cur.Grind != old.Grind {
+		out = append(out, fmt.Sprintf("grinder %s → %s", old.Grind, cur.Grind))
 	}
-	if math.Abs(targetOut-cur.TargetOutG) >= 0.05-1e-9 {
-		out = append(out, fmt.Sprintf("target out %s g → %s g", trimNum(cur.TargetOutG), trimNum(targetOut)))
+	if math.Abs(cur.TargetOutG-old.TargetOutG) >= 0.05-1e-9 {
+		out = append(out, fmt.Sprintf("target out %s g → %s g", trimNum(old.TargetOutG), trimNum(cur.TargetOutG)))
+	}
+	if math.Abs(cur.TemperatureC-old.TemperatureC) >= 0.05-1e-9 {
+		out = append(out, fmt.Sprintf("temperature %s °C → %s °C", trimNum(old.TemperatureC), trimNum(cur.TemperatureC)))
+	}
+	if !equalID(old.ProfileID, cur.ProfileID) {
+		out = append(out, fmt.Sprintf("profile %s → %s", profileOf(old), profileOf(cur)))
+	}
+	if old.Dose != cur.Dose || !equalVolume(old.DoseVolumeML, cur.DoseVolumeML) {
+		out = append(out, fmt.Sprintf("dose %s → %s", doseOf(old), doseOf(cur)))
 	}
 	return out
+}
+
+func equalID(a, b *int64) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+
+func equalVolume(a, b *float64) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && math.Abs(*a-*b) < 0.05)
+}
+
+// profileOf is the version's profile as the changes name it.
+func profileOf(v store.RecipeVersion) string {
+	if v.ProfileID == nil {
+		return "none"
+	}
+	return cmp.Or(v.ProfileName, strings.TrimSpace(v.ProfileLabel), "none")
+}
+
+// doseOf is the version's dose as the changes name it: its name and, when
+// given, its volume.
+func doseOf(v store.RecipeVersion) string {
+	if v.Dose == "" {
+		return "none"
+	}
+	if v.DoseVolumeML == nil {
+		return v.Dose
+	}
+	return fmt.Sprintf("%s %s ml", v.Dose, trimNum(*v.DoseVolumeML))
 }
 
 // trimNum is a number without trailing zeros.

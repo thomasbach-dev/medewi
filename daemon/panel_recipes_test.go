@@ -70,7 +70,7 @@ func TestPanelRecipes(t *testing.T) {
 		"spicy, dark chocolate", `hx-post="/panel/recipes/`+id(cappuccino)+`/description"`, `name="description"`,
 		`hx-post="/panel/default"`, `hx-post="/panel/next"`, `name="from" value="recipes"`,
 		`href="/panel/recipes/`+id(cappuccino)+`/adjust"`, `href="/panel/recipes/`+id(espresso)+`/adjust"`,
-		"next · 30 min", "clear")
+		"next · 30 min", "clear", `href="/panel/coffees/`+id(e.coffeeOf(cappuccino))+`/shots"`, "shots of this coffee")
 	lacksHTML(t, body, "<html", `name="temperature`, `name="temp`, `role="alert"`)
 	if n := countHTML(body, "Make default"); n != 1 {
 		t.Errorf("%d times Make default, want 1 (not on the default)", n)

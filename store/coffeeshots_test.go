@@ -2,10 +2,24 @@ package store
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
+
+	"github.com/thomasbach-dev/medewi/brew"
 )
 
-func TestPreviousShot(t *testing.T) {
+// shotSet is the data of TestPreviousShot and TestCoffeeShots: coffee c1
+// with two batches and two drinks, coffee c2; the shots A and D (c1, drink
+// 1), C (c1, drink 2, interrupted) and B (c2), and one open brew.
+type shotSet struct {
+	s          *Store
+	c1, c2     int64
+	a, b, c, d int64
+}
+
+func newShotSet(t *testing.T) shotSet {
+	t.Helper()
 	ctx := context.Background()
 	s, _ := openTemp(t)
 	c1, c2 := addTestCoffee(t, s, "medium roast A"), addTestCoffee(t, s, "dark roast B")
@@ -33,6 +47,13 @@ func TestPreviousShot(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	return shotSet{s: s, c1: c1, c2: c2, a: a, b: b, c: c, d: d}
+}
+
+func TestPreviousShot(t *testing.T) {
+	x := newShotSet(t)
+	s, c1, c2, a, b, d := x.s, x.c1, x.c2, x.a, x.b, x.d
+	ctx := context.Background()
 	got := func(coffee int64, before int) *Brew {
 		t.Helper()
 		p, err := s.PreviousShot(ctx, coffee, at10(before, 0))
@@ -52,5 +73,47 @@ func TestPreviousShot(t *testing.T) {
 	}
 	if p := got(c1, 59); p == nil || p.ID != d {
 		t.Errorf("late: %v, want D (%d); the open brew is never returned", p, d)
+	}
+}
+
+func TestCoffeeShots(t *testing.T) {
+	ctx := context.Background()
+	x := newShotSet(t)
+	closedBrew(t, x.s, at10(6, 0), brew.Flush)
+	ids := func(coffee int64, offset, limit int) ([]int64, int) {
+		t.Helper()
+		got, total, err := x.s.CoffeeShots(ctx, coffee, offset, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []int64
+		for _, b := range got {
+			out = append(out, b.ID)
+		}
+		return out, total
+	}
+	if got, total := ids(x.c1, 0, 50); total != 3 || !slices.Equal(got, []int64{x.d, x.c, x.a}) {
+		t.Errorf("coffee 1: %v of %d, want D, C, A of 3", got, total)
+	}
+	if got, total := ids(x.c1, 1, 1); total != 3 || !slices.Equal(got, []int64{x.c}) {
+		t.Errorf("offset 1, limit 1: %v of %d, want C of 3", got, total)
+	}
+	if got, total := ids(x.c2, 0, 50); total != 1 || !slices.Equal(got, []int64{x.b}) {
+		t.Errorf("coffee 2: %v of %d, want B of 1", got, total)
+	}
+	if got, total := ids(999, 0, 50); total != 0 || len(got) != 0 {
+		t.Errorf("unknown coffee: %v of %d", got, total)
+	}
+}
+
+func TestCoffee(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	id := addTestCoffee(t, s, "medium roast A")
+	if c, err := s.Coffee(ctx, id); err != nil || c.Name != "medium roast A" {
+		t.Errorf("Coffee = %+v, %v", c, err)
+	}
+	if _, err := s.Coffee(ctx, 999); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown: %v, want ErrNotFound", err)
 	}
 }

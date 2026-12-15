@@ -24,3 +24,46 @@ func (s *Store) PreviousShot(ctx context.Context, coffeeID int64, before time.Ti
 	}
 	return &b, nil
 }
+
+// CoffeeShots returns the closed brews linked to a recipe of a batch of
+// coffeeID, newest first (by start), skipping offset and returning at most
+// limit, and how many there are in all. Interrupted runs are among them;
+// flushes are not (they belong to no recipe).
+func (s *Store) CoffeeShots(ctx context.Context, coffeeID int64, offset, limit int) (shots []Brew, total int, err error) {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM brews b
+	JOIN recipe_versions v ON v.id = b.recipe_version_id
+	JOIN recipes r ON r.id = v.recipe_id
+	JOIN batches ba ON ba.id = r.batch_id
+	WHERE ba.coffee_id = ? AND b.ended_at IS NOT NULL`, coffeeID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, brewSelect+`
+	WHERE c.id = ? AND b.ended_at IS NOT NULL
+	ORDER BY b.started_at DESC, b.id DESC LIMIT ? OFFSET ?`, coffeeID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		b, err := scanBrew(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		shots = append(shots, b)
+	}
+	return shots, total, rows.Err()
+}
+
+// Coffee returns the coffee id, or ErrNotFound.
+func (s *Store) Coffee(ctx context.Context, id int64) (Coffee, error) {
+	all, err := s.Coffees(ctx)
+	if err != nil {
+		return Coffee{}, err
+	}
+	for _, c := range all {
+		if c.ID == id {
+			return c, nil
+		}
+	}
+	return Coffee{}, ErrNotFound
+}

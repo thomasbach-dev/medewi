@@ -35,6 +35,7 @@
         </form>
       </details>
     </div>
+    <div class="line"><a href="/panel/coffees/{{.CoffeeID}}/shots">shots of this coffee</a></div>
     <div class="row">
       <form hx-post="/panel/next" hx-target="#recipes" hx-swap="outerHTML">
         <input type="hidden" name="from" value="recipes">

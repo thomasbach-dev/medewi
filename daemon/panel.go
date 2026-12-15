@@ -61,6 +61,7 @@ func (a *api) panelRoutes(mux *http.ServeMux) {
 	a.panelShotRoutes(mux)
 	a.panelChartRoutes(mux)
 	a.panelAdjustRoutes(mux)
+	a.panelCoffeeRoutes(mux)
 }
 
 // panelView is the view the request's cookie asks for; the regular's
