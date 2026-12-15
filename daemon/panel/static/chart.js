@@ -285,15 +285,21 @@ function chartFetch(brew, from) {
   });
 }
 
+// chartBehind loads the shot behind once; a failed ask is made again on
+// the next tick.
+function chartBehind(c) {
+  if (!c.behind || c.beh || c.behPending) return;
+  c.behPending = true;
+  chartFetch(c.behind, 0).then(function (p) {
+    c.behPending = false;
+    if (c.dead) return;
+    c.beh = chartEmpty();
+    chartAppend(c.beh, p);
+    chartShow(c);
+  }, function () { c.behPending = false; });
+}
+
 function chartStart(c) {
-  if (c.behind) {
-    chartFetch(c.behind, 0).then(function (p) {
-      if (c.dead) return;
-      c.beh = chartEmpty();
-      chartAppend(c.beh, p);
-      chartShow(c);
-    }, function () {});
-  }
   c.live = c.root.dataset.open === "true";
   c.started = Date.now();
   if (c.live) c.timer = setInterval(function () { chartTick(c); }, chartEvery);
@@ -302,6 +308,7 @@ function chartStart(c) {
 }
 
 function chartTick(c) {
+  chartBehind(c);
   if (c.pending) return;
   if (c.live && Date.now() - c.started > chartGiveUp) { chartStop(c); return; }
   c.pending = true;
@@ -370,6 +377,7 @@ function chartScan() {
       c.root.dataset.open = el.dataset.open;
       el.replaceWith(c.root);
       if (!c.loaded) chartTick(c);
+      chartBehind(c);
       return;
     }
     chartRoots.add(el);
