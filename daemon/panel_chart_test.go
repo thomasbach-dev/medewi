@@ -79,3 +79,37 @@ func TestPanelPoints(t *testing.T) {
 		}
 	}
 }
+
+func TestPanelShotChart(t *testing.T) {
+	t.Parallel()
+	e := newPanelEnv(t)
+	start := dec(9, 7, 0)
+	with := e.closed(start, brew.Shot, store.Reported{})
+	if err := e.st.AddPoints(t.Context(), with, start, samples(start, 3)); err != nil {
+		t.Fatal(err)
+	}
+	want := `data-chart data-brew="` + id(with) + `" data-open="false"`
+	for _, path := range []string{"/panel/shots", shotPath(with, "")} {
+		body := e.get(path, "barista")
+		wantHTML(t, body, want, `class="chart"`)
+		lacksHTML(t, body, "No curve stored.", "data-behind")
+	}
+	wantHTML(t, e.get("/", "barista"), want)
+
+	without := e.closed(dec(9, 8, 0), brew.Shot, store.Reported{})
+	for _, path := range []string{"/panel/shots", shotPath(without, "")} {
+		body := e.get(path, "barista")
+		wantHTML(t, body, "No curve stored.")
+		lacksHTML(t, body, "data-chart")
+	}
+}
+
+func TestPanelChartFiles(t *testing.T) {
+	t.Parallel()
+	e := newPanelEnv(t)
+	shot := e.closed(dec(9, 7, 0), brew.Shot, store.Reported{})
+	files := []string{"uplot.min.js", "uplot.min.css", "chart.js"}
+	wantHTML(t, e.get("/", "barista"), files...)
+	wantHTML(t, e.get(shotPath(shot, ""), "barista"), files...)
+	lacksHTML(t, e.get("/", "regular"), files...)
+}

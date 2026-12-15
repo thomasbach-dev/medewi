@@ -31,6 +31,7 @@ type shotCard struct {
 	CanAdjust bool
 	Targets   []moveTarget // the open recipes the shot can be moved to
 	Said, Msg string
+	Chart     chartData
 }
 
 // moveTarget is an open recipe in a shot's "Move to…" list.
@@ -85,6 +86,9 @@ func (v *shotView) card(b store.Brew, said, msg string) (shotCard, error) {
 	c := shotCard{
 		Brew: j, At: b.StartedAt.In(v.loc), Deviation: ranWith(j),
 		Targets: v.targets, Said: said, Msg: msg,
+	}
+	if c.Chart, err = v.chart(b); err != nil {
+		return shotCard{}, err
 	}
 	if j.Recipe != nil {
 		r, err := v.brews.recipe(j.Recipe.RecipeID)

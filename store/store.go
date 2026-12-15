@@ -330,6 +330,16 @@ func (s *Store) Points(ctx context.Context, brewID int64) ([]Point, error) {
 	return s.PointsFrom(ctx, brewID, 0)
 }
 
+// HasPoints reports whether any point is stored for the brew.
+func (s *Store) HasPoints(ctx context.Context, brewID int64) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM brew_points WHERE brew_id = ? LIMIT 1`, brewID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // PointsFrom returns a brew's curve in recorded order without the first
 // from points, or ErrNotFound. A from at or past the count gives none.
 func (s *Store) PointsFrom(ctx context.Context, brewID int64, from int) ([]Point, error) {

@@ -28,6 +28,7 @@
   {{- end}}
   <div class="meta">{{clock .At}}{{if .Link}} · {{.Link}}{{end}}{{if ne .Kind "shot"}} · {{.Kind}}{{end}} · {{f1 .DurationS}} s
     {{- with .VolumeML}} · {{num .}} ml{{end}} · peak {{f1 .PeakBar}} bar</div>
+  {{- template "chart" .Chart}}
   {{- if or .Deviation .Suggestion}}
   <div class="warn">
     {{- if .Deviation}}<div>{{.Deviation}}</div>{{end}}
@@ -84,6 +85,14 @@
     {{- end}}
   </div>
 </div>{{end}}
+
+{{define "chart"}}
+  {{- if .Points}}
+  <div class="chart" data-chart data-brew="{{.BrewID}}" data-open="{{.Open}}"{{with .Behind}} data-behind="{{.ID}}"{{end}}></div>
+  {{- else}}
+  <p class="meta">No curve stored.</p>
+  {{- end}}
+{{- end}}
 
 {{define "shotpage"}}{{template "head" "barista"}}
 {{template "top" .Top}}

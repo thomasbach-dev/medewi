@@ -130,7 +130,7 @@ func TestPanelStatic(t *testing.T) {
 	h := NewHandler(New(daemonConfig("127.0.0.1:1", openStore(t))), nil)
 	for file, ct := range map[string]string{
 		"htmx.min.js": "text/javascript", "panel.js": "text/javascript", "panel.css": "text/css",
-		"uplot.min.js": "text/javascript", "uplot.min.css": "text/css",
+		"uplot.min.js": "text/javascript", "uplot.min.css": "text/css", "chart.js": "text/javascript",
 	} {
 		rec := panelGet(t, h, "/panel/static/"+file, "")
 		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), ct) || rec.Body.Len() == 0 {

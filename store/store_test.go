@@ -527,6 +527,28 @@ func TestBrewNotFound(t *testing.T) {
 	}
 }
 
+func TestHasPoints(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	start := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	id, err := s.BeginBrew(ctx, start, Reported{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has, err := s.HasPoints(ctx, id); err != nil || has {
+		t.Errorf("no points yet: %v, %v", has, err)
+	}
+	if err := s.AddPoints(ctx, id, start, []brew.Sample{{At: start, Pressure: f(1)}}); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := s.HasPoints(ctx, id); err != nil || !has {
+		t.Errorf("one point: %v, %v", has, err)
+	}
+	if has, err := s.HasPoints(ctx, 99); err != nil || has {
+		t.Errorf("unknown brew: %v, %v", has, err)
+	}
+}
+
 func TestPointsFrom(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTemp(t)

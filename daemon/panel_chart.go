@@ -4,7 +4,35 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
+
+	"github.com/thomasbach-dev/medewi/store"
 )
+
+// chartData is the element that asks for a chart. Behind is the shot
+// drawn behind; nil for none.
+type chartData struct {
+	BrewID int64
+	Open   bool
+	Points bool // false: nothing stored, the card says so
+	Behind *behindShot
+}
+
+// behindShot is the shot drawn behind the chart.
+type behindShot struct {
+	ID        int64
+	At        time.Time // in the daemon's zone
+	DurationS float64
+}
+
+// chart is the chart element of brew b's card.
+func (v *shotView) chart(b store.Brew) (chartData, error) {
+	has, err := v.a.d.Store().HasPoints(v.ctx, b.ID)
+	if err != nil {
+		return chartData{}, err
+	}
+	return chartData{BrewID: b.ID, Open: b.EndedAt == nil, Points: has}, nil
+}
 
 func (a *api) panelChartRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /panel/shots/{id}/points", a.panelPoints)
