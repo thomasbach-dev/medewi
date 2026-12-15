@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thomasbach-dev/medewi/brew"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
@@ -181,4 +182,59 @@ func TestPanelCoffeeShotsPick(t *testing.T) {
 	wantHTML(t, page, `href="`+shotPath(x.d, "?with="+id(x.b))+`"`)
 	lacksHTML(t, page, "?with="+id(x.d)+`"`, `href="`+shotPath(x.c, "")+`"`, "medium roast A · 4 shots")
 	wantHTML(t, page, `href="`+shotPath(x.d, "")+`">‹ back`)
+}
+
+func TestPanelOlder(t *testing.T) {
+	t.Parallel()
+	e := newPanelEnv(t)
+	e.twoRecipes()
+	loose := e.closed(dec(7, 9, 0), brew.Shot, store.Reported{})
+	yesterday := e.linked(dec(8, 16, 2), store.Reported{})
+	e.closed(dec(8, 16, 30), brew.Flush, store.Reported{})
+	page := e.get("/panel/shots/older", "barista")
+	wantHTML(t, page, "<!doctype html>", `href="/">‹ back`, "<h2>Tue 8 Dec</h2>", "<h2>Mon 7 Dec</h2>",
+		"16:30 · flush · 27.8 s", `href="`+shotPath(yesterday, "")+`"`, "Cappuccino, medium roast A",
+		"not linked", `href="`+shotPath(loose, "")+`"`)
+	lacksHTML(t, page, "50 more", "No shot yet.")
+	if a, b := strings.Index(page, "Tue 8 Dec"), strings.Index(page, "Mon 7 Dec"); a > b {
+		t.Errorf("days out of order: %d, %d", a, b)
+	}
+	if n := countHTML(page, "<h2>"); n != 2 {
+		t.Errorf("%d day headings, want 2", n)
+	}
+	if n := countHTML(page, `href="/panel/shots/`); n != 2 {
+		t.Errorf("%d links to shots, want 2 (the flush is none)", n)
+	}
+	// "older" is not a shot's id.
+	if rec := panelGet(t, e.h, "/panel/shots/older", "barista"); rec.Code != 200 {
+		t.Errorf("older: %d, want 200", rec.Code)
+	}
+	if rec := panelGet(t, e.h, "/panel/shots/x", "barista"); rec.Code != 400 {
+		t.Errorf("bad shot id: %d, want 400", rec.Code)
+	}
+	wantHTML(t, e.get("/", "barista"), `<a href="/panel/shots/older">older</a>`)
+	wantHTML(t, e.get("/panel/shots", "barista"), `<a href="/panel/shots/older">older</a>`)
+	e.d.update(func(s *Status) { s.BrewOpen = true })
+	if _, err := e.st.BeginBrew(t.Context(), dec(9, 7, 50), store.Reported{}); err != nil {
+		t.Fatal(err)
+	}
+	wantHTML(t, e.get("/panel/shots", "barista"), "Shot running", `<a href="/panel/shots/older">older</a>`)
+}
+
+func TestPanelOlderPages(t *testing.T) {
+	t.Parallel()
+	e := newPanelEnv(t)
+	var first int64
+	for i := range 51 {
+		id := e.closed(dec(2, 8, 0).Add(time.Duration(i)*time.Minute), brew.Shot, store.Reported{})
+		if i == 0 {
+			first = id
+		}
+	}
+	p1 := e.get("/panel/shots/older", "barista")
+	wantHTML(t, p1, `href="/panel/shots/older?offset=50"`, "50 more")
+	lacksHTML(t, p1, `href="`+shotPath(first, "")+`"`)
+	p2 := e.get("/panel/shots/older?offset=50", "barista")
+	wantHTML(t, p2, `href="`+shotPath(first, "")+`"`)
+	lacksHTML(t, p2, "50 more")
 }

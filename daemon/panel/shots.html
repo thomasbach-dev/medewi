@@ -21,15 +21,18 @@
   <h2>Earlier today</h2>
   <ul class="list">
     {{- range .Earlier}}
-    <li>
-      {{- if .Flush}}{{clock .At}} · flush · {{f1 .DurationS}} s
-      {{- else}}<a href="/panel/shots/{{.ID}}">{{clock .At}} ·
-        {{- if .Drink}} {{.Drink}}, {{.Coffee}}{{else}} not linked{{end}} · {{f1 .DurationS}} s</a>
-      {{- end}}</li>
+    {{template "shotline" .}}
     {{- end}}
   </ul>
   {{- end}}
+  <p><a href="/panel/shots/older">older</a></p>
 </section>{{end}}
+
+{{define "shotline"}}<li>
+      {{- if .Flush}}{{clock .At}} · flush · {{f1 .DurationS}} s
+      {{- else}}<a href="/panel/shots/{{.ID}}">{{clock .At}} ·
+        {{- if .Drink}} {{.Drink}}, {{.Coffee}}{{else}} not linked{{end}} · {{f1 .DurationS}} s</a>
+      {{- end}}</li>{{end}}
 
 {{define "shot"}}<div class="card shot" id="shot-{{.ID}}">
   {{- with .Recipe}}

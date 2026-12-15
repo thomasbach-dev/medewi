@@ -180,3 +180,42 @@ func changeLine(b store.Brew, named bool, changes []string) string {
 	}
 	return s
 }
+
+// olderDay is the lines of one day of the older shots.
+type olderDay struct {
+	Heading string // "Mon 2 Jan"
+	Lines   []shotLine
+}
+
+// olderPage is the plain list of older brews, grouped by day. More is the
+// link to the next page, "" for none.
+type olderPage struct {
+	Top  topData
+	Days []olderDay
+	More string
+}
+
+func (a *api) panelOlder(w http.ResponseWriter, r *http.Request) {
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	offset = max(offset, 0)
+	brews, err := a.d.Store().BrewsPage(r.Context(), offset, coffeePageSize)
+	if err != nil {
+		panelFail(w, err)
+		return
+	}
+	loc := a.d.tn.now().Location()
+	p := olderPage{Top: a.top(panelView(r), a.d.Status())}
+	for _, b := range brews {
+		l := lineOf(b, loc)
+		h := l.At.Format("Mon 2 Jan")
+		if n := len(p.Days); n == 0 || p.Days[n-1].Heading != h {
+			p.Days = append(p.Days, olderDay{Heading: h})
+		}
+		d := &p.Days[len(p.Days)-1]
+		d.Lines = append(d.Lines, l)
+	}
+	if len(brews) == coffeePageSize {
+		p.More = fmt.Sprintf("/panel/shots/older?offset=%d", offset+coffeePageSize)
+	}
+	a.render(w, "olderpage", p)
+}

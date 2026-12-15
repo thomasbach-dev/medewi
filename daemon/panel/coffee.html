@@ -28,3 +28,23 @@
   {{- if .Note}}
   <div class="meta">“{{.Note}}”</div>
   {{- end}}{{end}}
+
+{{define "olderpage"}}{{template "head" "barista"}}
+{{template "top" .Top}}
+<main>
+<p><a class="back" href="/">‹ back</a></p>
+{{- range .Days}}
+<h2>{{.Heading}}</h2>
+<ul class="list">
+  {{- range .Lines}}
+  {{template "shotline" .}}
+  {{- end}}
+</ul>
+{{- else}}
+<p class="meta">No shot yet.</p>
+{{- end}}
+{{- if .More}}
+<p><a class="button" href="{{.More}}">50 more</a></p>
+{{- end}}
+</main>
+{{template "foot"}}{{end}}

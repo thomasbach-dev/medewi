@@ -325,6 +325,25 @@ func (s *Store) BrewsBetween(ctx context.Context, since, until *time.Time, limit
 	return out, rows.Err()
 }
 
+// BrewsPage returns up to limit closed brews, newest first, after skipping
+// offset of them.
+func (s *Store) BrewsPage(ctx context.Context, offset, limit int) ([]Brew, error) {
+	rows, err := s.db.QueryContext(ctx, brewSelect+` WHERE b.ended_at IS NOT NULL ORDER BY b.id DESC LIMIT ? OFFSET ?`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Brew
+	for rows.Next() {
+		b, err := scanBrew(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
 // Points returns a brew's curve in recorded order, or ErrNotFound.
 func (s *Store) Points(ctx context.Context, brewID int64) ([]Point, error) {
 	return s.PointsFrom(ctx, brewID, 0)

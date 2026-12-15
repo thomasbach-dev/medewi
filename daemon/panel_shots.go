@@ -14,6 +14,7 @@ import (
 
 func (a *api) panelShotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /panel/shots", a.panelShots)
+	mux.HandleFunc("GET /panel/shots/older", a.panelOlder) // the literal wins over {id}
 	mux.HandleFunc("GET /panel/shots/{id}", a.panelShotPage)
 	mux.HandleFunc("POST /panel/shots/{id}", a.panelShotSave)
 	mux.HandleFunc("POST /panel/shots/{id}/move", a.panelShotMove)
@@ -51,6 +52,14 @@ type shotLine struct {
 	Drink, Coffee string // "" when not linked
 	DurationS     float64
 	Flush         bool // a flush cannot be opened
+}
+
+// lineOf is the line of a closed brew, its time in loc.
+func lineOf(b store.Brew, loc *time.Location) shotLine {
+	return shotLine{
+		ID: b.ID, At: b.StartedAt.In(loc), Kind: b.Kind, Drink: b.DrinkName, Coffee: b.CoffeeName,
+		DurationS: b.DurationS, Flush: b.Kind == string(brew.Flush),
+	}
 }
 
 // runningCard is the card of the brew that is open.
@@ -186,10 +195,7 @@ func (a *api) shotsPart(ctx context.Context) (shotsData, error) {
 		if b.EndedAt == nil || (out.Last != nil && b.ID == last.ID) {
 			continue // the running brew has its card; the last shot, when it has one, too
 		}
-		out.Earlier = append(out.Earlier, shotLine{
-			ID: b.ID, At: b.StartedAt.In(v.loc), Kind: b.Kind, Drink: b.DrinkName, Coffee: b.CoffeeName,
-			DurationS: b.DurationS, Flush: b.Kind == string(brew.Flush),
-		})
+		out.Earlier = append(out.Earlier, lineOf(b, v.loc))
 	}
 	return out, nil
 }

@@ -629,3 +629,38 @@ func TestBrewCoffeeID(t *testing.T) {
 		t.Errorf("unlinked CoffeeID = %v, want nil", b.CoffeeID)
 	}
 }
+
+// BrewsPage skips an open brew, goes newest first and honours the offset.
+func TestBrewsPage(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	base := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	var ids []int64
+	for i := range 3 {
+		ids = append(ids, closedBrew(t, s, base.Add(time.Duration(i)*time.Hour), brew.Shot))
+	}
+	if _, err := s.BeginBrew(ctx, base.Add(5*time.Hour), Reported{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		offset, limit int
+		want          []int64
+	}{
+		{0, 10, []int64{ids[2], ids[1], ids[0]}},
+		{0, 2, []int64{ids[2], ids[1]}},
+		{2, 2, []int64{ids[0]}},
+		{3, 2, nil},
+	} {
+		got, err := s.BrewsPage(ctx, c.offset, c.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var have []int64
+		for _, b := range got {
+			have = append(have, b.ID)
+		}
+		if !slices.Equal(have, c.want) {
+			t.Errorf("offset %d limit %d: %v, want %v", c.offset, c.limit, have, c.want)
+		}
+	}
+}

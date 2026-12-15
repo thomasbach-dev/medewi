@@ -133,9 +133,9 @@ func TestPanelShots(t *testing.T) {
 	if a, b := strings.Index(body, "07:20"), strings.Index(body, "06:30"); a > b {
 		t.Errorf("earlier today is not newest first: %d, %d", a, b)
 	}
-	// The card's "previous shot of this coffee" is the second link.
-	if n := countHTML(body, `href="/panel/shots/`); n != 2 {
-		t.Errorf("%d links to shots, want 2 (flushes cannot be opened, the last shot is the card)", n)
+	// The card's "previous shot of this coffee" is the second link, "older" the third.
+	if n := countHTML(body, `href="/panel/shots/`); n != 3 {
+		t.Errorf("%d links to shots, want 3 (flushes cannot be opened, the last shot is the card)", n)
 	}
 	wantHTML(t, e.get("/", "barista"), `<section id="shots"`, "Adjust the recipe")
 
