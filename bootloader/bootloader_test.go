@@ -831,14 +831,10 @@ func TestDial(t *testing.T) {
 		t.Error("Dial with a done ctx: no error")
 	}
 
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := closed.Addr().String()
-	_ = closed.Close()
-	if c, err := Dial(context.Background(), addr); err == nil {
+	// Port 0 is never listened on: connect(2) to it is refused at once, on
+	// loopback, with no other process able to take it (a freed port could be).
+	if c, err := Dial(context.Background(), "127.0.0.1:0"); err == nil {
 		_ = c.Close()
-		t.Error("Dial to a closed port: no error")
+		t.Error("Dial to port 0: no error")
 	}
 }
