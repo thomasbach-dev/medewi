@@ -36,6 +36,9 @@ type shotCard struct {
 	// CoffeeID is the coffee of the shot's recipe, 0 when not linked;
 	// PreviousID the shot before it of that coffee, 0 for none.
 	CoffeeID, PreviousID int64
+	// With is the shot picked to be drawn behind (?with=), 0 for the
+	// default. The card's forms send it back, so that their answer keeps it.
+	With int64
 }
 
 // moveTarget is an open recipe in a shot's "Move to…" list.
@@ -142,6 +145,9 @@ func (v *shotView) card(b store.Brew, said, msg, with string) (shotCard, error) 
 	if c.Chart, err = v.chart(b, with); err != nil {
 		return shotCard{}, err
 	}
+	if id, ok := formID(with); ok && c.Chart.Behind != nil && c.Chart.Behind.ID == id {
+		c.With = id
+	}
 	if b.CoffeeID != nil {
 		c.CoffeeID = *b.CoffeeID
 		prev, err := v.a.d.Store().PreviousShot(v.ctx, c.CoffeeID, b.StartedAt)
@@ -231,9 +237,10 @@ func (a *api) shotCardOf(ctx context.Context, id int64, said, msg, with string) 
 	return v.card(b, said, msg, with)
 }
 
-// renderShot answers an action on a shot with its card.
+// renderShot answers an action on a shot with its card, the shot behind
+// it as the form's with names.
 func (a *api) renderShot(w http.ResponseWriter, r *http.Request, id int64, said, msg string) {
-	c, err := a.shotCardOf(r.Context(), id, said, msg, "")
+	c, err := a.shotCardOf(r.Context(), id, said, msg, r.FormValue("with"))
 	if err != nil {
 		panelFail(w, err)
 		return

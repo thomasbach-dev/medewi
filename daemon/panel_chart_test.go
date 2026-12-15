@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -10,11 +11,11 @@ import (
 	"github.com/thomasbach-dev/medewi/store"
 )
 
-// samples are n samples 250 ms apart from start; PressureSP, Volume and
-// Ticks stay nil.
-func samples(start time.Time, n int) []brew.Sample {
+// samples are three samples 250 ms apart from start; PressureSP, Volume
+// and Ticks stay nil.
+func samples(start time.Time) []brew.Sample {
 	var out []brew.Sample
-	for i := range n {
+	for i := range 3 {
 		out = append(out, brew.Sample{
 			At:   start.Add(time.Duration(i) * 250 * time.Millisecond),
 			Temp: f64(91 - 0.1*float64(i)), Setpoint: f64(91), Pressure: f64(float64(i)),
@@ -30,7 +31,7 @@ func TestPanelPoints(t *testing.T) {
 	ctx := t.Context()
 	start := dec(9, 7, 0)
 	id := e.closed(start, brew.Shot, store.Reported{})
-	if err := e.st.AddPoints(ctx, id, start, samples(start, 3)); err != nil {
+	if err := e.st.AddPoints(ctx, id, start, samples(start)); err != nil {
 		t.Fatal(err)
 	}
 	get := func(path string) (int, string, string) {
@@ -85,7 +86,7 @@ func TestPanelShotChart(t *testing.T) {
 	e := newPanelEnv(t)
 	start := dec(9, 7, 0)
 	with := e.closed(start, brew.Shot, store.Reported{})
-	if err := e.st.AddPoints(t.Context(), with, start, samples(start, 3)); err != nil {
+	if err := e.st.AddPoints(t.Context(), with, start, samples(start)); err != nil {
 		t.Fatal(err)
 	}
 	want := `data-chart data-brew="` + id(with) + `" data-open="false"`
@@ -120,7 +121,7 @@ func TestPanelShotBehind(t *testing.T) {
 	cappuccino, espresso := e.twoRecipes()
 	withPoints := func(shot int64, start time.Time) int64 {
 		t.Helper()
-		if err := e.st.AddPoints(t.Context(), shot, start, samples(start, 3)); err != nil {
+		if err := e.st.AddPoints(t.Context(), shot, start, samples(start)); err != nil {
 			t.Fatal(err)
 		}
 		return shot
@@ -161,4 +162,44 @@ func TestPanelShotBehind(t *testing.T) {
 		body := e.get(shotPath(d, "?with="+with), "barista")
 		wantHTML(t, body, behind(a))
 	}
+}
+
+// A picked shot behind (?with=) stays behind the card that Save, Move and
+// Leave answer with; without one the default stays.
+func TestPanelShotKeepsWith(t *testing.T) {
+	t.Parallel()
+	e := newPanelEnv(t)
+	cappuccino, _ := e.twoRecipes()
+	a := e.shot(cappuccino, dec(8, 7, 40), store.Reported{}, false)
+	d := e.shot(cappuccino, dec(9, 7, 0), store.Reported{}, false)
+	extra := e.shot(cappuccino, dec(9, 7, 30), store.Reported{}, false)
+	for _, s := range []int64{a, d, extra} {
+		if err := e.st.AddPoints(t.Context(), s, e.brewOf(s).StartedAt, samples(e.brewOf(s).StartedAt)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	behind := func(id int64) string { return `data-behind="` + strconvID(id) + `"` }
+	hidden := `<input type="hidden" name="with" value="` + id(extra) + `">`
+
+	page := e.get(shotPath(d, "?with="+id(extra)), "barista")
+	wantHTML(t, page, behind(extra), hidden)
+	if n := countHTML(page, hidden); n != 2 {
+		t.Errorf("%d hidden with inputs, want 2 (Save and Move to…)", n)
+	}
+	for name, post := range map[string]func(url.Values) string{
+		"save":  func(v url.Values) string { v.Set("note", "x"); return e.post(shotPath(d, ""), v) },
+		"move":  func(v url.Values) string { v.Set("recipe_id", id(cappuccino)); return e.post(shotPath(d, "/move"), v) },
+		"leave": func(v url.Values) string { return e.post(shotPath(d, "/leave"), v) },
+	} {
+		body := post(url.Values{"with": {id(extra)}})
+		if !strings.Contains(body, behind(extra)) || !strings.Contains(body, hidden) {
+			t.Errorf("%s with ?with=: the card lost the picked shot: %s", name, body)
+		}
+		body = post(url.Values{})
+		if !strings.Contains(body, behind(a)) || strings.Contains(body, `name="with"`) {
+			t.Errorf("%s without: want the default behind and no with: %s", name, body)
+		}
+	}
+	// The default needs no with.
+	lacksHTML(t, e.get(shotPath(d, ""), "barista"), `name="with"`)
 }

@@ -53,17 +53,17 @@
     <div>Fits: <b>{{.DrinkName}}, {{.CoffeeName}}</b></div>
     <div class="row">
       <form hx-post="/panel/shots/{{$.ID}}/move" hx-target="#shot-{{$.ID}}" hx-swap="outerHTML">
-        <input type="hidden" name="suggested" value="1">
+        <input type="hidden" name="suggested" value="1">{{template "with" $}}
         <button class="act">Move it there</button>
       </form>
-      <form hx-post="/panel/shots/{{$.ID}}/leave" hx-target="#shot-{{$.ID}}" hx-swap="outerHTML">
+      <form hx-post="/panel/shots/{{$.ID}}/leave" hx-target="#shot-{{$.ID}}" hx-swap="outerHTML">{{template "with" $}}
         <button>Leave it</button>
       </form>
     </div>
     {{- end}}
   </div>
   {{- end}}
-  <form hx-post="/panel/shots/{{.ID}}" hx-target="#shot-{{.ID}}" hx-swap="outerHTML">
+  <form hx-post="/panel/shots/{{.ID}}" hx-target="#shot-{{.ID}}" hx-swap="outerHTML">{{template "with" .}}
     <label class="line"><span>grams out</span>
       <span><input class="num" name="grams_out_g" value="{{with .GramsOutG}}{{num .}}{{end}}" inputmode="decimal" autocomplete="off"> g</span></label>
     <div class="line"><span>grams in</span>
@@ -90,7 +90,7 @@
   <div class="row">
     <details>
       <summary>Move to…</summary>
-      <form class="row" hx-post="/panel/shots/{{.ID}}/move" hx-target="#shot-{{.ID}}" hx-swap="outerHTML">
+      <form class="row" hx-post="/panel/shots/{{.ID}}/move" hx-target="#shot-{{.ID}}" hx-swap="outerHTML">{{template "with" .}}
         {{- range .Targets}}
         <button name="recipe_id" value="{{.ID}}">{{.Drink}}, {{.Coffee}}</button>
         {{- end}}
@@ -105,6 +105,8 @@
   <p class="meta">{{if .PreviousID}}<a href="/panel/shots/{{.PreviousID}}">previous shot of this coffee</a> · {{end}}<a href="/panel/coffees/{{.CoffeeID}}/shots">shots of this coffee</a></p>
   {{- end}}
 </div>{{end}}
+
+{{define "with"}}{{if .With}}<input type="hidden" name="with" value="{{.With}}">{{end}}{{end}}
 
 {{define "chart"}}
   {{- if .Points}}
