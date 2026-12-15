@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"slices"
 	"strings"
@@ -836,10 +837,19 @@ func setpointImage(pid1 int) []byte {
 // nil.
 func setpointMCu(t *testing.T, img []byte, blank bool, own *string) []string {
 	t.Helper()
+	lines, err := setpointLines(img, blank, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lines
+}
+
+// setpointLines is setpointMCu without the test, for a sim's MCu hook.
+func setpointLines(img []byte, blank bool, own *string) ([]string, error) {
 	l, _ := backup.LayoutFor("3.2")
 	m, err := l.Machine(img)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	deg := func(v *float64) string {
 		if v == nil {
@@ -872,7 +882,7 @@ func setpointMCu(t *testing.T, img []byte, blank bool, own *string) []string {
 		backuptest.Cell(2, "2..."),
 		leaf(3, "PID 1", deg(m.Slots[1].Profile.PID1C)),
 		backuptest.Cell(0, "Cancel"),
-	}
+	}, nil
 }
 
 // TestMCuFindingsHiddenSetpoint: the menu shows PID 1/Setpoint without
@@ -962,6 +972,89 @@ func TestMCuFindingsHiddenSetpoint(t *testing.T) {
 			got := mcuFindings(l, changes, before, after, img)
 			if !slices.Equal(got, tc.findings) {
 				t.Errorf("findings %q, want %q", got, tc.findings)
+			}
+		})
+	}
+}
+
+// hidesSetpoint is the test's model of the menu: PID 1/Setpoint shows
+// "°" alone while the profile in use has its own PID 1 setpoint that
+// differs from the machine-wide one.
+func hidesSetpoint(img []byte) bool {
+	l, _ := backup.LayoutFor("3.2")
+	m, err := l.Machine(img)
+	if err != nil || m.SetpointC == nil || m.InUse == 0 {
+		return false
+	}
+	own := m.Slots[m.InUse-1].Profile.PID1C
+	return own != nil && math.Abs(*own-*m.SetpointC) > 0.05
+}
+
+// TestApplyHiddenSetpoint runs applies around a hidden PID 1/Setpoint on
+// the 3.2 layout and the sim's bootloader. An apply cannot change
+// PID 1/Setpoint itself: the entry lies in the state block, outside the
+// region the checksum is known to cover, so the plan refuses it, hidden
+// or not, and nothing is sent. The MCu check therefore never meets a
+// changed setpoint that the menu hides. If this refusal goes, that check
+// needs a rule for it. A profile that gets its own setpoint (#149) still
+// applies without a finding.
+func TestApplyHiddenSetpoint(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		before int // slot 1's PID 1 before, in tenths; 0: none
+		sets   []ApplySet
+		refuse string // the plan's error; "": the apply runs
+	}{
+		{
+			name:   "the setpoint, hidden before",
+			before: 910,
+			sets:   []ApplySet{{Path: "PID 1/Setpoint", Value: "92"}},
+			refuse: "PID 1/Setpoint: byte 0x0005 is outside the region the checksum is known to cover",
+		},
+		{
+			name:   "the setpoint, not hidden",
+			sets:   []ApplySet{{Path: "PID 1/Setpoint", Value: "92"}},
+			refuse: "PID 1/Setpoint: byte 0x0005 is outside the region the checksum is known to cover",
+		},
+		{
+			name:   "the setpoint and the profile's own one",
+			before: 910,
+			sets: []ApplySet{
+				{Path: "PID 1/Setpoint", Value: "92"},
+				{Path: "Profiles/Edit/1/PID 1", Value: "0"}, // raw 0: none
+			},
+			refuse: "PID 1/Setpoint: byte 0x0005 is outside the region the checksum is known to cover",
+		},
+		{
+			name: "the profile in use gets a lower setpoint (#149)",
+			sets: []ApplySet{{Path: "Profiles/Edit/1/PID 1", Value: "91"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := applySim(t, sim.Config{MCuLines: func(img []byte) []string {
+				lines, _ := setpointLines(img, hidesSetpoint(img), nil)
+				return lines
+			}})
+			s.SetImage(setpointImage(tc.before))
+			e := startApply(t, s, nil, realLayout)
+			if tc.refuse != "" {
+				_, err := e.d.PlanApply(reqCtx(t), tc.sets, false)
+				if err == nil || !strings.Contains(err.Error(), tc.refuse) {
+					t.Errorf("PlanApply: %v; want a refusal with %q", err, tc.refuse)
+				}
+				if n := s.BootloaderConns(); n != 0 {
+					t.Errorf("bootloader connections %d, want 0", n)
+				}
+				return
+			}
+			got := confirmed(t, e.d, tc.sets...)
+			if got.State != ApplyClosed || got.Result != ResultApplied || len(got.Findings) > 0 {
+				t.Errorf("state %q, result %q, findings %q; want closed, applied, none", got.State, got.Result, got.Findings)
+			}
+			if !hidesSetpoint(s.Image()) {
+				t.Error("the new image does not hide the setpoint")
 			}
 		})
 	}
