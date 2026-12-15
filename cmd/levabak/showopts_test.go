@@ -88,3 +88,17 @@ func TestShowFields(t *testing.T) {
 		}
 	}
 }
+
+// A usage error (an unknown column) comes before the files are read.
+func TestShowFieldsUnknownBeforeFiles(t *testing.T) {
+	missing := t.TempDir() + "/missing.mcu.txt"
+	for _, args := range [][]string{
+		{"show", "--fields", "nosuch", missing},
+		{"show", "--eeprom", "--fields", "path", missing}, // a settings column, not an EEPROM one
+	} {
+		code, out, errs := run0(t, args...)
+		if code != 2 || out != "" || !strings.Contains(errs, "--fields: unknown columns") {
+			t.Errorf("%v: code %d out %q err %q", args, code, out, errs)
+		}
+	}
+}
