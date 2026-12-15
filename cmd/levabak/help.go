@@ -369,7 +369,10 @@ seconds "2.5s"; angle8 a pump power as a phase
 angle, "88" or "88°" (a flow rate is refused); target16 a Ramp & Soak
 target, "PID", "-", an output "40%" or a setpoint "105.0°". The result differs
 from the source only in the entries' bytes and the checksum byte; write
-prints these changes like diff does (section, key, a, b, note).
+prints these changes like diff does (section, key, a, b, note), with
+the values of the entries set in the menu's forms, as the plan of
+medewictl apply shows them: "-", a word with its number ("SUSTAIN
+(1)"), on or off, else the number, without a unit.
 
 write refuses (exit 1, no file written): a path without an EEPROM
 entry, an entry of confidence guess, a value that is no multiple of the
