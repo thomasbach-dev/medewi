@@ -37,7 +37,7 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	}
 	if *eeprom {
 		t = table{
-			cols: []string{"src", "note", "offset", "type", "raw", "value", "name", "confidence"},
+			cols: []string{"src", "note", "offset", "type", "raw", "value", "name", "confidence", "flag"},
 			num:  map[string]bool{"raw": true, "value": true},
 		}
 	}
@@ -55,6 +55,7 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	}
 	ls := &layouts{stderr: stderr, why: "its EEPROM entries are not known, so none are shown"}
 	flagged := false
+	eepromFlagged := false
 	missing := 0 // backups without the file this show reads
 	for i := range bks {
 		b := &bks[i]
@@ -64,7 +65,11 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 				warn(stderr, "%s: no MCm file: --eeprom reads the EEPROM from the MCm file (*.mcm.hex); give that file, or the directory that holds both", shortSrc(b.Src))
 				continue
 			}
-			t.rows = append(t.rows, eepromRows(b, fwOf(b, firmware), *prefix, *hideUnset, ls)...)
+			rows := eepromRows(b, fwOf(b, firmware), *prefix, *hideUnset, ls)
+			for _, r := range rows {
+				eepromFlagged = eepromFlagged || r[len(r)-1] != ""
+			}
+			t.rows = append(t.rows, rows...)
 			continue
 		}
 		if b.MCu == nil {
@@ -76,6 +81,7 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			warn(stderr, "%s: damaged (see levabak check): settings in lines %s may sit under wrong paths; flagged damaged",
 				shortSrc(b.Src), spans(b.MCu.Regions))
 		}
+		bad := outOfRange(b, firmware)
 		for _, s := range b.MCu.Settings {
 			if s.Menu || !strings.HasPrefix(s.Path, *prefix) || *hideUnset && backup.IsUnset(s.Value) {
 				continue
@@ -87,6 +93,8 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			flag := ""
 			if s.Damaged {
 				flag, flagged = "damaged", true
+			} else if bad[s.Path] != nil { // a damaged row's path may be wrong
+				flag, flagged = flagOutOfRange, true
 			}
 			t.rows = append(t.rows, []string{
 				b.Src, b.Note, strconv.Itoa(s.Line), s.Path, s.Label, s.Value, number, unit, flag, s.Raw,
@@ -96,7 +104,9 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	if missing == len(bks) {
 		return 2 // no backup has the file to show; each warning said so
 	}
-	if !*eeprom {
+	if *eeprom {
+		t.textHide = map[string]bool{"flag": !eepromFlagged}
+	} else {
 		t.textHide = map[string]bool{"number": true, "unit": true, "flag": !flagged}
 	}
 	if *fields != "" {
@@ -146,6 +156,7 @@ func eepromRows(b *backup.Backup, fw, prefix string, hideUnset bool, ls *layouts
 		return nil
 	}
 	var rows [][]string
+	bad := outOfRange(b, fw)
 	for _, e := range l.At(b.MCm.Image) {
 		if !strings.HasPrefix(e.MCuPath, prefix) {
 			continue
@@ -154,9 +165,13 @@ func eepromRows(b *backup.Backup, fw, prefix string, hideUnset bool, ls *layouts
 		if !ok || hideUnset && (math.IsNaN(v) || backup.IsUnset(e.Format(v))) {
 			continue
 		}
+		flag := ""
+		if e.MCuPath != "" && bad[e.MCuPath] != nil {
+			flag = flagOutOfRange
+		}
 		rows = append(rows, []string{
 			b.Src, b.Note, hex4(e.Offset), e.Type,
-			strconv.FormatUint(uint64(raw), 10), e.Format(v), e.Name, e.Confidence,
+			strconv.FormatUint(uint64(raw), 10), e.Format(v), e.Name, e.Confidence, flag,
 		})
 	}
 	return rows

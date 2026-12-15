@@ -52,6 +52,7 @@ func checkCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 				notChecked = "not checked against each other: " + noLayout(fw)
 			}
 		}
+		warnOutOfRange(stderr, b, firmware)
 		probs := b.Problems(l, haveLayout)
 		for _, p := range probs {
 			line := ""
