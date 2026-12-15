@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -19,8 +18,10 @@ type FormValue struct{ Path, Value string }
 // ApplyForm lists the settings of img an apply can set, in the form
 // medewictl apply --json takes: the entries with an MCu path starting
 // with prefix, not a guess, and with a byte in the region the checksum
-// is known to cover (Set changes no byte outside it). Each value is formed from the image's bytes so that Set
-// encodes it back to the same bytes: applied again, it changes nothing.
+// is known to cover (Set changes no byte outside it). Each value is the
+// menu's form of the image's bytes (Menu: "-", a word, on or off, a time
+// with tenths), and only where Set encodes it back to the same bytes:
+// applied again, it changes nothing.
 // A path two entries share is listed once, with the entry Set writes.
 // The order is the MCu's menu (u may be nil); paths u lacks come last,
 // in the image's order. An entry whose bytes no value of Set gives back
@@ -35,28 +36,13 @@ func (l Layout) ApplyForm(u *MCu, img []byte, prefix string) (vals []FormValue, 
 			continue
 		}
 		seen[p] = true
-		raw, v, _ := e.Decode(img)
-		var candidates []string
-		switch {
-		case math.IsNaN(v) && raw == 0:
-			candidates = []string{"-"}
-		case math.IsNaN(v):
-		case e.Type == "mmss16" && raw%10 != 0:
-			// A time with tenths is written in seconds ("2.5s"), not as
-			// Format shows it ("00m:02.5s"), which Encode takes too.
-			candidates = []string{strconv.FormatFloat(v, 'f', 1, 64) + "s"}
-		default:
-			candidates = []string{e.Format(v)}
-		}
-		i := slices.IndexFunc(candidates, func(c string) bool {
-			got, err := e.Encode(c)
-			return err == nil && got == raw
-		})
-		if i < 0 {
+		raw, _, _ := e.Decode(img)
+		m := l.Menu(e, raw)
+		if got, err := l.encode(e, m.Form); m.Form == "" || err != nil || got != raw {
 			notes = append(notes, fmt.Sprintf("%s: raw %d at %#04x is no value the menu sets; left out", p, raw, e.Offset))
 			continue
 		}
-		vals = append(vals, FormValue{Path: p, Value: candidates[i]})
+		vals = append(vals, FormValue{Path: p, Value: m.Form})
 	}
 	line := func(path string) int {
 		if u != nil {

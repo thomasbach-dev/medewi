@@ -30,7 +30,7 @@ func settable32(t *testing.T, img []byte) []string {
 // fullImage32 is Image32 with a value in every settable entry, chosen per
 // type so that each kind of value turns up: unset entries with a Sub,
 // times with and without tenths, every kind of Ramp & Soak target, words
-// stored as numbers, scaled values.
+// stored as numbers, switches on and off, scaled values.
 func fullImage32() []byte {
 	l, _ := LayoutFor("3.2")
 	img := backuptest.Image32()
@@ -40,6 +40,8 @@ func fullImage32() []byte {
 		}
 		var raw uint32
 		switch {
+		case l.Switches[e.MCuPath]:
+			raw = uint32(i % 2)
 		case e.Type == "mmss16":
 			raw = []uint32{0, 25, 2100, 59990, 1}[i%5]
 		case e.Type == "target16":
@@ -107,7 +109,7 @@ func TestApplyFormRoundTrip(t *testing.T) {
 	}
 	// A sample of the kinds of value.
 	for path, kinds := range map[string][]string{
-		"Warm-Up/1/Time":                    {"00m:00s", "2.5s", "03m:30s", "99m:59s", "0.1s"},
+		"Warm-Up/1/Time":                    {"00m:00s", "00m:02.5s", "03m:30s", "99m:59s", "00m:00.1s"},
 		"PID 1/Ramp&Soak/Warm-Up/1/Target":  {"-", "PID", "40%", "100%", "110.0°", "0.0°"},
 		"Profiles/Edit/1/Edit PI.../1/Time": {"-", "0.0", "3.3"},
 		"Warm-Up/1/PumpPwr":                 {"0°", "88°", "180°"},
@@ -261,18 +263,44 @@ func TestWriteApplyForm(t *testing.T) {
 	}
 }
 
-// The settings file keeps its forms: a time with tenths in seconds.
-func TestApplyFormKeepsSecondsForm(t *testing.T) {
+// The settings file writes the menu's forms: times as the menu with
+// tenths, words, "-" where the menu shows it, on and off for switches.
+// A switch at another value than 0 or 1 is left out with a note.
+func TestApplyFormMenuForms(t *testing.T) {
 	l, _ := LayoutFor("3.2")
 	img := backuptest.Image32()
 	img[warmUpEnd32] = 25                                 // 2.5 s
 	img[warmUpFlush32], img[warmUpFlush32+1] = 0x35, 0x08 // 03m:30.1s
 	img[warmUpFlush32+2] = 20                             // 2 s
-	vals, _ := l.ApplyForm(nil, img, "Warm-Up/")
-	want := map[string]string{"Warm-Up/End": "2.5s", "Warm-Up/1/Time": "210.1s", "Warm-Up/1/Duration": "00m:02s"}
+	img[warmUpSignal32] = 2                               // LED
+	img[profileBase32+slotEnd32] = 1                      // slot 1: SUSTAIN
+	img[executePI32] = 1
+	img[executeShot32] = 0
+	img[dropEndsPI32] = 2 // no switch value
+	vals, notes := l.ApplyForm(nil, img, "")
+	want := map[string]string{
+		"Warm-Up/End": "00m:02.5s", "Warm-Up/1/Time": "03m:30.1s", "Warm-Up/1/Duration": "00m:02s",
+		"Warm-Up/Signal": "LED", "Profiles/Edit/1/End": "SUSTAIN",
+		"Profiles/Execute PI": "on", "Profiles/Execute shot": "off", "PID 1/Ramp&Soak/Warm-Up/Enabled": "off",
+		"Profiles/Edit/1/PID 2": "-", "Profiles/Edit/1/Track": "-", "PID 1/SP User 2": "-", "Warm-Up/Vent/Duration": "-",
+		"Profiles/Flood/PumpPwr": "0",
+	}
 	for _, v := range vals {
-		if w, ok := want[v.Path]; ok && v.Value != w {
-			t.Errorf("%s = %q, want %q", v.Path, v.Value, w)
+		if w, ok := want[v.Path]; ok {
+			if v.Value != w {
+				t.Errorf("%s = %q, want %q", v.Path, v.Value, w)
+			}
+			delete(want, v.Path)
 		}
 	}
+	if len(want) != 0 {
+		t.Errorf("not listed: %v", want)
+	}
+	if slices.ContainsFunc(vals, func(v FormValue) bool { return v.Path == "Profiles/Drop ends PI" }) {
+		t.Error("Drop ends PI at raw 2 is listed")
+	}
+	if !slices.Equal(notes, []string{"Profiles/Drop ends PI: raw 2 at 0x04fc is no value the menu sets; left out"}) {
+		t.Errorf("notes %q", notes)
+	}
+	roundTrips(t, l, img, vals)
 }
