@@ -82,6 +82,7 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 				shortSrc(b.Src), spans(b.MCu.Regions))
 		}
 		bad := outOfRange(b, firmware)
+		noted := false
 		for _, s := range b.MCu.Settings {
 			if s.Menu || !strings.HasPrefix(s.Path, *prefix) || *hideUnset && backup.IsUnset(s.Value) {
 				continue
@@ -95,6 +96,10 @@ func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 				flag, flagged = "damaged", true
 			} else if bad[s.Path] != nil { // a damaged row's path may be wrong
 				flag, flagged = flagOutOfRange, true
+			}
+			if s.Path == setpointPath && !noted {
+				noted = true
+				noteSetpoint(stderr, b, firmware)
 			}
 			t.rows = append(t.rows, []string{
 				b.Src, b.Note, strconv.Itoa(s.Line), s.Path, s.Label, s.Value, number, unit, flag, s.Raw,

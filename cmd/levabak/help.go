@@ -178,8 +178,11 @@ are empty when the value is not a plain number ("1:30"). flag is
 for one whose value in the backup's EEPROM image lies outside the range
 the menu offers (see check; needs the MCm file), else empty.
 Text omits number and unit, and flag when no printed row has one. For a
-backup with damaged regions show warns on stderr once. Menus (cells
-ending in "...") are not listed.
+backup with damaged regions show warns on stderr once. When the MCu shows
+PID 1/Setpoint without a number ("°"), show says once on stderr that the
+menu hides it while the profile in use has its own PID 1 setpoint, and
+the stored value (from the MCm file, if the backup has it); the rows stay
+as they are. Menus (cells ending in "...") are not listed.
 
 --path PREFIX keeps only the settings whose path starts with PREFIX; end
 it with "/" for a whole menu (--path 'PID 1/'). Over many backups, show
@@ -278,7 +281,9 @@ pump power as a flow rate; the stored value is not compared. A setting
 in a damaged region of a damaged backup (see check) is marked damaged in
 note instead of being reported as added or removed; with any damage a
 path on one side only is "damaged; only in A" or "damaged; only in B".
-Damaged input still diffs, with a warning.
+Damaged input still diffs, with a warning. A blank PID 1/Setpoint ("°")
+in either backup's MCu gets the note show gives (on stderr, once per
+backup); its row stays, since the shown value did change.
 
 A summary line says per section what was compared, after the rows in
 text and on stderr in jsonl and csv:

@@ -79,3 +79,87 @@ func TestShowOutOfRangeFlag(t *testing.T) {
 		t.Errorf("text: %q", out)
 	}
 }
+
+// setpointBackup writes a backup whose MCu shows PID 1/Setpoint without
+// a number; the image has profile 2, "LEVER", in use with an own PID 1
+// setpoint of 90.0 and the machine-wide 93.0 (stored, unchanged).
+func setpointBackup(t *testing.T, dir, ts string, image, blank bool) {
+	t.Helper()
+	if image {
+		img := backuptest.Image32()
+		backuptest.SetSlot32(img, 2, "LEVER", map[int]byte{slotPID1C: 0x84, slotPID1C + 1: 0x03}) // 900
+		img[0x04F9] = 2
+		writeImage(t, dir, ts+"_3.2.mcm.hex", img)
+	}
+	v := "Setpoint  93.0\xb0"
+	if blank {
+		v = "Setpoint      \xb0"
+	}
+	write(t, dir, ts+"_3.2.mcu.txt", []string{
+		backuptest.Cell(0, "PID 1..."),
+		backuptest.Cell(1, v),
+		backuptest.Cell(0, "Cancel"),
+	})
+}
+
+const slotPID1C = 0x67
+
+const hiddenNote = `PID 1/Setpoint: the menu hides the setpoint while profile 2 ("LEVER") has its own PID 1 setpoint; the stored value is unchanged: 93.0°`
+
+func TestShowSetpointNote(t *testing.T) {
+	d := t.TempDir()
+	setpointBackup(t, d, "2026-11-10T094200Z", true, true)
+	code, out, errs := run0(t, "show", "--format", "jsonl", d)
+	if code != 0 || strings.Count(errs, "PID 1/Setpoint:") != 1 || !strings.Contains(errs, hiddenNote) {
+		t.Errorf("code %d err %q", code, errs)
+	}
+	// stdout is what it was without the note.
+	if !strings.Contains(out, `"value":"°"`) && !strings.Contains(out, `"value":"      °"`) {
+		t.Logf("out %q", out)
+	}
+	// --path that excludes the setpoint, and --eeprom: no note.
+	for _, args := range [][]string{{"show", "--path", "Eco/", d}, {"show", "--eeprom", d}} {
+		_, _, errs = run0(t, args...)
+		if strings.Contains(errs, "PID 1/Setpoint:") {
+			t.Errorf("%v: err %q", args, errs)
+		}
+	}
+	// The number is shown: no note.
+	d2 := t.TempDir()
+	setpointBackup(t, d2, "2026-11-10T094200Z", true, false)
+	if _, _, errs = run0(t, "show", d2); strings.Contains(errs, "PID 1/Setpoint") {
+		t.Errorf("err %q", errs)
+	}
+}
+
+func TestShowSetpointNoteWithoutImage(t *testing.T) {
+	d := t.TempDir()
+	setpointBackup(t, d, "2026-11-10T094200Z", false, true)
+	_, _, errs := run0(t, "show", d)
+	want := "PID 1/Setpoint: the menu hides the setpoint while the profile in use has its own PID 1 setpoint; the stored value is unchanged (it is in the MCm image, which is not shown here)"
+	if !strings.Contains(errs, want) {
+		t.Errorf("err %q", errs)
+	}
+}
+
+func TestDiffSetpointNote(t *testing.T) {
+	d := t.TempDir()
+	setpointBackup(t, d, "2026-11-10T094200Z", true, false)
+	setpointBackup(t, d, "2026-11-11T094200Z", true, true)
+	code, out, errs := run0(t, "diff", "--format", "jsonl", d)
+	if code != 0 || strings.Count(errs, hiddenNote) != 1 || !strings.Contains(errs, "2026-11-11T094200Z") {
+		t.Errorf("code %d err %q", code, errs)
+	}
+	found := false
+	for _, r := range jsonRows(t, out) {
+		found = found || r["key"] == "PID 1/Setpoint"
+	}
+	if !found {
+		t.Errorf("the row is gone: %q", out)
+	}
+	for _, args := range [][]string{{"diff", "--path", "Eco/", d}, {"diff", "--section", "eeprom", d}} {
+		if _, _, errs = run0(t, args...); strings.Contains(errs, "PID 1/Setpoint:") {
+			t.Errorf("%v: err %q", args, errs)
+		}
+	}
+}

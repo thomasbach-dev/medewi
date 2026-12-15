@@ -90,6 +90,12 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 			warn(stderr, "%s: EEPROM changes are shown as raw bytes, without names", noLayout(fw))
 		}
 	}
+	// The note only explains the row of PID 1/Setpoint: say it where the
+	// row can be shown.
+	if *section != secEEPROM && strings.HasPrefix(setpointPath, *prefix) {
+		noteSetpoint(stderr, a, firmware)
+		noteSetpoint(stderr, b, firmware)
+	}
 	// EEPROM rows carry B's offsets, also for a state block that moved.
 	var entries []backup.Entry
 	if haveLayout && b.MCm != nil {
