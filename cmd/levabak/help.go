@@ -58,11 +58,12 @@ jsonl and csv keep the full path.
 
 --format (after the subcommand) is text (default: aligned columns with a
 header), jsonl (one object per row; numbers are JSON numbers, an empty
-cell is null) or csv (header and rows). The jsonl keys equal the csv
-headers. Text prints an empty cell as "·" (a middle dot; a real value can
-be "-") and, with no rows, no header at all: use jsonl or csv for exact
-values. Offsets print as 0x0173. All output is UTF-8 (the dumps are
-Latin-1; the degree sign arrives as °).
+cell is null) or csv (header and rows); show also takes apply (see
+show). The jsonl keys equal the csv headers. Text prints an empty cell
+as "·" (a middle dot; a real value can be "-") and, with no rows,
+no header at all: use jsonl or csv for exact values. Offsets print as
+0x0173. All output is UTF-8 (the dumps are Latin-1; the degree sign
+arrives as °).
 
 check, show and write take --newest: of all the backups the BACKUPs
 resolve to, only the newest complete one (an MCu and an MCm file) is
@@ -206,7 +207,28 @@ image holds no such block. The flow test and the pressure test each
 store a curve: one row per phase angle, the angle in name ("flow test
 at 5° (ml/min)", "pressure test at 120° (bar)"). A curve is listed
 only when its flag byte says the test ran. There
---path selects by the entry's MCu path (entries without one are dropped).`,
+--path selects by the entry's MCu path (entries without one are dropped).
+
+--format apply (show only) prints, for exactly one backup, the settings
+its EEPROM image holds that an apply can set: one JSON object, one
+"PATH": "VALUE" per line, the form medewictl apply --json takes
+(medewictl settings prints the same from the machine). Listed are the
+entries with an MCu path, not a guess, with a byte in the region the
+checksum covers, in the menu's order (from the MCu file; without one,
+in the image's order). Each value is written so that applying the
+unedited file changes nothing: every line comes back "already set".
+So a time with tenths is in seconds ("2.5s"), a setting the menu shows
+as a word is its number ("End": 1 is SUSTAIN), unset is "-", and a value
+already outside its range stays as it is. A path two entries share
+(a profile's Track: flow and time) is listed once, with the entry an
+apply sets (the flow). Profile names are not listed (no apply sets
+text). An entry whose bytes no value gives back is left out, with a
+line on stderr. --path narrows the object to a menu (--path
+'Profiles/'), --hide-unset leaves out the "-" values; leaving a path
+out of the file leaves that setting as it is. --fields and --eeprom are
+usage errors with it, and so is more than one backup. A backup without
+an MCm file, a damaged MCm dump or a firmware without a layout is an
+error (exit 1), as for write.`,
 		examples: []string{
 			"  levabak show x.mcu.txt                                  # the settings of one backup",
 			"  levabak show --path 'PID 1/' --format csv BACKUP > pid1.csv  # one menu, as a spreadsheet",
@@ -214,6 +236,7 @@ only when its flag byte says the test ran. There
 			"  levabak show --fields path,value x.mcu.txt              # without src and note",
 			"  levabak show --newest --hide-unset --path 'Profiles/' DIR  # the newest backup of DIR",
 			"  levabak show --eeprom --format csv private/backups/ | grep 0x0173  # Kc over time",
+			"  levabak show --newest --format apply DIR > settings.json  # edit, then medewictl apply --json",
 		},
 	},
 	{

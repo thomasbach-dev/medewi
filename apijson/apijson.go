@@ -338,3 +338,17 @@ type MaintenanceLast struct {
 	Kind string       `json:"kind"`
 	Last *Maintenance `json:"last"`
 }
+
+// Settings are the machine's settings an apply can set, in the menu's
+// order: GET /api/settings. medewictl settings prints them as the one
+// JSON object apply --json takes.
+type Settings struct {
+	Settings []Setting `json:"settings"`
+	Notes    []string  `json:"notes"` // entries left out, "PATH: why"
+}
+
+// Setting is one setting: its path and its value as apply takes it.
+type Setting struct {
+	Path  string `json:"path"`
+	Value string `json:"value"`
+}

@@ -281,6 +281,8 @@ medewictl backup [--out DIR] [--note TEXT]   # DIR defaults to $MEDEWICTL_BACKUP
 medewictl release --until=+1h30min  # free the machine; default +1h; also 15:00 (systemd.time)
 medewictl reclaim                   # take it back early
 medewictl apply --set 'PID 1/Eco=79'        # change a setting: plan, backup, question, restore, read-back
+medewictl settings > settings.json          # the settings as apply --json takes them; edit, then:
+medewictl apply --json settings.json        # only the edited lines change
 medewictl apply --status                    # the current or last apply
 medewictl --insecure --url http://127.0.0.1:8080 status
 medewictl roaster add "Roaster One" --location Sampletown   # inventory: roaster list|add|set

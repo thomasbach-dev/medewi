@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,17 +14,29 @@ import (
 func showCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	fs := subFlags("show", stderr)
 	format := addFormat(fs)
+	fs.Lookup("format").Usage = "text, jsonl, csv or apply"
 	newest := addNewest(fs)
 	eeprom := fs.Bool("eeprom", false, "list the EEPROM entries (needs the MCm file)")
 	prefix := addPath(fs)
 	fields := fs.String("fields", "", "only these columns, in this order (a,b,c)")
 	hideUnset := fs.Bool("hide-unset", false, "leave out settings that are not set")
-	if code, done := parse(fs, args, format, stderr); done {
+	if code, done := parse(fs, args, format, stderr, "apply"); done {
 		return code
+	}
+	if *format == "apply" {
+		switch {
+		case *fields != "":
+			return fail(stderr, 2, "--format apply prints paths and values only: it takes no --fields")
+		case *eeprom:
+			return fail(stderr, 2, "--format apply reads the EEPROM anyway: it takes no --eeprom")
+		}
 	}
 	bks, code := loadBackups(fs.Args(), *newest, stderr)
 	if code != 0 {
 		return code
+	}
+	if *format == "apply" {
+		return showApply(bks, firmware, *prefix, *hideUnset, stdout, stderr)
 	}
 	t := table{
 		cols: []string{"src", "note", "line", "path", "label", "value", "number", "unit", "flag", "raw"},
@@ -145,4 +158,44 @@ func eepromRows(b *backup.Backup, fw, prefix string, hideUnset bool, ls *layouts
 		})
 	}
 	return rows
+}
+
+// showApply prints the settings of one backup's EEPROM image that an
+// apply can set, as the JSON object medewictl apply --json takes.
+func showApply(bks []backup.Backup, firmware, prefix string, hideUnset bool, stdout, stderr io.Writer) int {
+	if len(bks) != 1 {
+		return fail(stderr, 2, "--format apply takes exactly one backup, found %d", len(bks))
+	}
+	b := &bks[0]
+	if b.MCm == nil {
+		return fail(stderr, 1, "%s: no MCm file: no EEPROM image to read", shortSrc(b.Src))
+	}
+	if len(b.MCm.Problems) > 0 {
+		return fail(stderr, 1, "%s: the MCm dump is damaged (see levabak check)", shortSrc(b.MCmPath))
+	}
+	fw := fwOf(b, firmware)
+	l, ok := backup.LayoutFor(fw)
+	if !ok {
+		if fw == "" {
+			return fail(stderr, 1, "no firmware known (not in the file name; use --firmware): --format apply needs a layout")
+		}
+		return fail(stderr, 1, "no layout for firmware %s: --format apply needs one", fw)
+	}
+	if b.MCu == nil {
+		warn(stderr, "%s: no MCu file: the settings come in the image's order, not the menu's", shortSrc(b.Src))
+	}
+	vals, notes := l.ApplyForm(b.MCu, b.MCm.Image, prefix)
+	for _, n := range notes {
+		warn(stderr, "%s", n)
+	}
+	if hideUnset {
+		vals = slices.DeleteFunc(vals, func(v backup.FormValue) bool { return backup.IsUnset(v.Value) })
+	}
+	if err := backup.WriteApplyForm(stdout, vals); err != nil {
+		return fail(stderr, 1, "%v", err)
+	}
+	if prefix != "" && len(vals) == 0 {
+		noMatch(stderr, prefix)
+	}
+	return 0
 }

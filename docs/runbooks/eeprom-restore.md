@@ -381,8 +381,30 @@ The file is one flat JSON object. It maps each path to its value, and
 both are strings. It is read with Go's standard JSON decoder, so a path
 that appears twice is not an error: the last value wins. Check your
 file for that. A file can list many settings: those that already have
-the value are shown as `already set` and are no change. (Issue #108 is
-about a command that writes the current settings in this form.)
+the value are shown as `already set` and are no change.
+
+To edit the settings as they are, let `medewictl settings` write the
+file: every setting an apply can set, read from the machine now, one
+per line, in the menu's order. Change the values you want and apply
+the file; the lines you left alone show as `already set`. Delete a line
+to leave that setting out of the plan.
+
+```sh
+D=private/backups
+F=private/settings.json
+medewictl settings > "$F"            # or: --path 'Profiles/' for one menu
+"$EDITOR" "$F"
+medewictl apply --out "$D" --json "$F"
+```
+
+`settings` only reads: two dumps (`MCu`, `MCm`), as a backup takes,
+a few seconds on the line. It refuses where a plan refuses. Offline,
+from a backup, `levabak show --format apply --newest "$D"` writes the
+same file. The values are in the form an apply takes back unchanged: a
+time with tenths in seconds (`2.5s`), a setting the menu shows as a
+word as its number, `-` for not set. Profile names are not in the file
+(an apply cannot set text yet, #128); a profile's `Track` is its flow
+(the track time shares the path and cannot be set by path).
 
 medewid makes the plan. `medewictl` saves the plan's two dumps as a
 backup (note `pre-apply-ID`), then shows the plan and the question on

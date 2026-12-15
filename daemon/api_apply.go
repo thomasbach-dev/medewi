@@ -42,6 +42,7 @@ func (a *api) applyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/apply/plan", serve(a.applyPlan))
 	mux.HandleFunc("POST /api/apply/close", serve(a.applyClose))
 	mux.HandleFunc("GET /api/apply", serve(a.applyGet))
+	mux.HandleFunc("GET /api/settings", serve(a.settings))
 	mux.HandleFunc("POST /api/apply/{id}/confirm", func(w http.ResponseWriter, r *http.Request) {
 		a.applyStart(w, r, a.d.ConfirmApply)
 	})

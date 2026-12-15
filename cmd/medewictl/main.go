@@ -59,6 +59,12 @@ func usage(w io.Writer) {
                              $MEDEWICTL_BACKUP_DIR; --note TEXT is appended to both
                              file names (letters, digits, . - _ kept, others
                              become _)
+  settings [--path PREFIX]   the settings an apply can set, read from the
+                             machine now (an MCu and an MCm dump, like
+                             backup: seconds on the line; it writes nothing),
+                             printed as the JSON object apply --json takes,
+                             one setting per line; applied unedited, every
+                             line is "already set"; --path keeps one menu
   release [--until TIME]     free the machine (default +1h; e.g. +1h30min, 15:00)
   reclaim                    take it back now
   apply --set 'PATH=VALUE' [--set ...] [--dry-run [--format json]] [--out DIR]
@@ -68,6 +74,7 @@ func usage(w io.Writer) {
                              $MEDEWICTL_BACKUP_DIR), asks on the terminal;
                              FILE (- for stdin) is one JSON object of strings,
                              {"PATH": "VALUE"}; a key given twice: the last wins;
+                             settings writes one with every setting
                              --allow-out-of-range takes a value outside the
                              range the menu offers, marked in the plan
   apply --confirm ID [--yes] confirm a plan (--yes: the barista said yes to it);
@@ -164,8 +171,8 @@ func usage(w io.Writer) {
 
   --format json, after the action, on every command that prints a record
   or a list (not on power, mark, note, release, reclaim, backup, export,
-  recipe default|next, apply --confirm|--retry|--rollback|--close): one
-  JSON document on stdout, in two-space indent, with the daemon's own
+  settings, recipe default|next, apply --confirm|--retry|--rollback|--close):
+  one JSON document on stdout, in two-space indent, with the daemon's own
   field names; an object for one record, an array for a list ([] when
   empty); text stays the default. A failed command prints no document,
   only its error on stderr. The shapes: recipe show is the recipe with a
@@ -180,6 +187,8 @@ func usage(w io.Writer) {
 
   e.g. medewictl apply --out ~/backups --set 'PID 1/Eco=79'
        medewictl apply --dry-run --set 'PID 1/Eco=79'
+       medewictl settings > settings.json   # edit it, then:
+       medewictl apply --json settings.json
 
   PATH is a setting's path as levabak show prints it. Take a backup
   and list it:
