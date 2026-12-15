@@ -40,6 +40,10 @@ type Layout struct {
 	// 0, 1, ... ("" where none is known): Set takes a word, in any case,
 	// for its value. The Names of a Range are words too.
 	Words map[string][]string
+	// Switches lists, by MCu path, the entries the menu shows as a
+	// switch: raw 1 is on, 0 off. Set takes "on" and "off", in any case,
+	// for them (their words, see words).
+	Switches map[string]bool
 }
 
 // Table is the curve a test program stores: one entry per phase angle,

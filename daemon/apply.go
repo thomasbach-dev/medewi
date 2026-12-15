@@ -37,7 +37,15 @@ type ApplySet struct{ Path, Value string }
 // ApplyChange is one line of a plan.
 type ApplyChange struct {
 	Path, Old, New string // as the MCu prints them
-	AlreadySet     bool   // Old equals New: no change
+	// OldMenu and NewMenu are the old and the new value as the menu
+	// shows them, formed from the image's bytes by backup.Layout.Menu:
+	// "-", a word with its number ("SUSTAIN (1)"), on or off, a time with
+	// tenths, a number with Old's unit. For people only: the bytes and
+	// AlreadySet are decided from raw values, and the read-back compares
+	// the MCu with Old and names New. Both "" where the MCu shows a word
+	// the layout does not know (Word), and in a record from before them.
+	OldMenu, NewMenu string
+	AlreadySet       bool // Old equals New: no change
 	// Word: the MCu shows the setting as a word (Old), and New is the
 	// number stored for it; the word for New is not known.
 	Word bool
@@ -434,12 +442,16 @@ func edit(l backup.Layout, u *backup.MCu, img []byte, sets []ApplySet, allowOutO
 			old = set.Value
 		}
 		end := e.Offset + e.Width()
+		word := !e.OwnUnit() && isWord(old)
+		oldMenu, newMenu := menuShown(l, e, img, out, old, word)
 		changes = append(changes, ApplyChange{
 			Path:       s.Path,
 			Old:        old,
 			New:        printed(e, out, old),
+			OldMenu:    oldMenu,
+			NewMenu:    newMenu,
 			AlreadySet: bytes.Equal(img[e.Offset:end], out[e.Offset:end]),
-			Word:       !e.OwnUnit() && isWord(old),
+			Word:       word,
 			OutOfRange: outOfRange,
 		})
 	}
@@ -468,6 +480,30 @@ func isWord(v string) bool {
 	return true
 }
 
+// menuShown is the entry's value in img and in out as the menu shows it
+// (backup.Layout.Menu), a number with the unit of old. Both are "" when
+// old is a word (word) the layout has no word for.
+func menuShown(l backup.Layout, e backup.Entry, img, out []byte, old string, word bool) (oldMenu, newMenu string) {
+	rawOld, _, _ := e.Decode(img)
+	rawNew, _, _ := e.Decode(out)
+	mo, mn := l.Menu(e, rawOld), l.Menu(e, rawNew)
+	if word && mn.Plain {
+		return "", ""
+	}
+	unit := unitOf(old)
+	return mo.Text(unit), mn.Text(unit)
+}
+
+// unitOf is the unit of an MCu value: after its number, or after the "-"
+// of a value that is not set ("-°").
+func unitOf(old string) string {
+	_, unit, ok := backup.SplitNumber(old)
+	if rest, unset := strings.CutPrefix(strings.TrimSpace(old), "-"); !ok && unset {
+		unit = strings.TrimSpace(rest)
+	}
+	return unit
+}
+
 // printed is the entry's value in img as the MCu prints it: formatted by
 // the entry with the unit of old, or "-" when it is not set. An old value
 // that was not set ("-°") gives its unit too. A typed entry prints its own
@@ -481,11 +517,7 @@ func printed(e backup.Entry, img []byte, old string) string {
 	if e.OwnUnit() {
 		return e.Format(v)
 	}
-	_, unit, ok := backup.SplitNumber(old)
-	if rest, unset := strings.CutPrefix(strings.TrimSpace(old), "-"); !ok && unset {
-		unit = strings.TrimSpace(rest)
-	}
-	return e.Format(v) + unit
+	return e.Format(v) + unitOf(old)
 }
 
 // ApplyIDAlphabet is the alphabet of a plan's id: lower-case letters and

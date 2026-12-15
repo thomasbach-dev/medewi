@@ -28,7 +28,7 @@ func formCorpus() []string {
 		"-", " - ", "-°", "-b", "-s", "-ml/s", "--", "- 1", "-.", "-0",
 		"STOP", "stop", "Stop", "SUSTAIN", "sustain", "SUSTAINED", "FULL POWER", "full power", "Full Power",
 		"FULL  POWER", "FULLPOWER", "FULL_POWER", " SUSTAIN ", "STOP1", "1 STOP",
-		"BUZZER", "buzzer", "LED", "led", "BUZZ+LED", "buzz+led", "BUZZ + LED", "BUZZ", "LEDS", "OFF", "off", "/",
+		"BUZZER", "buzzer", "LED", "led", "BUZZ+LED", "buzz+led", "BUZZ + LED", "BUZZ", "LEDS", "OFF", "off", "Off", "on", "ON", " on ", "onn", "/",
 		"PID", "pid", "40%", "100%", "101%", "110.0°", "105.5C", "0°", "88°", "88", "180°", "181",
 		"4.7ML/S", "abc", "1e1", "0x10",
 		"2.5s", "2.5", "90s", "5999s", "5999.5s", "6000s",
@@ -90,10 +90,29 @@ func TestLayout32MenuForms(t *testing.T) {
 		{"Profiles/Flood/Pressure", []string{"-", " - ", "-b", "-bar"}, 0},
 		{"Profiles/Edit/1/PID 1", []string{"-", "-°"}, 0},
 		{"Profiles/Edit/4/PID 1", []string{"-", "-°"}, 0},
+		{"Profiles/Edit/2/PID 2", []string{"-", "-°"}, 0},
+		{"Profiles/Edit/1/Resize PI", []string{"-", "-b"}, 0},
+		{"Profiles/Edit/3/Resize S", []string{"-"}, 0},
+		{"Profiles/Edit/4/Track", []string{"-", "-ml/s"}, 0},
+		{"Profiles/Edit/1/Cue", []string{"-", "-s"}, 0},
+		{"Profiles/Edit/2/Edit PI.../Wait", []string{"-"}, 0},
+		{"Profiles/Edit/4/Edit PI.../Repeat", []string{"-"}, 0},
+		{"PID 1/SP User 1", []string{"-", "-°"}, 0},
+		{"PID 1/SP User 3", []string{"-"}, 0},
+		{"Warm-Up/Vent/Duration", []string{"-", "-s"}, 0},
 		// End: 0 STOP, 1 SUSTAIN, 2 FULL POWER; any case.
 		{"Profiles/Edit/1/End", []string{"STOP", "stop", "Stop", " STOP "}, 0},
 		{"Profiles/Edit/2/End", []string{"SUSTAIN", "sustain"}, 1},
 		{"Profiles/Edit/4/End", []string{"FULL POWER", "full power", "Full Power"}, 2},
+		// Switches: 1 on, 0 off; any case.
+		{"Profiles/Execute PI", []string{"on", "ON", "On", " on ", "1"}, 1},
+		{"Profiles/Execute PI", []string{"off", "OFF", "Off", "0"}, 0},
+		{"Profiles/Execute shot", []string{"on"}, 1},
+		{"Profiles/Execute shot", []string{"off"}, 0},
+		{"Profiles/Drop ends PI", []string{"on"}, 1},
+		{"Profiles/Drop ends PI", []string{"off"}, 0},
+		{"PID 1/Ramp&Soak/Warm-Up/Enabled", []string{"on"}, 1},
+		{"PID 1/Ramp&Soak/Warm-Up/Enabled", []string{"off"}, 0},
 		// Warm-Up/Signal: 1 BUZZER, 2 LED, 3 BUZZ+LED.
 		{"Warm-Up/Signal", []string{"BUZZER", "buzzer"}, 1},
 		{"Warm-Up/Signal", []string{"LED", "led"}, 2},
@@ -122,10 +141,13 @@ func TestLayout32MenuForms(t *testing.T) {
 		{"Warm-Up/Signal", "", `one of BUZZER, LED, BUZZ+LED`},
 		{"Profiles/Edit/1/PID 1", "-5°", "negative"},
 		{"Profiles/Edit/1/PID 1", "STOP", "not a number"},
-		{"Profiles/Edit/1/PID 2", "-", "not known"},
+		{"Profiles/Flood/PumpPwr", "-", "not known"},
+		{"PID 1/Eco", "-", "not known"},
 		{"Profiles/Flood/Pressure", "-1", "negative"},
-		{"Profiles/Execute PI", "/", "not a number"},
-		{"Profiles/Execute PI", "-", "not known"},
+		{"Profiles/Execute PI", "/", `"/" is no value: want a number or one of off, on (any case)`},
+		{"Profiles/Execute PI", "-", `one of off, on`},
+		{"Profiles/Drop ends PI", "yes", `one of off, on`},
+		{"PID 1/Ramp&Soak/Warm-Up/Enabled", "onn", `one of off, on`},
 		{"Eco/Eco", "-", "not known"},
 	} {
 		e, _ := l.entry(zeroImage(), c.path)
@@ -154,8 +176,16 @@ func TestLayout32MenuFormsLikeNumbers(t *testing.T) {
 		{"Profiles/Edit/1/End", "sustain", "1"},
 		{"Profiles/Edit/4/End", "FULL POWER", "2"},
 		{"Profiles/Edit/1/End", "FULL POWER", "2"}, // no change
+		{"Profiles/Edit/1/PID 2", "-°", "0.0"},
+		{"Profiles/Edit/1/Track", "-", "0.0"},
+		{"PID 1/SP User 2", "-", "0"},
+		{"Warm-Up/Vent/Duration", "-", "0.0"},
 		{"Warm-Up/Signal", "BUZZER", "1"},
 		{"Warm-Up/Signal", "LED", "2"},
+		{"Profiles/Execute PI", "off", "0"},
+		{"Profiles/Execute shot", "OFF", "0"},
+		{"Profiles/Drop ends PI", "on", "1"},
+		{"PID 1/Ramp&Soak/Warm-Up/Enabled", "Off", "0"},
 	} {
 		for _, allow := range []bool{false, true} {
 			a, b := slices.Clone(base), slices.Clone(base)
@@ -189,7 +219,13 @@ func TestLayout32FormTables(t *testing.T) {
 		}
 	}
 	slices.Sort(unset)
-	want := []string{"Profiles/Edit/1/PID 1", "Profiles/Edit/2/PID 1", "Profiles/Edit/3/PID 1", "Profiles/Edit/4/PID 1", "Profiles/Flood/Pressure"}
+	want := []string{"PID 1/SP User 1", "PID 1/SP User 2", "PID 1/SP User 3", "Profiles/Flood/Pressure", "Warm-Up/Vent/Duration"}
+	for slot := 1; slot <= profileSlots; slot++ {
+		for _, f := range []string{"Edit PI.../Repeat", "Edit PI.../Wait", "Resize PI", "Resize S", "Track", "Cue", "PID 1", "PID 2"} {
+			want = append(want, fmt.Sprintf("Profiles/Edit/%d/%s", slot, f))
+		}
+	}
+	slices.Sort(want)
 	if !slices.Equal(unset, want) {
 		t.Errorf("Unset %q, want %q", unset, want)
 	}
@@ -209,6 +245,28 @@ func TestLayout32FormTables(t *testing.T) {
 		if len(ws) > 1<<(8*e.Width()) {
 			t.Errorf("Words %q: %d words", p, len(ws))
 		}
+	}
+	var switches []string
+	for p := range l.Switches {
+		switches = append(switches, p)
+		e, ok := l.entry(zeroImage(), p)
+		if !ok || e.Type != "u8" || e.Scale != 1 || e.Sub != 0 {
+			t.Errorf("Switches %q: entry %+v, found %v; want a u8 without Scale and Sub", p, e, ok)
+		}
+		if l.Words[p] != nil || l.Unset[p] {
+			t.Errorf("Switches %q: in Words or Unset too", p)
+		}
+		if _, ok := l.Ranges[p]; ok {
+			t.Errorf("Switches %q: has a range", p)
+		}
+		if got := l.words(p); !slices.Equal(got, []string{"off", "on"}) {
+			t.Errorf("Switches %q: words %q", p, got)
+		}
+	}
+	slices.Sort(switches)
+	wantSwitches := []string{"PID 1/Ramp&Soak/Warm-Up/Enabled", "Profiles/Drop ends PI", "Profiles/Execute PI", "Profiles/Execute shot"}
+	if !slices.Equal(switches, wantSwitches) {
+		t.Errorf("Switches %q, want %q", switches, wantSwitches)
 	}
 	if got := l.words("Warm-Up/Signal"); !slices.Equal(got, []string{"", "BUZZER", "LED", "BUZZ+LED"}) {
 		t.Errorf("Warm-Up/Signal words %q", got)
@@ -283,5 +341,20 @@ func TestFormatEncodesBack(t *testing.T) {
 	}
 	for _, k := range got {
 		t.Log("does not encode back:", k)
+	}
+}
+
+// Track is the path of two entries, flow and time: Set writes the flow
+// (the first by offset), so "-" sets the flow to 0 and leaves the time.
+func TestLayout32TrackUnset(t *testing.T) {
+	l, _ := LayoutFor("3.2")
+	img := backuptest.Image32()
+	flow, tm := profileBase32+slotTrackFlow32, profileBase32+slotTrackS32
+	img[flow], img[tm] = 35, 45
+	if _, err := l.Set(img, "Profiles/Edit/1/Track", "-"); err != nil {
+		t.Fatal(err)
+	}
+	if img[flow] != 0 || img[tm] != 45 {
+		t.Errorf("flow %d, time %d; want 0, 45", img[flow], img[tm])
 	}
 }

@@ -20,7 +20,11 @@ capture that teaches something new, and mark hypotheses as such.
   `0x04` is a dash `–` (operator-confirmed for an empty menu shortcut slot;
   the same code also appears between temperature and setpoint on the main
   screen, assumed to be the same dash); `0x05` is a check mark `✓` after the
-  pressure on the main screen (look operator-confirmed; meaning unknown). `0xDF` is `°`. Other bytes below `0x20`
+  pressure on the main screen (look operator-confirmed; meaning unknown).
+  In the menu, a switch's row ends in its 16th column in `0x05` for on
+  (seen for `Execute PI`, `Execute shot`, `Drop ends PI`, `Enabled`) and
+  in `-` for off (seen for the first three), in the frames of the raw
+  logs; the `MCu` dump shows the same switch as `/` and `-`. `0xDF` is `°`. Other bytes below `0x20`
   (`0x00`, `0x06`, `0x07`) are not seen and stay spaces. Rows are 16 runes,
   no longer 16 bytes.
 - `MCr` and `MC@` replace each other; the switch can cut the current line

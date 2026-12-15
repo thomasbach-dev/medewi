@@ -23,9 +23,9 @@ var layout32 = Layout{Firmware: "3.2", Entries: sorted(
 		// The MCu shows the flow of this phase angle, not the angle.
 		{floodPumpPwr32, "u8", 1, 0, "Profiles: flood pump power (°)", "Profiles/Flood/PumpPwr", false, "confirmed", "- -> 16 -> -"},
 		{inUse32, "u8", 1, 0, "Profiles: Use (slot)", "Profiles/Use", false, "likely", "1 -> 3, MCu SOAK 1.0b -> DARK"},
+		// The MCu shows / and - for these switches, not a number (switches32).
 		{executePI32, "u8", 1, 0, "Profiles: execute PI (0 off, 1 on)", "Profiles/Execute PI", false, "confirmed", "on -> off -> on"},
 		{executeShot32, "u8", 1, 0, "Profiles: execute shot (0 off, 1 on)", "Profiles/Execute shot", false, "confirmed", "on -> off -> on"},
-		// The MCu shows / and - for this switch, not a number.
 		{dropEndsPI32, "u8", 1, 0, "Profiles: drop ends PI (0 off, 1 on)", "Profiles/Drop ends PI", false, "confirmed", "off -> on -> off"},
 		{limit32, "u8", 0.1, 0, "Profiles: limit (g)", "Profiles/Limit", true, "confirmed", "0.2 -> 0.5 -> 0.2"},
 		{0x08AA, "u16", 1, 0, "Eco: time to eco (min)", "Eco/Eco", true, "confirmed", "45 -> 46 -> 45"},
@@ -36,16 +36,38 @@ var layout32 = Layout{Firmware: "3.2", Entries: sorted(
 	profileEntries32(),
 	doseEntries32(),
 	warmUpEntries32(),
-), State: state32, Tables: tables32(), Checksum: checksum32, Ordered: ordered32, Ranges: ranges32(), Unset: unset32(), Words: words32}
+), State: state32, Tables: tables32(), Checksum: checksum32, Ordered: ordered32, Ranges: ranges32(), Unset: unset32(), Words: words32, Switches: switches32}
 
-// unset32 are the entries whose 0 the menu shows as "-": the flood
-// pressure (its range's Off; mapped "0.7 -> 0.9 -> 0.7; 0 is -") and a
-// profile's PID 1 setpoint (mapped "- -> 93.3 -> -"; 0 is "no setpoint
-// of its own", see Profile.PID1C).
+// unset32 are the entries whose 0 the menu shows as "-". The evidence,
+// besides every backup showing "-" exactly where they hold 0:
+//
+//   - the flood pressure: its range's Off, mapped "0.7 -> 0.9 -> 0.7; 0
+//     is -";
+//   - a profile's PID 1 setpoint (0 is "no setpoint of its own", see
+//     Profile.PID1C), PID 2 setpoint, Resize PI, Resize S, Track, Cue,
+//     PI Wait and PI Repeat: mapped in slot 4, "- -> value -> -" (their
+//     entries); the other slots have the same structure. Track is the
+//     path of the flow and the time; Set writes the flow, so "-" sets
+//     the flow to 0 and leaves the time;
+//   - PID 1/SP User 1: mapped "- -> 92.2 -> -";
+//   - PID 1/SP User 2 and 3: the backups only (never set);
+//   - Warm-Up/Vent/Duration: the warm-up mapping of 2026-12-10 (0 is
+//     "-" there, see its entry).
+//
+// Not here: Profiles/Flood/PumpPwr (mapped "- -> 16 -> -"), whose raw 0
+// the MCu shows as a flow rate once a flow test ran, not as "-".
 func unset32() map[string]bool {
-	u := map[string]bool{"Profiles/Flood/Pressure": true}
+	u := map[string]bool{
+		"Profiles/Flood/Pressure": true,
+		"PID 1/SP User 1":         true,
+		"PID 1/SP User 2":         true,
+		"PID 1/SP User 3":         true,
+		"Warm-Up/Vent/Duration":   true,
+	}
 	for slot := 1; slot <= profileSlots; slot++ {
-		u[fmt.Sprintf("Profiles/Edit/%d/PID 1", slot)] = true
+		for _, f := range []string{"PID 1", "PID 2", "Resize PI", "Resize S", "Track", "Cue", "Edit PI.../Wait", "Edit PI.../Repeat"} {
+			u[fmt.Sprintf("Profiles/Edit/%d/%s", slot, f)] = true
+		}
 	}
 	return u
 }
@@ -55,6 +77,21 @@ func unset32() map[string]bool {
 // seen in the mapping (warmUpEntries32); what 0 is is not known.
 var words32 = map[string][]string{
 	"Warm-Up/Signal": {"", "BUZZER", "LED", "BUZZ+LED"},
+}
+
+// switches32 are the entries the menu shows as a switch, 1 on and 0 off
+// (confirmed). The mapping sessions: Execute PI and Execute shot
+// "on -> off -> on", Drop ends PI "off -> on -> off", the warm-up Ramp &
+// Soak Enabled "on -> off -> on" (their entries). In every backup the
+// MCu dump shows "/" at raw 1 and "-" at raw 0, at all four. The menu
+// row on the LCD ends in the check mark (CGRAM 0x05, see
+// docs/machine-behaviour.md) for on and in "-" for off. Set takes "on"
+// and "off", not "/".
+var switches32 = map[string]bool{
+	"Profiles/Execute PI":             true,
+	"Profiles/Execute shot":           true,
+	"Profiles/Drop ends PI":           true,
+	"PID 1/Ramp&Soak/Warm-Up/Enabled": true,
 }
 
 // ranges32 are the ranges the menu offered in the mapping sessions of

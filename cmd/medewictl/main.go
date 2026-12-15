@@ -200,10 +200,13 @@ func usage(w io.Writer) {
        levabak write --check --newest --set 'PATH=VALUE' DIR   # levabak write --help
   VALUE is a number as levabak show prints it; the unit may be left out
   (50 or 50min); - means "not set" where the setting has that.
-  Some words stand for their number (End: STOP; see levabak write --help).
+  Some words stand for their number (End: STOP; see levabak write --help);
+  a switch takes on and off (Profiles/Execute PI=off), not the MCu's /.
   Times take minutes and seconds (03m:30s, 3:30, 00m:02.5s) or seconds (2.5s);
   a pump power is a phase angle (88 or 88°), not a flow rate; a
   Ramp & Soak target is PID, -, an output (40%) or a setpoint (105.0°).
+  medewictl settings writes the menu's forms (00m:02.5s, SUSTAIN, on, -),
+  and the plan shows old and new values that way (SUSTAIN (1), on, -).
   The warm-up flushes and the Ramp & Soak points stay as the menu keeps
   them: active ones first, sorted by time; a plan that breaks that order
   is refused (set Duration 0 to switch a flush off).

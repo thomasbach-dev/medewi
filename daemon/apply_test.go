@@ -51,7 +51,7 @@ func TestPlan(t *testing.T) {
 			t.Errorf("id %q holds %q", a.ID, c)
 		}
 	}
-	want := []ApplyChange{{Path: "Alpha/Gain", Old: "12.5%", New: "30.0%"}}
+	want := []ApplyChange{{Path: "Alpha/Gain", Old: "12.5%", New: "30.0%", OldMenu: "12.5%", NewMenu: "30.0%"}}
 	if !slices.Equal(a.Changes, want) {
 		t.Errorf("changes %+v, want %+v", a.Changes, want)
 	}
@@ -110,8 +110,8 @@ func TestPlanAlreadySet(t *testing.T) {
 		t.Fatalf("PlanApply: %v", err)
 	}
 	want := []ApplyChange{
-		{Path: "Alpha/Level", Old: "3", New: "3", AlreadySet: true},
-		{Path: "Alpha/Gain", Old: "12.5%", New: "12.5%", AlreadySet: true},
+		{Path: "Alpha/Level", Old: "3", New: "3", OldMenu: "3", NewMenu: "3", AlreadySet: true},
+		{Path: "Alpha/Gain", Old: "12.5%", New: "12.5%", OldMenu: "12.5%", NewMenu: "12.5%", AlreadySet: true},
 	}
 	if !slices.Equal(a.Changes, want) {
 		t.Errorf("changes %+v, want %+v", a.Changes, want)
@@ -127,7 +127,7 @@ func TestPlanUnsetUnit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PlanApply: %v", err)
 	}
-	want := []ApplyChange{{Path: "Alpha/Temp", Old: "-°", New: "92°"}}
+	want := []ApplyChange{{Path: "Alpha/Temp", Old: "-°", New: "92°", OldMenu: "-", NewMenu: "92°"}}
 	if !slices.Equal(a.Changes, want) {
 		t.Errorf("changes %+v, want %+v", a.Changes, want)
 	}
@@ -569,8 +569,8 @@ func TestEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ApplyChange{
-		{Path: "Alpha/Level", Old: "3", New: "9"},
-		{Path: "Alpha/Gain", Old: "12.5%", New: "12.5%", AlreadySet: true},
+		{Path: "Alpha/Level", Old: "3", New: "9", OldMenu: "3", NewMenu: "9"},
+		{Path: "Alpha/Gain", Old: "12.5%", New: "12.5%", OldMenu: "12.5%", NewMenu: "12.5%", AlreadySet: true},
 	}
 	if !slices.Equal(changes, want) {
 		t.Errorf("changes %+v, want %+v", changes, want)
@@ -608,9 +608,9 @@ func TestEditWord(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ApplyChange{
-		{Path: "Alpha/Level", Old: "3", New: "9"},
+		{Path: "Alpha/Level", Old: "3", New: "9", OldMenu: "3", NewMenu: "9"},
 		{Path: "Alpha/Mode", Old: applyModes[mode], New: "2", Word: true},
-		{Path: "Alpha/Temp", Old: "-°", New: "92°"},
+		{Path: "Alpha/Temp", Old: "-°", New: "92°", OldMenu: "-", NewMenu: "92°"},
 	}
 	if !slices.Equal(changes, want) {
 		t.Errorf("changes %+v, want %+v", changes, want)
@@ -676,11 +676,11 @@ func TestEditTyped(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ApplyChange{
-		{Path: "Beta/1/Time", Old: "01m:00s", New: "01m:30s"},
-		{Path: "Beta/1/Power", Old: "4.7ML/S", New: "88°"},
-		{Path: "Beta/2/Time", Old: "00m:00s", New: "02m:00s"},
-		{Path: "Beta/2/Duration", Old: "00m:00s", New: "00m:02.5s"},
-		{Path: "Beta/Target", Old: "PID", New: "105.0°"},
+		{Path: "Beta/1/Time", Old: "01m:00s", New: "01m:30s", OldMenu: "01m:00s", NewMenu: "01m:30s"},
+		{Path: "Beta/1/Power", Old: "4.7ML/S", New: "88°", OldMenu: "40°", NewMenu: "88°"},
+		{Path: "Beta/2/Time", Old: "00m:00s", New: "02m:00s", OldMenu: "00m:00s", NewMenu: "02m:00s"},
+		{Path: "Beta/2/Duration", Old: "00m:00s", New: "00m:02.5s", OldMenu: "00m:00s", NewMenu: "00m:02.5s"},
+		{Path: "Beta/Target", Old: "PID", New: "105.0°", OldMenu: "PID", NewMenu: "105.0°"},
 	}
 	if !slices.Equal(changes, want) {
 		t.Errorf("changes %+v, want %+v", changes, want)

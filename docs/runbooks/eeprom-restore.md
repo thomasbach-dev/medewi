@@ -293,14 +293,19 @@ path (see below for the path).
 
 Write each value as a number, as `levabak show` prints it. The unit
 after the number is ignored, so it may be left out: `50` or `50min`.
-`-` means "not set" where the setting has that: the profile points, a
-profile's `PID 1` (also `-°`: no setpoint of its own) and
-`Profiles/Flood/Pressure` (`-` is 0). A time takes the menu's form
-(`03m:30s`), the one `levabak show --eeprom` prints with tenths
-(`00m:02.5s`) or seconds (`2.5s`). Words are taken where the layout
-knows the number behind them, in any case: a profile's `End` (`STOP`,
-`SUSTAIN`, `FULL POWER`) and `Warm-Up/Signal` (`BUZZER`, `LED`,
-`BUZZ+LED`). For any other setting that the menu shows as a word, write
+The menu's forms are taken too:
+
+| Form | Where | Stored |
+|---|---|---|
+| `-` (also with its unit, `-°`) | the profile points; a profile's `PID 1`, `PID 2`, `Resize PI`, `Resize S`, `Track` (the flow), `Cue`, `Edit PI.../Wait`, `Edit PI.../Repeat`; `PID 1/SP User 1`-`3`; `Profiles/Flood/Pressure`; `Warm-Up/Vent/Duration` | not set, 0 |
+| `03m:30s`, `3:30`, `00m:02.5s`, `2.5s` | every time | tenths of a second |
+| `STOP`, `SUSTAIN`, `FULL POWER` | a profile's `End` | 0, 1, 2 |
+| `BUZZER`, `LED`, `BUZZ+LED` | `Warm-Up/Signal` | 1, 2, 3 |
+| `on`, `off` | `Profiles/Execute PI`, `Profiles/Execute shot`, `Profiles/Drop ends PI`, `PID 1/Ramp&Soak/Warm-Up/Enabled` | 1, 0 |
+
+Words match in any case. The `MCu` dump (and `levabak show`) shows a
+switch as `/` (on) or `-` (off); the machine's menu shows a check mark
+for on. Write `on` or `off`: `/` is refused. For any other setting that the menu shows as a word, write
 the number behind it (the `value` of `levabak show --eeprom`). Every value must fit the
 entry (not negative, a multiple of the entry's step, not too wide).
 Where the layout knows the range the menu offers (`levabak layout`,
@@ -406,11 +411,19 @@ medewictl apply --out "$D" --json "$F"
 `settings` only reads: two dumps (`MCu`, `MCm`), as a backup takes,
 a few seconds on the line. It refuses where a plan refuses. Offline,
 from a backup, `levabak show --format apply --newest "$D"` writes the
-same file. The values are in the form an apply takes back unchanged: a
-time with tenths in seconds (`2.5s`), a setting the menu shows as a
-word as its number, `-` for not set. Profile names are not in the file
+same file. The values are in the menu's forms, which an apply takes
+back unchanged: a time with its tenths (`00m:02.5s`), a word where the
+layout knows it (`SUSTAIN`, `LED`), `on` or `off` for a switch, `-`
+where the menu shows `-`. A switch that holds another value than 0 or
+1 is left out, with a line on stderr. Profile names are not in the file
 (an apply cannot set text yet, #128); a profile's `Track` is its flow
 (the track time shares the path and cannot be set by path).
+
+The plan shows old and new values as the menu does, from the image's
+bytes: `-` rather than `0.0°`, a word with its number (`STOP (0) ->
+SUSTAIN (1)`), `on -> off` for a switch, times with tenths. A setting
+the menu shows as a word the layout does not know shows the `MCu`'s
+word and the number stored, with a note.
 
 medewid makes the plan. `medewictl` saves the plan's two dumps as a
 backup (note `pre-apply-ID`), then shows the plan and the question on

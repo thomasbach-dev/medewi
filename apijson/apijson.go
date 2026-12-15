@@ -304,9 +304,16 @@ type Apply struct {
 
 // Change is one setting an apply changes.
 type Change struct {
-	Path       string `json:"path"`
-	Old        string `json:"old"`
-	New        string `json:"new"`
+	Path string `json:"path"`
+	Old  string `json:"old"`
+	New  string `json:"new"`
+	// OldMenu and NewMenu are old and new as the menu shows them, from
+	// the image's bytes: "-", a word with its number ("SUSTAIN (1)"), on
+	// or off, a time with tenths ("00m:02.5s"). For people; "" where the
+	// layout knows no such form (old is a word it does not know), and in
+	// an apply stored before these fields.
+	OldMenu    string `json:"old_menu"`
+	NewMenu    string `json:"new_menu"`
 	AlreadySet bool   `json:"already_set"`
 	// Word: the machine shows the setting as a word (old); new is the
 	// number stored.

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -209,9 +210,33 @@ func readPlanFile(name string, stdin io.Reader) (map[string]string, error) {
 	}
 	var m map[string]string
 	if err := json.Unmarshal(b, &m); err != nil || m == nil {
+		if path, ok := notString(b); ok {
+			return nil, fmt.Errorf(`%q: the value must be a string, such as "on" or "45" (want one JSON object of strings, {"PATH": "VALUE", ...})`, path)
+		}
 		return nil, errors.New(`want one JSON object of strings, {"PATH": "VALUE", ...}`)
 	}
 	return m, nil
+}
+
+// notString returns the first path, in sort order, of a JSON object whose
+// value is no string (true, 45); ok is false when b is no such object.
+func notString(b []byte) (path string, ok bool) {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(b, &raw) != nil {
+		return "", false
+	}
+	var bad []string
+	for p, v := range raw {
+		var s string
+		if json.Unmarshal(v, &s) != nil {
+			bad = append(bad, p)
+		}
+	}
+	if len(bad) == 0 {
+		return "", false
+	}
+	slices.Sort(bad)
+	return bad[0], true
 }
 
 // applyClient talks to medewid's apply API.
@@ -346,7 +371,8 @@ func leftText(d time.Duration) string {
 }
 
 // changesText lists the changes, one per line, and says so when none of
-// them changes anything.
+// them changes anything. Values are the menu's forms (old_menu,
+// new_menu) where medewid sends them, else the MCu's text (old, new).
 func changesText(cs []apijson.Change) string {
 	width := 0
 	for _, ch := range cs {
@@ -362,24 +388,28 @@ func changesText(cs []apijson.Change) string {
 			mark = "   OUT OF RANGE: the menu offers " + ch.OutOfRange
 			outside++
 		}
+		// The menu's forms where medewid sends them; they carry the word.
+		old, nw, word := ch.Old, ch.New, ch.Word
+		if ch.NewMenu != "" {
+			old, nw, word = ch.OldMenu, ch.NewMenu, false
+		}
 		switch {
-		case ch.AlreadySet && ch.Word:
-			fmt.Fprintf(&b, "  %s%s   %s (already set: stored as %s)%s\n", ch.Path, pad, ch.Old, ch.New, mark)
+		case ch.AlreadySet && word:
+			fmt.Fprintf(&b, "  %s%s   %s (already set: stored as %s)%s\n", ch.Path, pad, old, nw, mark)
 			continue
 		case ch.AlreadySet:
-			fmt.Fprintf(&b, "  %s%s   %s (already set)%s\n", ch.Path, pad, ch.New, mark)
+			fmt.Fprintf(&b, "  %s%s   %s (already set)%s\n", ch.Path, pad, nw, mark)
 			continue
 		}
 		changed = true
-		old := ch.Old
 		if old == "" {
 			old = "(not shown)"
 		}
 		note := ""
-		if ch.Word {
+		if word {
 			note = " (the number stored; the menu shows a word for it)"
 		}
-		fmt.Fprintf(&b, "  %s%s   %s -> %s%s%s\n", ch.Path, pad, old, ch.New, note, mark)
+		fmt.Fprintf(&b, "  %s%s   %s -> %s%s%s\n", ch.Path, pad, old, nw, note, mark)
 	}
 	if !changed {
 		b.WriteString("nothing changes; the image is written back as it is\n")
