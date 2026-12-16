@@ -149,8 +149,9 @@ One chart, the same everywhere. Its series are the columns of
   its value and unit. A tap switches the series. A chip that is off is
   grey with a dashed border. uPlot's own legend is not shown.
 - **The value in a chip** is the one under the finger or the pointer; a
-  dashed vertical line marks the moment. With no finger on the chart it
-  is the newest value.
+  dashed vertical line marks the moment; a shot that has no point there
+  shows a dash. With no finger on the chart each shot shows its own
+  newest value.
 - **Missing values** (a `?` in the report, or a column that an old brew
   does not have) leave a gap in the line and a dash in the chip.
 - **Time axis:** from 0 to the shot's newest point, at least 10 s. So a
@@ -192,8 +193,9 @@ brew is open, it shows the running card in the place of "Last shot":
   from the pump's start.
 
 While the chart runs, the shots part is not replaced by the 2 s poll.
-When the points answer says that the brew has ended, the chart asks for
-the part once, and the finished card appears with the same curves.
+When the points answer says that the brew has ended, the chart lets go
+of the part, and the next 2 s poll brings the finished card with the
+same curves (built: the chart does not ask for the part itself).
 
 **What the mockup did not show:** medewid knows only at the end whether
 a pump run was a shot or a flush, and it links the shot to its recipe
@@ -215,11 +217,14 @@ what was stored.
 - The chart loads its points once and is kept while the card around it
   is replaced: by the 2 s poll of the shots part, and by Save, Move and
   Leave. It is built anew only when the brew or the shot behind it is
-  another one. A finger or a pointer on the chart holds the poll of its
-  part, as a field in use does (my call, after the builder check).
+  another one. A finger on the chart holds the poll of its part, as a
+  field in use does, and for a few seconds after it is lifted (my call,
+  after the builder check). A mouse holds it for a few seconds after
+  its last move, so that a mouse left on the chart does not keep a new
+  shot's running card away.
 - A line under the chips names the shot behind, if there is one:
-  "behind: Sat 13 Dec 07:40 · 28.5 s", with the links "previous" (see
-  below) and "other…".
+  "behind: Sat 13 Dec 07:40 · 28.5 s", with the links "open" (that
+  shot's page; "previous" is the chip's name) and "other…".
 - A card gets two more links: "previous shot of this coffee" opens that
   shot's page, and "shots of this coffee" opens the list. A shot that is
   not linked has neither.
@@ -257,8 +262,8 @@ Thu 11 Dec 07:35 · Cappuccino · v2
   the two versions (also when a version in between had no shot): the
   grinder setting and the target out as the "adjust" form's preview
   words them, and in the same wording the temperature, the profile and
-  the dose. The line names the drink when the coffee has more than one
-  recipe (my call, after the builder check).
+  the dose. The line names the drink when the shots on the page belong
+  to more than one recipe (my call, after the builder check).
 - A tap opens the shot's page.
 - The list shows the newest 50; a link at the end loads 50 more.
 - Ways in: the recipe card ("shots of this coffee"), a shot's card, and
