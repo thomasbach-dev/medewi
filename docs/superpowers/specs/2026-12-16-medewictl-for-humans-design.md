@@ -107,24 +107,33 @@ agents).
 
 ### Command layout
 
-Groups (bare `medewictl` lists these, in this order):
+Groups (bare `medewictl` lists these under four headings, commands in
+the order you would use them, not alphabetically; headings live in the
+command table):
 
 ```
 medewictl: espresso machine recipes, shots and settings
 
-  status       overall state at a glance
+Overview
+  status       the first glance: connection, machine, default recipe, counters
   check        what is not in order, and how to fix it
-  brew         shots: list, show, curve, notes, weights, move to a recipe
-  recipe       recipes and their versions; default and next
-  coffee       coffees you bought (roaster, roast date)
-  batch        one opening/portioning of a coffee: doses left
-  roaster      roasters
-  drink        the drinks a recipe is for
-  profile      the profile library
-  machine      the machine itself: status, power, release, read, mark
-  maintenance  log of backflushes, descales, part changes
   export       everything as one JSON document
-  settings     change machine settings (apply) and back them up
+
+Inventory (set up in this order)
+  roaster      who roasts
+  coffee       what you bought
+  batch        a package you opened: portioning, doses left
+
+Brewing
+  drink        what you make (cappuccino, ...)
+  profile      the pressure profiles you use
+  recipe       a drink from one batch: temperature, grind, output, profile
+  brew         the shots: list, show, curve, notes, weights, move to a recipe
+
+Machine
+  machine      status, power, release, read, mark
+  settings     show, back up and change the machine's settings
+  maintenance  log of backflushes, descales, part changes
 ```
 
 Moves (old, new):
@@ -272,6 +281,8 @@ with `--all`, and the docs say what a flush is and why it is kept.
 
 ## Decided by Thomas
 
+- The four headed sections above; `drink` sits under Brewing, `profile`
+  too (it writes nothing to the machine), `maintenance` under Machine.
 - Layout moves as in the table above (as stated: `note` under `brew`,
   `status` to `machine status` plus an overall `status`, `brews` becomes
   `brew list`).
