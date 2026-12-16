@@ -178,8 +178,15 @@ func usageErr(e env, format string, a ...any) int {
 // newAction starts a flag set for one action; line is its usage line.
 func newAction(cfg *config, e env, kind, action, line string) *recordCmd {
 	fs := cli.NewFlagSet(kind+" "+action, e.stderr, func(fs *pflag.FlagSet) {
-		_, _ = fmt.Fprintf(e.stderr, "usage: medewictl %s\n", line)
+		spec, ok := lookupCmd(kind, action)
+		if !ok {
+			_, _ = fmt.Fprintf(e.stderr, "usage: medewictl %s\n", line)
+			fs.PrintDefaults()
+			return
+		}
+		writeCmdHead(e.stderr, spec)
 		fs.PrintDefaults()
+		writeCmdTail(e.stderr, spec)
 	})
 	cfg.register(fs)
 	return &recordCmd{cfg: cfg, e: e, fs: fs}
@@ -223,6 +230,9 @@ func recordMain(kind string, cfg *config, args []string, e env, actions map[stri
 		return def(cfg, args, e)
 	}
 	if len(args) == 0 {
+		if writeGroup(e.stderr, kind) {
+			return 2
+		}
 		names := make([]string, 0, len(actions))
 		for n := range actions {
 			if n != "" {
@@ -233,7 +243,9 @@ func recordMain(kind string, cfg *config, args []string, e env, actions map[stri
 		return usageErr(e, "%s needs an action: %s (see medewictl --help)", kind, strings.Join(names, ", "))
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		usage(e.stderr)
+		if !writeGroup(e.stderr, kind) {
+			usage(e.stderr)
+		}
 		return 0
 	}
 	f, ok := actions[args[0]]

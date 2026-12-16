@@ -178,7 +178,7 @@ func TestMaintenanceDaysAgo(t *testing.T) {
 
 func TestMaintenanceHelp(t *testing.T) {
 	var buf bytes.Buffer
-	usage(&buf)
+	writeGroup(&buf, "maintenance")
 	for _, want := range []string{
 		"maintenance [last]", "maintenance list [--kind KIND]", "maintenance add KIND [--at TIME] [--note TEXT]",
 		"maintenance set ID", "maintenance remove ID",

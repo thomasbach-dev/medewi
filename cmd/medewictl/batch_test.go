@@ -147,7 +147,7 @@ func TestBatchList(t *testing.T) {
 	if _, out, _ := execAt(t, srv, "batch", "list", "--all"); out != "no batches\n" {
 		t.Errorf("empty all: %q", out)
 	}
-	if code, _, errs := execAt(t, srv, "batch"); code != 2 || !strings.Contains(errs, "correct, finish, list, open, portion, reopen, set") {
+	if code, _, errs := execAt(t, srv, "batch"); code != 2 || !strings.Contains(errs, "batch correct ID --by=N") {
 		t.Errorf("no action: exit %d, %q", code, errs)
 	}
 }

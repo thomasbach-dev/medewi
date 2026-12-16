@@ -1033,6 +1033,21 @@ func TestStatusShowsApply(t *testing.T) {
 	}
 }
 
+// The settings page says where a setting's path comes from.
+func TestSettingsPageTellsPaths(t *testing.T) {
+	var buf bytes.Buffer
+	writeGroup(&buf, "settings")
+	inOrder(t, buf.String(),
+		"restarts the controller",
+		"levabak show",
+		"settings backup --out DIR",
+		"levabak show --path 'PID 1/' DIR",
+		"levabak write --check --newest --set 'PATH=VALUE' DIR",
+		"VALUE is a number as levabak show prints it; the unit may be left out\n",
+		"(50 or 50min); - means \"not set\" where the setting has that.\n",
+	)
+}
+
 // The help says where a setting's path comes from.
 func TestApplyHelpTellsPaths(t *testing.T) {
 	for _, tc := range []struct {
@@ -1040,19 +1055,6 @@ func TestApplyHelpTellsPaths(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"medewictl", []string{"--help"}, []string{
-			"usage: medewictl",
-			"apply --status [--out DIR] show the current or last apply; with --out,\n",
-			"save its pre-apply backup: the settings from\n",
-			"before the apply, not a new read of the machine\n",
-			"levabak show",
-			"medewictl backup --out DIR\n",
-			"levabak show --path 'PID 1/' DIR",
-			"the unit tells them apart",
-			"levabak write --check --newest --set 'PATH=VALUE' DIR",
-			"VALUE is a number as levabak show prints it; the unit may be left out\n",
-			"(50 or 50min); - means \"not set\" where the setting has that.\n",
-		}},
 		{"apply", []string{"apply", "--help"}, []string{"--rollback", "--set", "levabak show"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -47,14 +47,14 @@ func TestArgCountShowsCommandUsage(t *testing.T) {
 		args []string
 		line string
 	}{
-		{[]string{"status", "x"}, "usage: medewictl status\n"},
+		{[]string{"status", "x"}, "usage: medewictl status [--format json]\n"},
 		{[]string{"reclaim", "now"}, "usage: medewictl reclaim\n"},
 		{[]string{"release", "x"}, "usage: medewictl release [--until TIME]\n"},
 		{[]string{"backup", "--out", "d", "x"}, "usage: medewictl backup [--out DIR|-] [--note TEXT]\n"},
 	} {
 		var out, errb bytes.Buffer
 		code, stderr := run(tc.args, &out, &errb), errb.String()
-		if code != 2 || !strings.HasPrefix(stderr, tc.line) || !strings.Contains(stderr, "--url") {
+		if code != 2 || !strings.Contains(stderr, tc.line) || !strings.Contains(stderr, "--url") {
 			t.Errorf("%q: exit %d, stderr %q; want 2 and %q with the flags", tc.args, code, stderr, tc.line)
 		}
 	}

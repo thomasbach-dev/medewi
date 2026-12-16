@@ -234,9 +234,10 @@ func TestBackupFirmwareSanitized(t *testing.T) {
 }
 
 func TestBackupNameUsage(t *testing.T) {
-	var out, errb bytes.Buffer
-	if code := run([]string{"--help"}, &out, &errb); code != 0 || !strings.Contains(errb.String(), "--note") {
-		t.Errorf("usage lacks --note: %d %q", code, errb.String())
+	var out bytes.Buffer
+	writeGroup(&out, "settings")
+	if !strings.Contains(out.String(), "settings backup [--out DIR|-] [--note TEXT]") {
+		t.Errorf("settings page lacks --note: %q", out.String())
 	}
 }
 

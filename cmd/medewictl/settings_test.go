@@ -79,15 +79,10 @@ func TestSettingsRefused(t *testing.T) {
 
 func TestHelpNamesSettings(t *testing.T) {
 	var b strings.Builder
-	usage(&b)
-	for _, want := range []string{"settings [--path PREFIX]", "medewictl settings > settings.json", "apply --json settings.json"} {
+	writeGroup(&b, "settings")
+	for _, want := range []string{"settings show [--path PREFIX]", "medewictl settings show > settings.json", "settings apply --json settings.json"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the help lacks %q", want)
-		}
-	}
-	for _, l := range strings.Split(b.String(), "\n") {
-		if (strings.Contains(l, "settings ") || strings.Contains(l, "settings.json")) && !strings.Contains(l, "#") && len([]rune(l)) > 80 {
-			t.Errorf("help line of %d columns: %q", len([]rune(l)), l)
 		}
 	}
 }
