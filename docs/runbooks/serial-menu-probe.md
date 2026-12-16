@@ -406,9 +406,8 @@ either changes the stored machine-wide setpoint. Undo: set
 **6.0** At the machine, set `PID 1/SP User 1` to `S0 − 0.5`, so that
 `SP USER1` has a value inside the clamp and its effect is plain to see.
 `SP USER1` switches both PIDs: on 2026-12-15 PID 2's setpoint took PID
-1's user value, although PID 2's own `SP User 1` was unset and PID 2
-was off. If PID 2 is on, set `PID 2/SP User 1` to PID 2's current
-setpoint first.
+1's user value, with PID 2's own `SP User 1` unset. If PID 2 is on, set
+`PID 2/SP User 1` to PID 2's current setpoint first.
 
 **6.1** Mark, type `MCcSP USER1`. Expected: `setpoint:` reads
 `S0 − 0.5` within 1 s. The value is stored as the machine-wide setpoint.
@@ -539,8 +538,8 @@ terminal and the marks are as in step 2.
   setpoint, the steps go to that profile (part 7.3): `MC+` puts it back.
 - **Step size after a restart.** The first setpoint probe after a
   power-on (or an apply): mark, `MC-`, then `MC+`. The drop is the step
-  size after a restart: always the same, or what it was before? (It was
-  1.0 before the 2026-12-15 session, and 1.0 after it.)
+  size after a restart: always the same, or what it was before? Compare
+  with `s0` of the last session.
 
 ## After the session
 

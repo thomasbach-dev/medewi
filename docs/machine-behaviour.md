@@ -142,11 +142,11 @@ are relative to the machine-wide PID 1 setpoint `S0`.
   profile's own setpoint (slot offset 0x67) while it has one; the eco
   setpoint (0x0134) in eco. The machine-wide setpoint stays in the
   latter two cases. `MC1` selected PID 1 (it was shown already).
-- **Step size.** It was 1.0 before the session. `MC#` cycles it
-  1.0 → 10 → 0.1 → 1.0, one step per command, without a reply.
+- **Step size.** `MC#` cycles it 1.0 → 10 → 0.1 → 1.0, one step per
+  command, without a reply.
 - **`SP USER1`** sets the stored machine-wide setpoint to `SP User 1`
-  and **PID 2's setpoint to the same value**, although PID 2's own
-  `SP User 1` was unset and PID 2 was off. **`TEMP RESET`** sets the
+  and **PID 2's setpoint to the same value**, with PID 2's own
+  `SP User 1` unset. **`TEMP RESET`** sets the
   stored machine-wide setpoint to `Reset`; PID 2 stayed.
 - **When a step is stored.** Not after 1.1 s, not after 2.6 s; a single
   step was in the image within 5.2 s (and in reads 18 s and 66 s after
