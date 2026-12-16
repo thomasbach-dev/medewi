@@ -224,10 +224,11 @@ attention   2 things: medewictl check
 - medewid unreachable: `status` prints `medewid     not reachable: ERR`
   and exits 1, as today (liveness probes keep working); no partial
   overview.
-- The counters need a count of shots and inventory. If the existing
-  API cannot give them cheaply, `status` calls the existing list
-  endpoints; a new daemon endpoint is allowed only if that is clearly
-  worse (builder decides, notes it in the plan).
+- The counters and the attention count come from the daemon: a new
+  endpoint (working name `GET /api/overview`) returns the counts
+  (shots, coffees, open batches), the default recipe, and the number of
+  problems. `status` makes one request to it plus the existing
+  `/api/status`; it does not page through list endpoints.
 
 ### machine status
 
@@ -247,8 +248,12 @@ exits 0. A coffee whose batches are all finished is not a problem (it
 is used up); a coffee with no batch ever is. One entry per batch or
 coffee: the rules below merge into the entry of their batch, never
 repeat a shot. Flushes and open brews are ignored. `check` uses the
-existing list endpoints (batches with doses left, brews, recipes); if
-the batch list lacks doses left, adding it to the API is allowed.
+a daemon endpoint (working name `GET /api/check`) that returns the
+problems as data: kind, the ids involved (batch, coffee, shots, the
+batch's only recipe if any) and the reason. The rules run in the daemon,
+next to the store; the CLI only renders the fix commands from those ids.
+The same data can later feed the panel. `status`'s attention count is
+the length of that list, so the two cannot disagree.
 
 Rules in this slice:
 
@@ -269,7 +274,7 @@ Rules in this slice:
 6. Daemon problems from status: `spec_ok` false, an apply left open,
    a stale machine read, each with its command.
 
-Rules are small functions over data the list endpoints already return.
+Rules are small functions in the daemon over the store.
 `check` is read-only and touches neither the machine nor the store.
 Further rules are added later without redesign.
 
@@ -314,6 +319,8 @@ with `--all`, and the docs say what a flush is and why it is kept.
 - `check` exits 1 when it finds problems.
 - `brew list` hides flushes unless `--all`.
 - `check` scope: open batches and the last 14 days; exit 1 on problems.
+- The daemon provides the data for `status` and `check` (two new
+  endpoints); the CLI formats it.
 - `status` JSON is a superset; unreachable medewid exits 1.
 - No generated docs file; README points at the help pages.
 - Order of work: table and generated help first, then renames, then
@@ -324,7 +331,7 @@ with `--all`, and the docs say what a flush is and why it is kept.
 - Exact wording of every help page (after the code and decision 0010).
 - The format of the table and how tests pin the help (golden files are
   fine).
-- Whether `status` and `check` need new daemon endpoints.
+- The endpoints' exact names, shapes and their place in the API docs.
 - Whether any of the renamed commands' tests and the README/docs
   references need grouping into several commits.
 - Checking the dose-counting rule and `ready` semantics in the code.
