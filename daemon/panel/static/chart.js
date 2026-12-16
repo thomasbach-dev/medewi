@@ -253,13 +253,19 @@ function chartFmt(d, s, i) {
   return v == null ? "–" : v.toFixed(d.dp === 0 ? 0 : 1);
 }
 
-// chartChips writes the values at uPlot's cursor, else at the newest
-// point; the shot behind's at the same time.
+// chartChips writes the values of both shots at uPlot's cursor (a dash
+// for a shot that has none there); with no cursor, each shot's newest.
 function chartChips(c) {
   if (!c.u) return; // uPlot calls before it is set up
-  var idx = c.u.cursor.idx, a = c.cur.t_ms;
-  var t = idx != null && c.u.data[0][idx] != null ? c.u.data[0][idx] * 1000 : a[a.length - 1];
-  var was = c.beh && chartSel.previous, i = chartAt(c.cur, t), j = was ? chartAt(c.beh, t) : -1;
+  var idx = c.u.cursor.idx, was = c.beh && chartSel.previous, i, j;
+  if (idx != null && c.u.data[0][idx] != null) {
+    var t = c.u.data[0][idx] * 1000;
+    i = chartAt(c.cur, t);
+    j = was ? chartAt(c.beh, t) : -1;
+  } else {
+    i = c.cur.t_ms.length - 1;
+    j = was ? c.beh.t_ms.length - 1 : -1;
+  }
   c.chips.forEach(function (ch) {
     var d = ch.d, on = d.previous ? chartSel.previous : !!chartSel.on[d.key];
     ch.el.classList.toggle("off", !on);
