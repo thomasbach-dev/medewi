@@ -169,10 +169,14 @@ medewictl batch: one portioning of a coffee, and the doses left
 Workflow
   1. coffee add / coffee list        the coffee exists
   2. batch open COFFEE_ID            you opened a package
-  3. (weigh single doses until the dose weight is right)
+  3. recipe add --batch ID ...       a first-guess recipe, on the open batch
+     recipe default ID               shots now link to it
+     (pull trial shots; weigh the doses on your scale; adjust with
+      recipe set ID --grind ...: each change is a new version, and
+      every trial shot keeps the version it was pulled with)
   4. batch portion ID --grams-in G --basket TEXT --doses N
-                                     you counted the doses
-  5. recipe add --batch ID ...       a recipe needs the batch
+                                     you counted the doses; trial shots
+                                     before this do not use up doses
 
 Commands
   list      ...one line each
@@ -182,7 +186,12 @@ Run 'medewictl batch CMD --help' for the options.
 ```
 
 The `batch` page is where the opened-before-portioned order is written
-down. The `brew` page says how to link a shot to a recipe afterwards
+down. Dialing in is not a special state: a recipe can be added to a batch
+that is open but not yet portioned (`AddRecipe` only requires an
+unfinished batch), so trial shots link to a recipe, its version and its
+batch like any shot, and are recorded against the coffee. The builder
+confirms with a test that such a shot is not counted against the doses
+and words the page after it. The `brew` page says how to link a shot to a recipe afterwards
 (`brew move`) and that a shot counts as a dose only if it started at or
 after the portioning. The builder verifies this rule in `store/` and
 words the page after the code, not after this document.
@@ -251,7 +260,8 @@ Rules in this slice:
    has exactly one, else the literal word RECIPE and a pointer to
    `recipe list`. Then `batch correct ID --by=N` (N stays a
    placeholder: only the person knows it), then `batch finish ID`.
-3. Batch opened but never portioned: say so, `batch portion ID ...`.
+3. Batch opened but not portioned: say so (`batch portion ID ...`); not
+   a problem within 14 days of opening, since dialing in takes a while.
 4. Open batch without a recipe: `recipe add --batch ID ...`.
 5. Closed non-flush shots of the last 14 days linked to no recipe, not
    already named under rule 2: list the newest five (and "and N more");
@@ -281,6 +291,8 @@ with `--all`, and the docs say what a flush is and why it is kept.
 
 ## Decided by Thomas
 
+- Dialing in is a normal recipe on the open batch (option A); trial shots
+  are recorded against the coffee and its recipe version.
 - The four headed sections above; `drink` sits under Brewing, `profile`
   too (it writes nothing to the machine), `maintenance` under Machine.
 - Layout moves as in the table above (as stated: `note` under `brew`,
