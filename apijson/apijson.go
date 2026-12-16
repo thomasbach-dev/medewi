@@ -359,3 +359,25 @@ type Setting struct {
 	Path  string `json:"path"`
 	Value string `json:"value"`
 }
+
+// Overview is GET /api/overview: what status prints.
+type Overview struct {
+	Counts        Counts          `json:"counts"`
+	DefaultRecipe *OverviewRecipe `json:"default_recipe"` // nil: none set
+	LastShot      *time.Time      `json:"last_shot"`      // start of the newest shot; nil without
+	Attention     int             `json:"attention"`      // len(Check.Problems)
+}
+
+// Counts are the overview's numbers.
+type Counts struct {
+	Shots       int `json:"shots"`
+	Coffees     int `json:"coffees"`
+	OpenBatches int `json:"open_batches"`
+}
+
+// OverviewRecipe is the default recipe, named.
+type OverviewRecipe struct {
+	ID         int64  `json:"id"`
+	CoffeeName string `json:"coffee_name"`
+	DrinkName  string `json:"drink_name"`
+}
