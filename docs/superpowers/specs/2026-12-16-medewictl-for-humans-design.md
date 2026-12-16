@@ -1,0 +1,286 @@
+# medewictl for humans: design
+
+Date: 2026-12-16. Extends issue #122 (cli: help messages for humans).
+Status: draft, awaiting approval.
+
+## Intent and the why
+
+`medewictl` grew command by command and now reads like a legacy API, not
+a tool. The barista (the one person who uses it, plus agents) cannot tell
+from `medewictl` alone what the commands are for, where a command lives,
+or in what order the inventory commands are used. Concrete symptoms from
+a real session:
+
+- Bare `medewictl` prints one 150-line page with every option of every
+  command.
+- The cut is uneven: `note` (a note on a brew) is top-level, `brews`
+  lists while every other group says `list`, `status` shows daemon
+  internals (`spec_ok`, `brew_open`, `ready` vs `machine_ready`) and
+  machine data but no overview.
+- The inventory workflow is not written anywhere. The real flow: open a
+  package (`batch open`), weigh single doses until the dose weight is
+  right, only then count the doses (`batch portion`). A Sonnet agent
+  guessed `batch portion` first, asked for numbers that do not exist yet,
+  and proposed commands in the wrong order.
+- A shot ran with coffee #3 before it had a batch or a recipe. Nothing
+  said so, and nothing explains how to fix it afterwards
+  (`brew move`, and that only shots started at or after the batch was
+  portioned count against its doses).
+- `brews` lists flushes, which cannot take a recipe or weights.
+
+The goal: someone who knows coffee but not this code base finds the
+right command from the help alone, and sees at a glance when the
+inventory is not in order.
+
+## Goals
+
+1. Bare `medewictl`: the command groups only, one line each.
+2. `medewictl GROUP --help` (and bare `medewictl GROUP`): what the group
+   is for, how its commands combine and in which order, the commands one
+   line each, one or two examples. `medewictl GROUP CMD --help`: usage
+   line, options, what it touches (nothing, the store, the machine:
+   read / power toggle / restore), 1-3 examples.
+3. Regroup so every command sits where a person looks for it.
+4. A short `status` for the first glance; a `check` that lists what is
+   not in order, with the fix commands.
+5. The inventory workflow written down once and linked from the group
+   help and the README.
+6. One table drives all help output and the docs listing, so they cannot
+   drift.
+
+## Non-goals
+
+- No new data model, no schema change, no daemon API change beyond what
+  `status` and `check` need (below).
+- No change to levabak, levalog, levarestore, levacap in this project.
+  #122 lists them; they come after, using the same standard. The
+  standard itself goes into `docs/cli-conventions.md` now.
+- No new CLI framework (cobra etc.).
+- No change to what any command does to the machine or to the store.
+
+## Anti-goals
+
+- `status` growing into a dashboard. The web panel is the morning view;
+  `status` stays at about six lines.
+- Aliases that keep the old confusing layout alive.
+- Help text that restates option defaults the code decides elsewhere
+  (it is generated from one place so it cannot go stale).
+
+## Constraints
+
+- pflag and the existing command code stay (decision: a rewrite for
+  cobra would touch about 9,000 lines for the same result).
+- Every command follows `docs/cli-conventions.md`: `--long` options,
+  exit codes 0/1/2, env vars as defaults.
+- Hard rules in CLAUDE.md are untouched; help for `apply` must keep
+  saying a confirm restarts the controller and needs the person's yes.
+- The panel and `export` use the same JSON from the daemon; JSON field
+  names in `/api/status` stay (scripts and the panel use them).
+- TDD, conventional commits, one branch and PR (see CLAUDE.md).
+
+## Approaches
+
+Where the guidance about problems lives:
+
+- **A. Short `status` plus a `check` command (picked).** `status` ends
+  with `N things need attention: medewictl check`; `check` prints each
+  problem with its candidate fixes. Cost: one more command. Gain: status
+  never grows; rules can be added; an agent can run it.
+- B. Problems inline in `status`, no fix hints. Least code, but breaks
+  the "too much information" rule once several problems exist, and the
+  fixes would live only in help text.
+- C. No new command; group help and README carry the guidance. Nothing
+  tells you something is wrong, which is the coffee #3 case.
+
+How help is built (my call, not discussed in depth): keep pflag, add one
+command table (group, command, one-line hint, usage line, touches,
+examples) from which the bare page, the group pages, the per-command
+`--help` and the README/doc listing are produced. Alternative: cobra,
+rejected for size.
+
+Old names: removed, not aliased. A removed name exits 2 with
+`medewictl: note moved to: brew note` (my call; one user and a few
+agents).
+
+## The design
+
+### Command layout
+
+Groups (bare `medewictl` lists these, in this order):
+
+```
+medewictl: espresso machine recipes, shots and settings
+
+  status       overall state at a glance
+  check        what is not in order, and how to fix it
+  brew         shots: list, show, curve, notes, weights, move to a recipe
+  recipe       recipes and their versions; default and next
+  coffee       coffees you bought (roaster, roast date)
+  batch        one opening/portioning of a coffee: doses left
+  roaster      roasters
+  drink        the drinks a recipe is for
+  profile      the profile library
+  machine      the machine itself: status, power, release, read, settings
+  maintenance  log of backflushes, descales, part changes
+  export       everything as one JSON document
+  settings     change machine settings (apply) and back them up
+```
+
+Moves (old, new):
+
+| old | new |
+|---|---|
+| `brews` | `brew list` |
+| `note ID TEXT`, `note --clear` | `brew note ID TEXT`, `brew note --clear ID` |
+| `status` (machine part) | `machine status` |
+| `power` | `machine power` |
+| `release`, `reclaim` | `machine release`, `machine reclaim` |
+| `mark` | `machine mark` (raw log marker) |
+| `recipe` (bare = list) | `recipe list` also bare |
+| `backup`, `settings`, `apply` | group `settings`: `settings backup`, `settings show` (was `settings`), `settings apply ...` |
+| `machine read/show/history` | unchanged |
+
+`recipe`, `profile` and `maintenance` keep their bare form as an alias
+for `list`/`last`, as now. `brew list` hides flushes unless `--all`.
+`profile import` (#180) and other open issues are not touched.
+Whether `settings` as a group name collides with the old `settings`
+command is a builder's detail: the old `settings` becomes
+`settings show` and the old name prints the "moved" hint.
+
+### Help pages
+
+Group page layout:
+
+```
+medewictl batch: one portioning of a coffee, and the doses left
+
+Workflow
+  1. coffee add / coffee list        the coffee exists
+  2. batch open COFFEE_ID            you opened a package
+  3. (weigh single doses until the dose weight is right)
+  4. batch portion ID --grams-in G --basket TEXT --doses N
+                                     you counted the doses
+  5. recipe add --batch ID ...       a recipe needs the batch
+
+Commands
+  list      ...one line each
+Examples
+  ...
+Run 'medewictl batch CMD --help' for the options.
+```
+
+The `batch` page is where the opened-before-portioned order is written
+down. The `brew` page says how to link a shot to a recipe afterwards
+(`brew move`) and that a shot counts as a dose only if it started at or
+after the portioning. The builder verifies this rule in `store/` and
+words the page after the code, not after this document.
+
+Per-command page: summary line, usage line, options with their help
+text, "Touches:" line, examples. Exit codes and env vars: one shared
+paragraph, printed on the bare page's footer and `--help` of bare
+`medewictl`.
+
+### status
+
+```
+medewid     connected
+machine     hot and ready            (or: heating 71/91 °C | eco | standby | released until 15:00 | not connected)
+recipe      #4 Avenir cappuccino (default)   (or: none set)
+brews       212 shots, last 08:12 today
+inventory   3 coffees, 2 batches open
+attention   2 things: medewictl check
+```
+
+- `ready` and `machine_ready` collapse to the one "hot and ready" state.
+  The builder checks what `ready` adds in `daemon/` and decides which
+  flag the line uses; if both mean different things to a human, the
+  doc explains both in `machine status` only.
+- `spec_ok` false, an open apply or a stale machine read count as
+  attention items; `brew_open` is "brewing" in the machine line.
+- `--format json` keeps today's fields (additive only) plus the new
+  ones, for scripts and the panel.
+- The counters need a count of shots and inventory. If the existing
+  API cannot give them cheaply, `status` calls the existing list
+  endpoints; a new daemon endpoint is allowed only if that is clearly
+  worse (builder decides, notes it in the plan).
+
+### machine status
+
+Today's `status` output, human-formatted: power, temp and setpoint,
+firmware, LCD, release and apply state, stale read. JSON unchanged.
+
+### check
+
+Prints each problem as a heading and its candidate fixes, likeliest
+first, using the real ids. Exit code 0 when nothing found, 1 when
+there are problems (script-friendly; 2 stays usage errors).
+
+Rules in this slice:
+
+1. Coffee without a batch: `batch open ID`.
+2. Open batch, portioned, 0 or fewer doses left: the likeliest cause
+   first. If shots exist that started before the portioning and carry no
+   recipe or a recipe of another batch, `brew move ID --to RECIPE`;
+   then `batch correct ID --by=N`; then `batch finish ID`.
+3. Batch opened but never portioned: say so, `batch portion ID ...`.
+4. Open batch without a recipe: `recipe add --batch ID ...`.
+5. Shots (non-flush, closed) linked to no recipe: list the newest few;
+   `brew move ID --suggested | --to RECIPE`.
+6. Daemon problems from status: `spec_ok` false, an apply left open,
+   a stale machine read, each with its command.
+
+Rules are small functions over data the list endpoints already return.
+`check` is read-only and touches neither the machine nor the store.
+Further rules are added later without redesign.
+
+### Workflow guide
+
+New `docs/inventory-workflow.md` (operator guide, linked from README,
+the `coffee` / `batch` / `recipe` group pages): new coffee, opening a
+package, finding the dose weight, portioning, first recipe, first shots,
+and "a shot ran before the batch existed". README's command block is
+rewritten to the new names and shortened to a pointer plus the common
+commands. `docs/cli-conventions.md` gets the help standard from #122
+(top-level, group, command pages; "Touches:" line; moved-name hint).
+
+### Flushes
+
+Unchanged in the database and metrics (flush counter, pump seconds,
+volume). Only listing changes: hidden by default in `brew list`, shown
+with `--all`, and the docs say what a flush is and why it is kept.
+
+## Decided by Thomas
+
+- Layout moves as in the table above (as stated: `note` under `brew`,
+  `status` to `machine status` plus an overall `status`, `brews` becomes
+  `brew list`).
+- `status` shows daemon, machine, default recipe; counters and a problem
+  count; detail goes to `check`.
+- Approach A for guidance.
+- A problem in the inventory (zero doses left) lists the fixes: re-open,
+  correct the doses, finish (archive), correct a brew in the history,
+  the last one being the right fix in his case.
+
+## My calls (please check)
+
+- Old names removed with a "moved to" hint, no aliases.
+- Single command table drives help and docs; pflag kept.
+- `settings`, `backup`, `apply` regrouped under `settings`; `power`,
+  `release`, `reclaim`, `mark` under `machine`.
+- `check` exits 1 when it finds problems.
+- `brew list` hides flushes unless `--all`.
+- Order of work: table and generated help first, then renames, then
+  `status`/`check`, then docs.
+
+## Left to the builder
+
+- Exact wording of every help page (after the code and decision 0010).
+- The format of the table and how tests pin the help (golden files are
+  fine).
+- Whether `status` and `check` need new daemon endpoints.
+- Whether any of the renamed commands' tests and the README/docs
+  references need grouping into several commits.
+- Checking the dose-counting rule and `ready` semantics in the code.
+- A usability run with fresh agents afterwards (see memory: agent
+  usability runs), including the "new coffee" scenario, with fixes for
+  what they trip on.
