@@ -171,8 +171,11 @@ EEPROM, so a diff of two backups shows how the pump curves changed.
 `levabak write` makes a new image file with edited entries and a fixed
 checksum. `levarestore` sends a stored image to the machine's
 bootloader and reads it back
-([decision 0009](decisions/0009-bootloader-access.md)); it has not yet
-run on the machine. `medewictl backup` still only fetches the files.
+([decision 0009](decisions/0009-bootloader-access.md)), and
+`medewictl apply` changes settings the same way: an edited image, a
+plan, the barista's yes and read-backs. Both have run on the machine
+([machine-behaviour.md](machine-behaviour.md)). `medewictl backup`
+still only fetches the files.
 
 ## UC12: Machine tuning
 
