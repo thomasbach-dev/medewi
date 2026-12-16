@@ -192,8 +192,9 @@ func timeOpt(flag, s string, now time.Time) (string, error) {
 }
 
 func brewsList(cfg *config, args []string, e env) int {
-	c := newAction(cfg, e, "brew", "list", "brew list [--since T] [--until T] [--limit N]")
+	c := newAction(cfg, e, "brew", "list", "brew list [--all] [--since T] [--until T] [--limit N]")
 	c.formatFlag()
+	all := c.fs.Bool("all", false, "include flushes (hidden by default)")
 	since := c.fs.StringP("since", "s", "", "only brews from this time on (inclusive)")
 	until := c.fs.StringP("until", "u", "", "only brews that started before this time (exclusive)")
 	limit := c.fs.Int("limit", 20, "the most brews to list")
@@ -204,6 +205,9 @@ func brewsList(cfg *config, args []string, e env) int {
 		return usageErr(e, "--limit: want a number from 1 to %d", maxBrews)
 	}
 	q := "?limit=" + strconv.Itoa(*limit)
+	if !*all {
+		q += "&exclude=flush"
+	}
 	for _, o := range []struct{ name, val string }{{"since", *since}, {"until", *until}} {
 		if !c.fs.Changed(o.name) {
 			continue

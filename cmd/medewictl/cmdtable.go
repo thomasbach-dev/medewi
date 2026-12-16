@@ -274,7 +274,8 @@ var groups = []groupSpec{
 		Cmds: []cmdSpec{
 			{
 				Name: "list", Usage: "brew list [--all] [--since T] [--until T] [--limit N]", Summary: "the newest brews (default 20) with their recipe; flushes only with --all", Touches: touchNothing,
-				Examples: []string{"medewictl brew list", "medewictl brew list --since 1d"},
+				Notes:    []string{"Flushes are hidden unless --all; the limit counts the brews shown."},
+				Examples: []string{"medewictl brew list", "medewictl brew list --since 1d", "medewictl brew list --all"},
 			},
 			{
 				Name: "show", Usage: "brew show ID", Summary: "one brew, with what it reported and a levalog -s/-u line (UTC) for its raw log", Touches: touchNothing,

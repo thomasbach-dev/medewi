@@ -302,7 +302,16 @@ func (s *Store) LastClosedBrew(ctx context.Context) (*Brew, error) {
 // BrewsBetween returns up to limit brews, newest first, that started at or
 // after since and before until. A nil bound is open.
 func (s *Store) BrewsBetween(ctx context.Context, since, until *time.Time, limit int) ([]Brew, error) {
+	return s.BrewsListed(ctx, since, until, limit, false)
+}
+
+// BrewsListed is BrewsBetween that can leave out flushes; the limit counts
+// the brews that remain. An open brew has no kind yet and stays.
+func (s *Store) BrewsListed(ctx context.Context, since, until *time.Time, limit int, noFlush bool) ([]Brew, error) {
 	q, args := brewSelect+` WHERE 1 = 1`, []any{}
+	if noFlush {
+		q, args = q+` AND (b.kind IS NULL OR b.kind <> ?)`, append(args, string(brew.Flush))
+	}
 	if since != nil {
 		q, args = q+` AND b.started_at >= ?`, append(args, ts(*since))
 	}

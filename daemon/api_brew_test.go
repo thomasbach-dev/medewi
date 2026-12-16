@@ -292,6 +292,39 @@ func TestAPIBrewsSinceUntil(t *testing.T) {
 	wantCode(t, apiDo(t, e.h, "GET", "/api/brews?until=2026-12-07", ""), 400, "until")
 }
 
+func TestAPIBrewsExcludeFlush(t *testing.T) {
+	t.Parallel()
+	e := newBrewEnv(t)
+	// Oldest first: three shots, then four newer flushes.
+	for i := range 3 {
+		e.brew(t, brewEnvStart.Add(time.Duration(10+10*i)*time.Minute), brew.Shot, store.Reported{})
+	}
+	for i := range 4 {
+		e.brew(t, brewEnvStart.Add(time.Duration(40+10*i)*time.Minute), brew.Flush, store.Reported{})
+	}
+	kinds := func(q string) []string {
+		t.Helper()
+		rec := apiDo(t, e.h, "GET", "/api/brews?"+q, "")
+		wantCode(t, rec, 200, "")
+		var out []string
+		for _, b := range decode[[]map[string]any](t, rec) {
+			out = append(out, b["kind"].(string))
+		}
+		return out
+	}
+	if got := kinds("limit=3"); len(got) != 3 || got[0] != "flush" {
+		t.Errorf("without exclude = %v, want today's mix of 3", got)
+	}
+	if got := kinds(""); len(got) != 7 {
+		t.Errorf("default = %v, want all 7", got)
+	}
+	got := kinds("exclude=flush&limit=3")
+	if len(got) != 3 || got[0] != "shot" || got[1] != "shot" || got[2] != "shot" {
+		t.Errorf("exclude=flush&limit=3 = %v, want 3 shots", got)
+	}
+	wantCode(t, apiDo(t, e.h, "GET", "/api/brews?exclude=shot", ""), 400, "exclude")
+}
+
 func TestAPIBrewMove(t *testing.T) {
 	t.Parallel()
 	e := newBrewEnv(t)

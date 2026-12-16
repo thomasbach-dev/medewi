@@ -87,7 +87,7 @@ func TestBrewsList(t *testing.T) {
 	if code != 0 || out != brewLines || errs != "" {
 		t.Errorf("exit %d, stderr %q, stdout:\n%s\nwant:\n%s", code, errs, out, brewLines)
 	}
-	if r := srv.seen(); r[0].path != "/api/brews?limit=20" {
+	if r := srv.seen(); r[0].path != "/api/brews?limit=20&exclude=flush" {
 		t.Errorf("requested %q", r[0].path)
 	}
 
@@ -96,9 +96,16 @@ func TestBrewsList(t *testing.T) {
 		t.Fatalf("exit %d, %s", code, errs)
 	}
 	since := time.Date(2026, 12, 7, 6, 0, 0, 0, time.Local).UTC().Format(time.RFC3339Nano)
-	want := "/api/brews?limit=5&since=" + since + "&until=2026-12-07T09:00:00Z"
+	want := "/api/brews?limit=5&exclude=flush&since=" + since + "&until=2026-12-07T09:00:00Z"
 	if r := srv.seen(); r[len(r)-1].path != want {
 		t.Errorf("requested %q, want %q", r[len(r)-1].path, want)
+	}
+
+	if code, _, errs := execAt(t, srv, "brew", "list", "--all"); code != 0 {
+		t.Fatalf("--all: exit %d, %s", code, errs)
+	}
+	if r := srv.seen(); r[len(r)-1].path != "/api/brews?limit=20" {
+		t.Errorf("--all requested %q", r[len(r)-1].path)
 	}
 
 	n := len(srv.seen())
