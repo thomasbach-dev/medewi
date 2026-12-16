@@ -77,7 +77,7 @@ var groups = []groupSpec{
 		Cmds: []cmdSpec{{
 			Usage:   "export [--coffee ID | --batch ID | --recipe ID] [--since T] [--until T] [--curve] [--output FILE]",
 			Summary: "coffees, recipes with every version, their shots and profiles as one JSON document, for an agent",
-			Touches: touchNothing, Examples: []string{"medewictl export --output all.json", "medewictl export --batch 3 --since 7d --curve"},
+			Touches: touchNothing, Examples: []string{"medewictl export --output all.json", "medewictl export --batch 3 --since -7d --curve"},
 		}},
 	},
 	{
@@ -282,7 +282,7 @@ var groups = []groupSpec{
 			{
 				Name: "list", Usage: "brew list [--all] [--since T] [--until T] [--limit N]", Summary: "the newest brews (default 20) with their recipe; flushes only with --all", Touches: touchNothing,
 				Notes:    []string{"Flushes are hidden unless --all; the limit counts the brews shown."},
-				Examples: []string{"medewictl brew list", "medewictl brew list --since 1d", "medewictl brew list --all"},
+				Examples: []string{"medewictl brew list", "medewictl brew list --since -1d", "medewictl brew list --all"},
 			},
 			{
 				Name: "show", Usage: "brew show ID", Summary: "one brew, with what it reported and a levalog -s/-u line (UTC) for its raw log", Touches: touchNothing,

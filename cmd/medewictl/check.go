@@ -125,7 +125,11 @@ func renderProblem(p apijson.Problem) []string {
 		"apply-open":  "settings apply --status",
 		"read-stale":  "machine read",
 	}[p.Kind]
-	lines := []string{p.Reason}
+	heading := p.Reason
+	if heading == "" {
+		heading = p.Kind
+	}
+	lines := []string{heading}
 	if fix != "" {
 		lines = append(lines, "  - "+fix)
 	}

@@ -2,9 +2,42 @@ package main
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
+
+// Every --since/--until value in a help example must be one the commands
+// accept: a bare span like 7d is not (it needs a sign or "ago").
+func TestExampleTimesParse(t *testing.T) {
+	re := regexp.MustCompile(`--(since|until)(?:=|\s+)("[^"]*"|'[^']*'|\S+)`)
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.Local)
+	var lines []string
+	for _, g := range groups {
+		for _, c := range g.Cmds {
+			lines = append(lines, c.Examples...)
+			for _, n := range c.Notes {
+				if strings.HasPrefix(n, "    ") { // an example line, not prose
+					lines = append(lines, n)
+				}
+			}
+		}
+	}
+	found := 0
+	for _, l := range lines {
+		for _, m := range re.FindAllStringSubmatch(l, -1) {
+			found++
+			v := strings.Trim(m[2], `"'`)
+			if _, err := timeOpt(m[1], v, now); err != nil {
+				t.Errorf("example %q: %v", l, err)
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("no --since/--until example found: the pattern is stale")
+	}
+}
 
 func TestBarePageSections(t *testing.T) {
 	var b bytes.Buffer

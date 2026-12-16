@@ -89,6 +89,13 @@ func TestCheckKinds(t *testing.T) {
 	}
 }
 
+func TestCheckEmptyReasonFallsBackToKind(t *testing.T) {
+	code, out, _, _ := runCheck(t, `{"kind":"read-stale"}`)
+	if code != 1 || out != "read-stale\n  - machine read\n" {
+		t.Errorf("exit %d, stdout %q", code, out)
+	}
+}
+
 func TestCheckClean(t *testing.T) {
 	code, out, errs, _ := runCheck(t, "")
 	if code != 0 || out != "nothing to check: all in order\n" || errs != "" {
