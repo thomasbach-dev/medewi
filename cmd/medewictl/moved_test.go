@@ -49,18 +49,18 @@ func TestRegisteredInTable(t *testing.T) {
 		}
 	}
 	for _, g := range groups {
-		// export has a bare form, no actions.
-		if _, ok := recordCommands[g.Name]; !ok || g.Name == "export" {
+		if _, ok := recordCommands[g.Name]; !ok {
 			continue
 		}
 		for _, c := range g.Cmds {
-			if c.Name == "" {
-				continue
+			// A bare form (status, check, export) has no action name.
+			args := []string{g.Name, "--help"}
+			if c.Name != "" {
+				args = []string{g.Name, c.Name, "--help"}
 			}
 			var out, errb bytes.Buffer
-			code := run([]string{g.Name, c.Name, "--help"}, &out, &errb)
-			if code != 0 {
-				t.Errorf("%s %s --help: exit %d, stderr %q", g.Name, c.Name, code, errb.String())
+			if code := run(args, &out, &errb); code != 0 {
+				t.Errorf("%v: exit %d, stderr %q", args, code, errb.String())
 			}
 		}
 	}

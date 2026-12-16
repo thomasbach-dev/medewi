@@ -62,8 +62,14 @@ var groups = []groupSpec{
 		Hint: "what is not in order, and how to fix it",
 		Cmds: []cmdSpec{{
 			Usage: "check [--since T] [--format json]", Summary: "print each problem with its candidate fixes; exit 1 when there are problems",
-			Touches: touchNothing, Examples: []string{"medewictl check", "medewictl check --since 30d"},
+			Notes: []string{
+				"Read-only: nothing is written. Exit codes: 0 nothing to fix, 1 problems found (or medewid cannot be asked), 2 usage error.",
+				"Shots are counted from --since on; without it the last 14 days. A batch with several problems shows the first that applies.",
+				"With --format json it prints medewid's document (since, problems) and still exits 1 when there are problems.",
+			},
+			Touches: touchNothing, Examples: []string{"medewictl check", "medewictl check --since -30d"},
 		}},
+		Output: []string{"--format json: {\"since\": T, \"problems\": [{kind, coffee_id, coffee_name, batch_id, recipe_id, shot_ids, more_shots, reason}]}."},
 	},
 	{
 		Name: "export", Section: secOverview,
