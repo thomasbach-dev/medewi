@@ -381,3 +381,23 @@ type OverviewRecipe struct {
 	CoffeeName string `json:"coffee_name"`
 	DrinkName  string `json:"drink_name"`
 }
+
+// Problem is one thing GET /api/check finds not in order. The fields set
+// depend on Kind: coffee-no-batch, batch-no-doses, batch-unportioned,
+// batch-no-recipe, shots-unlinked, spec-not-ok, apply-open, read-stale.
+type Problem struct {
+	Kind       string  `json:"kind"`
+	CoffeeID   *int64  `json:"coffee_id,omitempty"`
+	CoffeeName string  `json:"coffee_name,omitempty"`
+	BatchID    *int64  `json:"batch_id,omitempty"`
+	RecipeID   *int64  `json:"recipe_id,omitempty"` // the batch's only recipe, if exactly one
+	ShotIDs    []int64 `json:"shot_ids,omitempty"`  // newest first, at most 5
+	MoreShots  int     `json:"more_shots,omitempty"`
+	Reason     string  `json:"reason"`
+}
+
+// Check is GET /api/check: what is not in order, with shots since Since.
+type Check struct {
+	Since    time.Time `json:"since"`
+	Problems []Problem `json:"problems"` // never null
+}

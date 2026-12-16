@@ -12,9 +12,12 @@ func (a *api) overviewRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/overview", serve(a.getOverview))
 }
 
-// overviewAttention is the number of problems the overview points at.
-// Task 6 (GET /api/check) sets it to len(problems) here, in one place.
-func (a *api) overviewAttention(*http.Request) int { return 0 }
+// overviewAttention is the number of problems GET /api/check lists with
+// its default window: the same function, so the two cannot disagree.
+func (a *api) overviewAttention(r *http.Request) (int, error) {
+	ps, err := a.problems(r.Context(), a.d.tn.now().Add(-checkWindow))
+	return len(ps), err
+}
 
 func (a *api) getOverview(_ http.ResponseWriter, r *http.Request) (any, error) {
 	st := a.d.Store()
@@ -22,10 +25,14 @@ func (a *api) getOverview(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, storeError("overview", "", err)
 	}
+	attention, err := a.overviewAttention(r)
+	if err != nil {
+		return nil, err
+	}
 	out := apijson.Overview{
 		Counts:    apijson.Counts{Shots: shots, Coffees: coffees, OpenBatches: open},
 		LastShot:  last,
-		Attention: a.overviewAttention(r),
+		Attention: attention,
 	}
 	c, err := a.choice(r)
 	if err != nil {
