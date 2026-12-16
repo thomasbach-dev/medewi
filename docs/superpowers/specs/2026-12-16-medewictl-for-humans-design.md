@@ -45,8 +45,9 @@ inventory is not in order.
    not in order, with the fix commands.
 5. The inventory workflow written down once and linked from the group
    help and the README.
-6. One table drives all help output and the docs listing, so they cannot
-   drift.
+6. One table drives all help output (bare, group, command pages and the
+   "moved" hints), so they cannot drift. No generated docs file: the
+   README points at the help pages, which are the single source.
 
 ## Non-goals
 
@@ -120,7 +121,7 @@ medewictl: espresso machine recipes, shots and settings
   roaster      roasters
   drink        the drinks a recipe is for
   profile      the profile library
-  machine      the machine itself: status, power, release, read, settings
+  machine      the machine itself: status, power, release, read, mark
   maintenance  log of backflushes, descales, part changes
   export       everything as one JSON document
   settings     change machine settings (apply) and back them up
@@ -143,9 +144,11 @@ Moves (old, new):
 `recipe`, `profile` and `maintenance` keep their bare form as an alias
 for `list`/`last`, as now. `brew list` hides flushes unless `--all`.
 `profile import` (#180) and other open issues are not touched.
-Whether `settings` as a group name collides with the old `settings`
-command is a builder's detail: the old `settings` becomes
-`settings show` and the old name prints the "moved" hint.
+The old `settings` becomes `settings show`. The old call
+`medewictl settings --path X` (a flag right after `settings`) exits 2
+with the "moved" hint; `settings` alone prints the group page. The
+`apply` mode flags (`--confirm`, `--retry`, `--rollback`, `--status`,
+`--close`) stay flags under `settings apply`, with one help page.
 
 ### Help pages
 
@@ -197,8 +200,12 @@ attention   2 things: medewictl check
   doc explains both in `machine status` only.
 - `spec_ok` false, an open apply or a stale machine read count as
   attention items; `brew_open` is "brewing" in the machine line.
-- `--format json` keeps today's fields (additive only) plus the new
-  ones, for scripts and the panel.
+- `status --format json` is a superset: today's fields unchanged plus
+  `counts` and `attention`. `machine status --format json` is today's
+  output exactly. Scripts keep working either way.
+- medewid unreachable: `status` prints `medewid     not reachable: ERR`
+  and exits 1, as today (liveness probes keep working); no partial
+  overview.
 - The counters need a count of shots and inventory. If the existing
   API cannot give them cheaply, `status` calls the existing list
   endpoints; a new daemon endpoint is allowed only if that is clearly
@@ -215,16 +222,30 @@ Prints each problem as a heading and its candidate fixes, likeliest
 first, using the real ids. Exit code 0 when nothing found, 1 when
 there are problems (script-friendly; 2 stays usage errors).
 
+Scope: `check` looks at open (not finished) batches, coffees that have
+no batch at all, and shots of the last 14 days (`--since` changes it);
+old history and finished batches never count, so a clean inventory
+exits 0. A coffee whose batches are all finished is not a problem (it
+is used up); a coffee with no batch ever is. One entry per batch or
+coffee: the rules below merge into the entry of their batch, never
+repeat a shot. Flushes and open brews are ignored. `check` uses the
+existing list endpoints (batches with doses left, brews, recipes); if
+the batch list lacks doses left, adding it to the API is allowed.
+
 Rules in this slice:
 
 1. Coffee without a batch: `batch open ID`.
 2. Open batch, portioned, 0 or fewer doses left: the likeliest cause
-   first. If shots exist that started before the portioning and carry no
-   recipe or a recipe of another batch, `brew move ID --to RECIPE`;
-   then `batch correct ID --by=N`; then `batch finish ID`.
+   first. If closed shots from the last 14 days started before the
+   portioning and carry no recipe, name the newest five and print
+   `brew move ID --to RECIPE`, where RECIPE is the batch's recipe if it
+   has exactly one, else the literal word RECIPE and a pointer to
+   `recipe list`. Then `batch correct ID --by=N` (N stays a
+   placeholder: only the person knows it), then `batch finish ID`.
 3. Batch opened but never portioned: say so, `batch portion ID ...`.
 4. Open batch without a recipe: `recipe add --batch ID ...`.
-5. Shots (non-flush, closed) linked to no recipe: list the newest few;
+5. Closed non-flush shots of the last 14 days linked to no recipe, not
+   already named under rule 2: list the newest five (and "and N more");
    `brew move ID --suggested | --to RECIPE`.
 6. Daemon problems from status: `spec_ok` false, an apply left open,
    a stale machine read, each with its command.
@@ -269,6 +290,9 @@ with `--all`, and the docs say what a flush is and why it is kept.
   `release`, `reclaim`, `mark` under `machine`.
 - `check` exits 1 when it finds problems.
 - `brew list` hides flushes unless `--all`.
+- `check` scope: open batches and the last 14 days; exit 1 on problems.
+- `status` JSON is a superset; unreachable medewid exits 1.
+- No generated docs file; README points at the help pages.
 - Order of work: table and generated help first, then renames, then
   `status`/`check`, then docs.
 
