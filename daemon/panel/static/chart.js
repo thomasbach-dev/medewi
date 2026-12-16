@@ -14,8 +14,9 @@
 //    300 ms until it has ended; the clock of its card shows its time.
 // 6. A chart outlives the card around it: when htmx replaces the card,
 //    the chart of the same shot and shot behind moves into the new one.
-//    While a shot runs or a pointer is on a chart, its root carries
-//    chart-busy, and panelIdle (panel.js) keeps the part.
+//    While a shot runs, a finger is on a chart or a mouse moved on it in
+//    the last chartHold ms, its root carries chart-busy, and panelIdle
+//    (panel.js) keeps the part.
 
 // 1. The series table. A series without an axis has a scale of its own.
 var chartTime = "t_ms";
@@ -347,21 +348,34 @@ function chartBusy(c) {
   c.root.classList.toggle("chart-busy", !!(c.live || c.over || Date.now() < c.holdUntil));
 }
 
-// chartPointer: a pointer over the chart keeps it busy, a finger for
-// chartHold ms more. A finger makes no mouse moves for uPlot: its moves
-// set the cursor here.
+// chartPointer: a finger on the chart keeps it busy, and for chartHold
+// ms after it is lifted; a mouse for chartHold ms after its last move, so
+// that a mouse left on the chart does not hold the part for ever. A
+// finger makes no mouse moves for uPlot: its moves set the cursor here.
 function chartPointer(c) {
   c.holdUntil = 0;
-  c.root.addEventListener("pointerenter", function () { c.over = true; chartBusy(c); });
+  function hold() {
+    c.holdUntil = Date.now() + chartHold;
+    clearTimeout(c.holdTimer);
+    c.holdTimer = setTimeout(function () { chartBusy(c); }, chartHold + 50);
+    chartBusy(c);
+  }
+  c.root.addEventListener("pointerenter", function (e) {
+    if (e.pointerType !== "mouse") c.over = true;
+    hold();
+  });
+  c.root.addEventListener("pointermove", function (e) {
+    if (e.pointerType === "mouse") hold();
+  });
   c.root.addEventListener("pointerleave", function (e) {
     c.over = false;
     if (e.pointerType !== "mouse") {
-      c.holdUntil = Date.now() + chartHold;
-      clearTimeout(c.holdTimer);
-      c.holdTimer = setTimeout(function () { chartBusy(c); }, chartHold + 50);
       c.u.setCursor({ left: -10, top: -10 });
+      hold();
+    } else {
+      c.holdUntil = 0;
+      chartBusy(c);
     }
-    chartBusy(c);
   });
   c.u.over.addEventListener("pointermove", function (e) {
     if (e.pointerType === "mouse") return;
