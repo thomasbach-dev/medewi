@@ -125,7 +125,12 @@ local, gitignored `.envrc` — see the README's Configuration section.
   stream toggles (`MCr`/`MC `) are GLOBAL machine state.
 - **Read-only command whitelist:** `MCh MC? MCu MCm MCb MCf` plus
   `MCr`/`MC ` stream control and `MC@` (display mirror). Never send the
-  display protocol's button codes (`MC` + a raw byte): they press keys. Anything that writes (setpoints, `MCc`
+  display protocol's button codes (`MC` + a raw byte): they press keys.
+  The one exception is
+  [docs/runbooks/serial-menu-probe.md](docs/runbooks/serial-menu-probe.md)
+  (#81): there the barista types its listed strings by hand, in the
+  session the barista asked for. An agent never types them, and no code
+  sends them. Anything that writes (setpoints, `MCc`
   functions, `MCa`, PID constants) only lands via an explicitly planned
   write feature with a setpoint clamp, watchdog and verify-after-write.
   For the pure power toggles `MCa`/`MCe`/`MCE` (phase-2 daemon design) the
@@ -242,5 +247,12 @@ Details and evidence: [docs/machine-behaviour.md](docs/machine-behaviour.md).
 - The profile slot (0x6B bytes, four from 0x04FF) is fully mapped, with
   its reserved bytes; a read that finds another value in them is
   refused. See [docs/machine-behaviour.md](docs/machine-behaviour.md).
+- Serial-menu writes (one probe session): `MCc` names keep inner spaces,
+  none before a digit (`MCcPROFILE1`, `MCcSP USER1`). No write gets a
+  reply line; only the next report shows its effect. `MC+`/`MC-` act on
+  the setpoint in effect (a profile's own one, the eco one in eco), the
+  step stored after more than 2.6 s; `MC#` cycles 1.0 → 10 → 0.1. In eco
+  and standby a write wakes the machine and takes effect. A reply goes
+  to every client.
 - `MCm` ends with `:00000001F`, one digit short of the Intel HEX EOF
   `:00000001FF`; 256 contiguous 16-byte data records precede it.
