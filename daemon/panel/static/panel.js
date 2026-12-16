@@ -9,6 +9,8 @@
 //      - while one of its forms waits for its answer (htmx marks it with
 //        htmx-request): a power change takes up to 12 s to verify, and
 //        the answer goes to the part the form was in,
+//      - while a chart in it is busy (chart.js marks it with chart-busy):
+//        a running shot's chart grows, or a finger is on a chart,
 //      - for panelHold ms after a message appeared in it (role="alert" or
 //        role="status"), so that "Saved." or a refusal can be read.
 //    The filter is asked when the 2 s are over and again when the answer
@@ -25,7 +27,7 @@ var panelHold = 8000;
 var panelSeen = new WeakMap(); // a message element -> when it was first seen
 
 function panelIdle(el) {
-  if (el.querySelector(".dirty, details[open], .htmx-request")) return false;
+  if (el.querySelector(".dirty, details[open], .htmx-request, .chart-busy")) return false;
   var a = document.activeElement;
   if (a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
   var msgs = el.querySelectorAll('[role="alert"], [role="status"]');

@@ -84,6 +84,10 @@ adjustment is recorded and takes effect at the next drink — possibly days
 later. Starting points may come from an AI discussion. Machine-side changes
 (a new pressure profile, a changed dose volume) are part of the record.
 
+Status: "shots of this coffee" on the panel lists a coffee's shots,
+newest first, with a line where the recipe's version changed, and a
+shot's chart draws the previous shot of the coffee behind it.
+
 ## UC5: Automatic shot logging
 
 Machine telemetry (pressure, flow, temperature, time) is captured per shot
@@ -124,6 +128,18 @@ volume, temperature — then browse the history and the finished shot's
 curves afterwards. Right after tasting, an optional one-line note/verdict
 can be attached to the shot: the lightweight end of UC3's journal.
 Observation only; never required (UC2's anti-goal holds).
+
+Status: the barista's view draws a shot's curves (pressure and its
+setpoint, temperature and its setpoint, flow, heating, volume, the
+flow-meter ticks): live while the pump runs, with a clock, and on each
+finished shot's card and page. The previous shot of the same coffee is
+drawn pale behind it; another one can be picked. Each curve can be
+switched on and off, and the browser keeps the choice. Turned sideways,
+a phone shows the chart over the whole screen. "Shots of this coffee"
+lists one coffee's shots with what changed between the recipe's
+versions, and "older" lists every brew by day. The note, grams out and
+"Move to…" sit on the finished card. Charts of programs (warm-up,
+descale) wait for [#12](https://github.com/thomasbach-dev/medewi/issues/12).
 
 ## UC9: Maintenance tracking
 

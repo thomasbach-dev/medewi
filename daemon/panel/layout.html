@@ -7,6 +7,11 @@
 <link rel="stylesheet" href="/panel/static/panel.css">
 <script src="/panel/static/htmx.min.js"></script>
 <script src="/panel/static/panel.js"></script>
+{{- if eq . "barista"}}
+<link rel="stylesheet" href="/panel/static/uplot.min.css">
+<script src="/panel/static/uplot.min.js"></script>
+<script src="/panel/static/chart.js"></script>
+{{- end}}
 </head>
 <body class="{{.}}">{{end}}
 

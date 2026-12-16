@@ -14,6 +14,7 @@ import (
 
 func (a *api) panelShotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /panel/shots", a.panelShots)
+	mux.HandleFunc("GET /panel/shots/older", a.panelOlder) // the literal wins over {id}
 	mux.HandleFunc("GET /panel/shots/{id}", a.panelShotPage)
 	mux.HandleFunc("POST /panel/shots/{id}", a.panelShotSave)
 	mux.HandleFunc("POST /panel/shots/{id}/move", a.panelShotMove)
@@ -31,6 +32,13 @@ type shotCard struct {
 	CanAdjust bool
 	Targets   []moveTarget // the open recipes the shot can be moved to
 	Said, Msg string
+	Chart     chartData
+	// CoffeeID is the coffee of the shot's recipe, 0 when not linked;
+	// PreviousID the shot before it of that coffee, 0 for none.
+	CoffeeID, PreviousID int64
+	// With is the shot picked to be drawn behind (?with=), 0 for the
+	// default. The card's forms send it back, so that their answer keeps it.
+	With int64
 }
 
 // moveTarget is an open recipe in a shot's "Move to…" list.
@@ -49,11 +57,58 @@ type shotLine struct {
 	Flush         bool // a flush cannot be opened
 }
 
-// shotsData is the barista's shots part: the last shot and today's others.
+// lineOf is the line of a closed brew, its time in loc.
+func lineOf(b store.Brew, loc *time.Location) shotLine {
+	return shotLine{
+		ID: b.ID, At: b.StartedAt.In(loc), Kind: b.Kind, Drink: b.DrinkName, Coffee: b.CoffeeName,
+		DurationS: b.DurationS, Flush: b.Kind == string(brew.Flush),
+	}
+}
+
+// runningCard is the card of the brew that is open.
+type runningCard struct {
+	Recipe *store.Recipe // what the shot would count for now; nil for none
+	Link   string        // "next" or "default"; "" without a recipe
+	Chart  chartData     // Open true
+}
+
+// shotsData is the barista's shots part: the running shot or the last
+// shot, and today's others.
 type shotsData struct {
 	BrewOpen bool
+	Running  *runningCard
 	Last     *shotCard
 	Earlier  []shotLine
+}
+
+// runningOf is the card of the open brew b: its recipe is the choice's
+// next while that holds, else the default.
+func (a *api) runningOf(ctx context.Context, b store.Brew, now time.Time) (*runningCard, error) {
+	st := a.d.Store()
+	c, err := st.Choice(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	rc := &runningCard{Chart: chartData{BrewID: b.ID, Open: true, Points: true}}
+	id := c.NextRecipeID
+	if id != nil {
+		rc.Link = "next"
+	} else if id = c.DefaultRecipeID; id != nil {
+		rc.Link = "default"
+	} else {
+		return rc, nil
+	}
+	r, err := st.Recipe(ctx, *id)
+	if err != nil {
+		return nil, err
+	}
+	rc.Recipe = &r
+	prev, err := st.PreviousShot(ctx, r.CoffeeID, b.StartedAt)
+	if err != nil {
+		return nil, err
+	}
+	rc.Chart.Behind = a.behindOf(prev)
+	return rc, nil
 }
 
 // shotView builds shot cards for one request.
@@ -77,7 +132,8 @@ func (a *api) newShotView(ctx context.Context) (*shotView, error) {
 	return v, nil
 }
 
-func (v *shotView) card(b store.Brew, said, msg string) (shotCard, error) {
+// card is brew b's card; with is the ?with= value, see behind.
+func (v *shotView) card(b store.Brew, said, msg, with string) (shotCard, error) {
 	j, err := v.brews.brew(b)
 	if err != nil {
 		return shotCard{}, err
@@ -85,6 +141,22 @@ func (v *shotView) card(b store.Brew, said, msg string) (shotCard, error) {
 	c := shotCard{
 		Brew: j, At: b.StartedAt.In(v.loc), Deviation: ranWith(j),
 		Targets: v.targets, Said: said, Msg: msg,
+	}
+	if c.Chart, err = v.chart(b, with); err != nil {
+		return shotCard{}, err
+	}
+	if id, ok := formID(with); ok && c.Chart.Behind != nil && c.Chart.Behind.ID == id {
+		c.With = id
+	}
+	if b.CoffeeID != nil {
+		c.CoffeeID = *b.CoffeeID
+		prev, err := v.a.d.Store().PreviousShot(v.ctx, c.CoffeeID, b.StartedAt)
+		if err != nil {
+			return shotCard{}, err
+		}
+		if prev != nil {
+			c.PreviousID = prev.ID
+		}
 	}
 	if j.Recipe != nil {
 		r, err := v.brews.recipe(j.Recipe.RecipeID)
@@ -108,8 +180,13 @@ func (a *api) shotsPart(ctx context.Context) (shotsData, error) {
 		return out, err
 	}
 	last := lastShot(recent)
-	if last != nil {
-		c, err := v.card(*last, "", "")
+	if out.BrewOpen && len(recent) > 0 && recent[0].EndedAt == nil {
+		if out.Running, err = a.runningOf(ctx, recent[0], now); err != nil {
+			return out, err
+		}
+	}
+	if last != nil && out.Running == nil {
+		c, err := v.card(*last, "", "", "")
 		if err != nil {
 			return out, err
 		}
@@ -121,13 +198,10 @@ func (a *api) shotsPart(ctx context.Context) (shotsData, error) {
 		return out, err
 	}
 	for _, b := range today {
-		if b.EndedAt == nil || (last != nil && b.ID == last.ID) {
-			continue // the running brew has its own line; the last shot its card
+		if b.EndedAt == nil || (out.Last != nil && b.ID == last.ID) {
+			continue // the running brew has its card; the last shot, when it has one, too
 		}
-		out.Earlier = append(out.Earlier, shotLine{
-			ID: b.ID, At: b.StartedAt.In(v.loc), Kind: b.Kind, Drink: b.DrinkName, Coffee: b.CoffeeName,
-			DurationS: b.DurationS, Flush: b.Kind == string(brew.Flush),
-		})
+		out.Earlier = append(out.Earlier, lineOf(b, v.loc))
 	}
 	return out, nil
 }
@@ -150,8 +224,8 @@ func shotID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, ok
 }
 
-// shotCardOf builds the card of brew id.
-func (a *api) shotCardOf(ctx context.Context, id int64, said, msg string) (shotCard, error) {
+// shotCardOf builds the card of brew id; with is the ?with= value.
+func (a *api) shotCardOf(ctx context.Context, id int64, said, msg, with string) (shotCard, error) {
 	b, err := a.d.Store().Brew(ctx, id)
 	if err != nil {
 		return shotCard{}, err
@@ -160,12 +234,13 @@ func (a *api) shotCardOf(ctx context.Context, id int64, said, msg string) (shotC
 	if err != nil {
 		return shotCard{}, err
 	}
-	return v.card(b, said, msg)
+	return v.card(b, said, msg, with)
 }
 
-// renderShot answers an action on a shot with its card.
+// renderShot answers an action on a shot with its card, the shot behind
+// it as the form's with names.
 func (a *api) renderShot(w http.ResponseWriter, r *http.Request, id int64, said, msg string) {
-	c, err := a.shotCardOf(r.Context(), id, said, msg)
+	c, err := a.shotCardOf(r.Context(), id, said, msg, r.FormValue("with"))
 	if err != nil {
 		panelFail(w, err)
 		return
@@ -179,7 +254,7 @@ func (a *api) panelShotPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	c, err := a.shotCardOf(r.Context(), id, "", "")
+	c, err := a.shotCardOf(r.Context(), id, "", "", r.URL.Query().Get("with"))
 	if err != nil {
 		panelFail(w, err)
 		return

@@ -133,8 +133,9 @@ func TestPanelShots(t *testing.T) {
 	if a, b := strings.Index(body, "07:20"), strings.Index(body, "06:30"); a > b {
 		t.Errorf("earlier today is not newest first: %d, %d", a, b)
 	}
-	if n := countHTML(body, `href="/panel/shots/`); n != 1 {
-		t.Errorf("%d links to shots, want 1 (flushes cannot be opened, the last shot is the card)", n)
+	// The card's "previous shot of this coffee" is the second link, "older" the third.
+	if n := countHTML(body, `href="/panel/shots/`); n != 3 {
+		t.Errorf("%d links to shots, want 3 (flushes cannot be opened, the last shot is the card)", n)
 	}
 	wantHTML(t, e.get("/", "barista"), `<section id="shots"`, "Adjust the recipe")
 
@@ -157,16 +158,47 @@ func TestPanelShots(t *testing.T) {
 func TestPanelShotsOpenBrew(t *testing.T) {
 	t.Parallel()
 	e := newPanelEnv(t)
-	cappuccino, _ := e.twoRecipes()
-	_ = cappuccino
+	_, espresso := e.twoRecipes()
 	last := e.linked(dec(9, 7, 14), store.Reported{})
-	if _, err := e.st.BeginBrew(t.Context(), dec(9, 7, 50), store.Reported{}); err != nil {
+	open, err := e.st.BeginBrew(t.Context(), dec(9, 7, 50), store.Reported{})
+	if err != nil {
 		t.Fatal(err)
 	}
 	e.d.update(func(s *Status) { s.BrewOpen = true })
+	running := `data-chart data-brew="` + id(open) + `" data-open="true"`
+	gone := []string{"grams out", "Adjust the recipe", "Move to…", "A shot is running.", "07:50"}
+
+	// The default recipe, a closed linked shot before: it is drawn behind,
+	// and it is a line of "Earlier today", not the card.
 	body := e.get("/panel/shots", "barista")
-	wantHTML(t, body, "A shot is running.", `id="shot-`+id(last)+`"`)
-	lacksHTML(t, body, "07:50")
+	wantHTML(t, body, "Shot running", running, `data-behind="`+id(last)+`"`, "data-chart-clock",
+		"Cappuccino", "medium roast A", "default", "target", `href="/panel/shots/`+id(last)+`"`, "Earlier today")
+	lacksHTML(t, body, append(gone, `id="shot-`)...)
+
+	// A next recipe of another coffee: it is named, nothing is behind.
+	if err := e.st.SetNext(t.Context(), &espresso, e.now); err != nil {
+		t.Fatal(err)
+	}
+	body = e.get("/panel/shots", "barista")
+	wantHTML(t, body, "Shot running", running, "Espresso", "dark roast B", "next", "target")
+	lacksHTML(t, body, append(gone, "data-behind")...)
+
+	// No default and no next: not linked.
+	if err := e.st.SetNext(t.Context(), nil, e.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetDefault(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	body = e.get("/panel/shots", "barista")
+	wantHTML(t, body, "Shot running", running, "not linked", "data-chart-clock")
+	lacksHTML(t, body, append(gone, "data-behind", "target")...)
+
+	// The status says no brew is open: the last shot's card as before.
+	e.d.update(func(s *Status) { s.BrewOpen = false })
+	body = e.get("/panel/shots", "barista")
+	wantHTML(t, body, `id="shot-`+id(last)+`"`)
+	lacksHTML(t, body, "Shot running", "data-chart-clock")
 }
 
 func TestPanelShotUnlinked(t *testing.T) {

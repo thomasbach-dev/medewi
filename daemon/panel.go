@@ -44,6 +44,10 @@ var panelStatic = map[string]string{
 	"htmx.min.js": "text/javascript; charset=utf-8",
 	"panel.js":    "text/javascript; charset=utf-8",
 	"panel.css":   "text/css; charset=utf-8",
+	"chart.js":    "text/javascript; charset=utf-8",
+
+	"uplot.min.js":  "text/javascript; charset=utf-8",
+	"uplot.min.css": "text/css; charset=utf-8",
 }
 
 func (a *api) panelRoutes(mux *http.ServeMux) {
@@ -55,7 +59,9 @@ func (a *api) panelRoutes(mux *http.ServeMux) {
 	a.panelRegularRoutes(mux)
 	a.panelRecipeRoutes(mux)
 	a.panelShotRoutes(mux)
+	a.panelChartRoutes(mux)
 	a.panelAdjustRoutes(mux)
+	a.panelCoffeeRoutes(mux)
 }
 
 // panelView is the view the request's cookie asks for; the regular's

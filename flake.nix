@@ -30,18 +30,48 @@
       # htmx 4.0.2 (https://htmx.org, licence 0BSD): the one script the
       # panel does not write itself. nixpkgs has no package of it, so it is
       # fetched and pinned here. medewid embeds it; it is not in the
-      # repository. htmxPath is where the embed directive expects it.
+      # repository. fetchedStatic below says where the embed directives expect it.
       htmx = pkgs.fetchurl {
         url = "https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js";
         hash = "sha256-/SW6P+XkR2h1byOGKm2qT5KBkhmaEh6CXogucZvIqr0=";
       };
-      htmxPath = "daemon/panel/static/htmx.min.js";
 
-      # What every build and check compiles: the tracked files plus htmx.
+      # uPlot 1.6.32 (https://github.com/leeoniya/uPlot, licence MIT): the
+      # chart library of the panel's shot view, pinned like htmx. Its script
+      # and style sheet are embedded, not in the repository.
+      uplotJs = pkgs.fetchurl {
+        url = "https://raw.githubusercontent.com/leeoniya/uPlot/1.6.32/dist/uPlot.iife.min.js";
+        hash = "sha256-GcjUxq2Ikpp59K5J1vcWFWbf0Lo9FcxJXpdPeH63jx8=";
+      };
+      uplotCss = pkgs.fetchurl {
+        url = "https://raw.githubusercontent.com/leeoniya/uPlot/1.6.32/dist/uPlot.min.css";
+        hash = "sha256-32MMao1vjur/JktQ9zzlsRT2Rv/ZoLt08EmwoAE1+gQ=";
+      };
+
+      # The fetched files and where the embed directives expect them.
+      fetchedStatic = [
+        {
+          src = htmx;
+          path = "daemon/panel/static/htmx.min.js";
+        }
+        {
+          src = uplotJs;
+          path = "daemon/panel/static/uplot.min.js";
+        }
+        {
+          src = uplotCss;
+          path = "daemon/panel/static/uplot.min.css";
+        }
+      ];
+
+      # What every build and check compiles: the tracked files plus the
+      # fetched ones.
       goSrc = pkgs.runCommand "medewi-src" { } ''
         cp -r ${goFiles} $out
         chmod -R u+w $out
-        install -m 644 ${htmx} $out/${htmxPath}
+        ${lib.concatMapStrings (f: ''
+          install -m 644 ${f.src} $out/${f.path}
+        '') fetchedStatic}
       '';
 
       build =
@@ -245,16 +275,19 @@
             picocom
             lrzsz
           ];
-          # htmx is not in the repository (see htmx above): put the pinned
-          # file where medewid embeds it. A copy, because go:embed refuses a
-          # symbolic link; nothing happens outside a checkout of medewi.
+          # htmx and uPlot are not in the repository (see above): put the
+          # pinned files where medewid embeds them. Copies, because go:embed
+          # refuses a symbolic link; nothing happens outside a checkout of
+          # medewi.
           shellHook = ''
             export MEDEWI_REPO=$PWD
             repo=$(${pkgs.git}/bin/git rev-parse --show-toplevel 2>/dev/null) || repo=""
-            if [ -d "$repo/daemon/panel/static" ] &&
-              ! ${pkgs.diffutils}/bin/cmp -s ${htmx} "$repo/${htmxPath}"; then
-              ${pkgs.coreutils}/bin/install -m 644 ${htmx} "$repo/${htmxPath}"
-            fi
+            ${lib.concatMapStrings (f: ''
+              if [ -d "$repo/daemon/panel/static" ] &&
+                ! ${pkgs.diffutils}/bin/cmp -s ${f.src} "$repo/${f.path}"; then
+                ${pkgs.coreutils}/bin/install -m 644 ${f.src} "$repo/${f.path}"
+              fi
+            '') fetchedStatic}
           '';
         };
     };

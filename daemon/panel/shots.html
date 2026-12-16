@@ -1,24 +1,38 @@
 {{define "shots"}}<section id="shots" hx-get="/panel/shots" hx-trigger="every 2s [panelIdle(this)]" hx-swap="outerHTML">
+  {{- if .Running}}
+  <h2 class="running">Shot running</h2>
+  <div class="card shot">
+    <span class="clockbig" data-chart-clock></span>
+    {{- with .Running.Recipe}}
+    <div class="name">{{.DrinkName}}<span class="coffee">{{.CoffeeName}}</span></div>
+    <div class="meta">{{$.Running.Link}} · target {{num .Current.TargetOutG}} g out</div>
+    {{- else}}
+    <div class="name">Shot<span class="coffee">not linked</span></div>
+    {{- end}}
+    {{- template "chart" .Running.Chart}}
+  </div>
+  {{- else}}
   <h2>Last shot</h2>
-  {{- if .BrewOpen}}
-  <p class="said">A shot is running.</p>
-  {{- end}}
   {{- if .Last}}{{template "shot" .Last}}{{else}}
   <p class="meta">No shot yet.</p>
+  {{- end}}
   {{- end}}
   {{- if .Earlier}}
   <h2>Earlier today</h2>
   <ul class="list">
     {{- range .Earlier}}
-    <li>
-      {{- if .Flush}}{{clock .At}} · flush · {{f1 .DurationS}} s
-      {{- else}}<a href="/panel/shots/{{.ID}}">{{clock .At}} ·
-        {{- if .Drink}} {{.Drink}}, {{.Coffee}}{{else}} not linked{{end}} · {{f1 .DurationS}} s</a>
-      {{- end}}</li>
+    {{template "shotline" .}}
     {{- end}}
   </ul>
   {{- end}}
+  <p><a href="/panel/shots/older">older</a></p>
 </section>{{end}}
+
+{{define "shotline"}}<li>
+      {{- if .Flush}}{{clock .At}} · flush · {{f1 .DurationS}} s
+      {{- else}}<a href="/panel/shots/{{.ID}}">{{clock .At}} ·
+        {{- if .Drink}} {{.Drink}}, {{.Coffee}}{{else}} not linked{{end}} · {{f1 .DurationS}} s</a>
+      {{- end}}</li>{{end}}
 
 {{define "shot"}}<div class="card shot" id="shot-{{.ID}}">
   {{- with .Recipe}}
@@ -28,6 +42,10 @@
   {{- end}}
   <div class="meta">{{clock .At}}{{if .Link}} · {{.Link}}{{end}}{{if ne .Kind "shot"}} · {{.Kind}}{{end}} · {{f1 .DurationS}} s
     {{- with .VolumeML}} · {{num .}} ml{{end}} · peak {{f1 .PeakBar}} bar</div>
+  {{- template "chart" .Chart}}
+  {{- with .Chart.Behind}}
+  <p class="meta behind">behind: {{.At.Format "Mon 2 Jan 15:04"}} · {{f1 .DurationS}} s · <a href="/panel/shots/{{.ID}}">open</a> · <a href="/panel/coffees/{{$.CoffeeID}}/shots?pick={{$.ID}}">other…</a></p>
+  {{- end}}
   {{- if or .Deviation .Suggestion}}
   <div class="warn">
     {{- if .Deviation}}<div>{{.Deviation}}</div>{{end}}
@@ -35,17 +53,17 @@
     <div>Fits: <b>{{.DrinkName}}, {{.CoffeeName}}</b></div>
     <div class="row">
       <form hx-post="/panel/shots/{{$.ID}}/move" hx-target="#shot-{{$.ID}}" hx-swap="outerHTML">
-        <input type="hidden" name="suggested" value="1">
+        <input type="hidden" name="suggested" value="1">{{template "with" $}}
         <button class="act">Move it there</button>
       </form>
-      <form hx-post="/panel/shots/{{$.ID}}/leave" hx-target="#shot-{{$.ID}}" hx-swap="outerHTML">
+      <form hx-post="/panel/shots/{{$.ID}}/leave" hx-target="#shot-{{$.ID}}" hx-swap="outerHTML">{{template "with" $}}
         <button>Leave it</button>
       </form>
     </div>
     {{- end}}
   </div>
   {{- end}}
-  <form hx-post="/panel/shots/{{.ID}}" hx-target="#shot-{{.ID}}" hx-swap="outerHTML">
+  <form hx-post="/panel/shots/{{.ID}}" hx-target="#shot-{{.ID}}" hx-swap="outerHTML">{{template "with" .}}
     <label class="line"><span>grams out</span>
       <span><input class="num" name="grams_out_g" value="{{with .GramsOutG}}{{num .}}{{end}}" inputmode="decimal" autocomplete="off"> g</span></label>
     <div class="line"><span>grams in</span>
@@ -72,7 +90,7 @@
   <div class="row">
     <details>
       <summary>Move to…</summary>
-      <form class="row" hx-post="/panel/shots/{{.ID}}/move" hx-target="#shot-{{.ID}}" hx-swap="outerHTML">
+      <form class="row" hx-post="/panel/shots/{{.ID}}/move" hx-target="#shot-{{.ID}}" hx-swap="outerHTML">{{template "with" .}}
         {{- range .Targets}}
         <button name="recipe_id" value="{{.ID}}">{{.Drink}}, {{.Coffee}}</button>
         {{- end}}
@@ -83,7 +101,20 @@
     <a class="button act" href="/panel/recipes/{{.Recipe.RecipeID}}/adjust?shot={{.ID}}">Adjust the recipe</a>
     {{- end}}
   </div>
+  {{- if .CoffeeID}}
+  <p class="meta">{{if .PreviousID}}<a href="/panel/shots/{{.PreviousID}}">previous shot of this coffee</a> · {{end}}<a href="/panel/coffees/{{.CoffeeID}}/shots">shots of this coffee</a></p>
+  {{- end}}
 </div>{{end}}
+
+{{define "with"}}{{if .With}}<input type="hidden" name="with" value="{{.With}}">{{end}}{{end}}
+
+{{define "chart"}}
+  {{- if .Points}}
+  <div class="chart" data-chart data-brew="{{.BrewID}}" data-open="{{.Open}}"{{with .Behind}} data-behind="{{.ID}}"{{end}}></div>
+  {{- else}}
+  <p class="meta">No curve stored.</p>
+  {{- end}}
+{{- end}}
 
 {{define "shotpage"}}{{template "head" "barista"}}
 {{template "top" .Top}}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -523,5 +524,143 @@ func TestBrewNotFound(t *testing.T) {
 	s, _ := openTemp(t)
 	if _, err := s.Brew(context.Background(), 99); !errors.Is(err, ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestHasPoints(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	start := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	id, err := s.BeginBrew(ctx, start, Reported{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has, err := s.HasPoints(ctx, id); err != nil || has {
+		t.Errorf("no points yet: %v, %v", has, err)
+	}
+	if err := s.AddPoints(ctx, id, start, []brew.Sample{{At: start, Pressure: f(1)}}); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := s.HasPoints(ctx, id); err != nil || !has {
+		t.Errorf("one point: %v, %v", has, err)
+	}
+	if has, err := s.HasPoints(ctx, 99); err != nil || has {
+		t.Errorf("unknown brew: %v, %v", has, err)
+	}
+}
+
+func TestPointsFrom(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	start := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	id, err := s.BeginBrew(ctx, start, Reported{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second and third point share one millisecond.
+	at := []time.Duration{0, 250, 250, 500, 750}
+	var pts []brew.Sample
+	for i, ms := range at {
+		pts = append(pts, brew.Sample{At: start.Add(ms * time.Millisecond), Pressure: f(float64(i))})
+	}
+	if err := s.AddPoints(ctx, id, start, pts); err != nil {
+		t.Fatal(err)
+	}
+	tms := func(from int) []int64 {
+		t.Helper()
+		got, err := s.PointsFrom(ctx, id, from)
+		if err != nil {
+			t.Fatalf("PointsFrom(%d): %v", from, err)
+		}
+		out := []int64{}
+		for _, p := range got {
+			out = append(out, p.TMs)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		from int
+		want []int64
+	}{
+		{0, []int64{0, 250, 250, 500, 750}},
+		{1, []int64{250, 250, 500, 750}},
+		{2, []int64{250, 500, 750}},
+		{3, []int64{500, 750}},
+		{5, []int64{}},
+		{9, []int64{}},
+	} {
+		if got := tms(c.from); !slices.Equal(got, c.want) {
+			t.Errorf("from %d: t_ms = %v, want %v", c.from, got, c.want)
+		}
+	}
+	// Stored order within the shared millisecond.
+	got, err := s.PointsFrom(ctx, id, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Pressure == nil || *got[0].Pressure != 1 || got[1].Pressure == nil || *got[1].Pressure != 2 {
+		t.Errorf("shared t_ms out of stored order: %v %v", got[0].Pressure, got[1].Pressure)
+	}
+	if _, err := s.PointsFrom(ctx, 42, 0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown brew: %v, want ErrNotFound", err)
+	}
+}
+
+func TestBrewCoffeeID(t *testing.T) {
+	ctx := context.Background()
+	s, b1, _, r1, _ := linkSetup(t)
+	batch, err := s.Batch(ctx, b1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDefault(ctx, &r1); err != nil {
+		t.Fatal(err)
+	}
+	linked := shotAt(t, s, at10(5, 0))
+	link(t, s, linked, "default")
+	if b := getBrew(t, s, linked); b.CoffeeID == nil || *b.CoffeeID != batch.CoffeeID {
+		t.Errorf("linked CoffeeID = %v, want %d", b.CoffeeID, batch.CoffeeID)
+	}
+	open, err := s.BeginBrew(ctx, at10(6, 0), Reported{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := getBrew(t, s, open); b.CoffeeID != nil {
+		t.Errorf("unlinked CoffeeID = %v, want nil", b.CoffeeID)
+	}
+}
+
+// BrewsPage skips an open brew, goes newest first and honours the offset.
+func TestBrewsPage(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	base := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
+	var ids []int64
+	for i := range 3 {
+		ids = append(ids, closedBrew(t, s, base.Add(time.Duration(i)*time.Hour), brew.Shot))
+	}
+	if _, err := s.BeginBrew(ctx, base.Add(5*time.Hour), Reported{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		offset, limit int
+		want          []int64
+	}{
+		{0, 10, []int64{ids[2], ids[1], ids[0]}},
+		{0, 2, []int64{ids[2], ids[1]}},
+		{2, 2, []int64{ids[0]}},
+		{3, 2, nil},
+	} {
+		got, err := s.BrewsPage(ctx, c.offset, c.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var have []int64
+		for _, b := range got {
+			have = append(have, b.ID)
+		}
+		if !slices.Equal(have, c.want) {
+			t.Errorf("offset %d limit %d: %v, want %v", c.offset, c.limit, have, c.want)
+		}
 	}
 }

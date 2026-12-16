@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -129,6 +130,7 @@ func TestPanelStatic(t *testing.T) {
 	h := NewHandler(New(daemonConfig("127.0.0.1:1", openStore(t))), nil)
 	for file, ct := range map[string]string{
 		"htmx.min.js": "text/javascript", "panel.js": "text/javascript", "panel.css": "text/css",
+		"uplot.min.js": "text/javascript", "uplot.min.css": "text/css", "chart.js": "text/javascript",
 	} {
 		rec := panelGet(t, h, "/panel/static/"+file, "")
 		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), ct) || rec.Body.Len() == 0 {
@@ -141,6 +143,9 @@ func TestPanelStatic(t *testing.T) {
 		if file == "htmx.min.js" && !strings.Contains(rec.Body.String(), `version="4.`) {
 			t.Error("htmx.min.js is not htmx 4")
 		}
+		if file == "uplot.min.js" && !strings.Contains(rec.Body.String(), "uPlot") {
+			t.Error("uplot.min.js is not uPlot")
+		}
 	}
 	for _, file := range []string{"nope", "layout.html", "..%2Flayout.html"} {
 		if rec := panelGet(t, h, "/panel/static/"+file, ""); rec.Code != 404 {
@@ -149,14 +154,17 @@ func TestPanelStatic(t *testing.T) {
 	}
 }
 
+// fetchedStatic are the pinned files the flake fetches; they are not ours.
+var fetchedStatic = map[string]bool{"htmx.min.js": true, "uplot.min.js": true, "uplot.min.css": true}
+
 // The panel loads nothing from another host: what medewid writes itself
-// names no outside address. (htmx.min.js is not ours and holds namespace
-// URLs.)
+// names no outside address. (htmx.min.js, uplot.min.js and uplot.min.css
+// are not ours and hold namespace or licence URLs.)
 func TestPanelNoOutsideResource(t *testing.T) {
 	t.Parallel()
 	n := 0
 	err := fs.WalkDir(panelFS, "panel", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasSuffix(path, "htmx.min.js") {
+		if err != nil || d.IsDir() || fetchedStatic[filepath.Base(path)] {
 			return err
 		}
 		b, err := fs.ReadFile(panelFS, path)
@@ -184,7 +192,20 @@ func TestPanelScriptJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantHTML(t, string(b), "function panelIdle(", `"htmx:before:swap"`, `"htmx:before:request"`,
-		`"htmx:error"`, `"htmx:response:error"`, "noSwap", ".htmx-request", "details[open]", ".dirty")
+		`"htmx:error"`, `"htmx:response:error"`, "noSwap", ".htmx-request", "details[open]", ".dirty", ".chart-busy")
+}
+
+// chart.js has no tests of its own (spec "Tests"); this pins its jobs:
+// the stored selection, the elements it reads, the class that holds the
+// poll, the swap it follows, the route and the nine columns it draws by.
+func TestChartScriptJobs(t *testing.T) {
+	t.Parallel()
+	b, err := panelFS.ReadFile("panel/static/chart.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHTML(t, string(b), "medewi.chart", "data-chart", "chart-busy", "htmx:after:swap", "/points?from=",
+		`"t_ms"`, `"temp"`, `"setpoint"`, `"pressure"`, `"flow"`, `"heat"`, `"pressure_setpoint"`, `"volume"`, `"ticks"`)
 }
 
 // A page on another origin must not be able to act through the panel's

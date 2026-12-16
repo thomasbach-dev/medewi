@@ -28,9 +28,12 @@ held, nothing is written to it) and a profile on each recipe version;
 shots are linked to recipes (the default or the next one;
 `medewictl brews`; a shot's curve: `medewictl brew points`); `medewictl export` writes recipes, versions, shots
 and profiles as one JSON document; the panel (`daemon/panel*.go`,
-`daemon/panel/`: Go templates and htmx) has a regular's view (pick a
+`daemon/panel/`: Go templates, htmx and uPlot) has a regular's view (pick a
 drink, see the steps) and a barista's view (last shot, recipes, an
-"adjust" form, the machine controls); it sets no temperature and sends
+"adjust" form, the machine controls); the barista's view draws a shot's
+curves (`chart.js`: live while the pump runs, on each finished shot, with
+the previous shot of the coffee pale behind) and lists the shots of one
+coffee; it sets no temperature and sends
 the machine nothing new; `medewictl maintenance` is a hand-kept log of
 backflushes, descales and part changes (schema 6). Recipe execution is
 still to come.
@@ -72,17 +75,18 @@ nix flake check -L     # builds + lint, fmt, vet, test -race, tidy, VM test, mod
 nix build .#checks.x86_64-linux.test -L   # one check
 ```
 
-The panel's one outside script, `daemon/panel/static/htmx.min.js`, is not
-in the repository: the flake fetches and pins it (`htmx` in `flake.nix`),
-adds it to the source of every build and check, and the dev shell copies
-it into the working tree when it starts. A `go build` or `go test` of
-`./daemon/` outside `nix develop` in a fresh checkout fails on the missing
-file; enter the dev shell once.
+The panel's three outside files are not in the repository:
+`daemon/panel/static/htmx.min.js`, `uplot.min.js` and `uplot.min.css`.
+The flake fetches and pins them (`htmx`, `uplotJs`, `uplotCss` in
+`flake.nix`, listed in `fetchedStatic`), adds them to the source of every
+build and check, and the dev shell copies them into the working tree when
+it starts. A `go build` or `go test` of `./daemon/` outside `nix develop`
+in a fresh checkout fails on the missing files; enter the dev shell once.
 
 The flake only sees files git tracks: `git add` new files first, or the
 check runs without them. The checks' source is only Go files, `go.mod`,
 `go.sum`, `.golangci.yml`, `testdata/`, embedded assets
-(`daemon/panel/`, plus the fetched htmx) and the Grafana dashboard
+(`daemon/panel/`, plus the fetched htmx and uPlot) and the Grafana dashboard
 (`nix/grafana/medewi.json`, read by a test), so docs-only commits hit the
 cache. Tests needing `MEDEWI_XML_PATH` skip inside the sandbox; run them
 with `nix develop --command go test …` when you touch them. After
