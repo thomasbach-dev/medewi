@@ -316,6 +316,7 @@ function chartTick(c) {
     c.pending = false;
     if (c.dead) return;
     c.loaded = true;
+    if (!p.open) c.ended = true;
     chartAppend(c.cur, p);
     chartShow(c);
     chartClock(c);
@@ -376,7 +377,8 @@ function chartScan() {
     if (c && !c.root.isConnected) {
       c.root.dataset.open = el.dataset.open;
       el.replaceWith(c.root);
-      if (!c.loaded) chartTick(c);
+      // Not loaded yet, or given up before the end: load the rest.
+      if (!c.loaded || (!c.ended && !c.live)) chartTick(c);
       chartBehind(c);
       return;
     }
