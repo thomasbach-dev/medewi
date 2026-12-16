@@ -77,10 +77,16 @@ func applyFail(w io.Writer, code int, format string, a ...any) int {
 func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done bool) {
 	fs := pflag.NewFlagSet("apply", pflag.ContinueOnError)
 	fs.SetOutput(e.stderr)
+	fs.Usage = func() {
+		spec, _ := lookupCmd("settings", "apply")
+		writeCmdHead(e.stderr, spec)
+		fs.PrintDefaults()
+		writeCmdTail(e.stderr, spec)
+	}
 	cfg.register(fs)
 	var sets []string
 	var jsonFile, confirmID, retryID, rollbackID, format string
-	fs.StringArrayVar(&sets, "set", nil, "change the setting PATH to VALUE ('PATH=VALUE', split at the first =); repeatable; PATH as levabak show prints it (see medewictl --help)")
+	fs.StringArrayVar(&sets, "set", nil, "change the setting PATH to VALUE ('PATH=VALUE', split at the first =); repeatable; PATH as levabak show prints it (see medewictl settings apply --help)")
 	fs.StringVar(&jsonFile, "json", "", "INPUT: send FILE (- for stdin) as the plan: one flat JSON object of strings, {\"PATH\": \"VALUE\"}; a key given twice: the last one wins; medewictl settings writes one with every setting")
 	fs.StringVar(&format, "format", "text", "OUTPUT: text, or json, the plan (with --dry-run) or the status as one JSON document; not the --json input")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "make the plan, show it, save the backup, and stop")
@@ -278,7 +284,7 @@ func (c *applyClient) plan(o applyOpts) int {
 	if resp.StatusCode != http.StatusOK {
 		code := c.fail("plan refused (%s): %s", resp.Status, apiError(body))
 		if resp.StatusCode == http.StatusBadRequest {
-			c.fail(`paths are those of "levabak show"; see medewictl --help`)
+			c.fail(`paths are those of "levabak show"; see medewictl settings apply --help`)
 		}
 		return code
 	}

@@ -27,12 +27,14 @@ type cmdSpec struct {
 	Summary  string   // one line
 	Touches  string   // see the touch constants
 	Examples []string // 1-3 full command lines
+	Notes    []string // rules for the command page, between the usage line and the options
 }
 
 // groupSpec is one group of commands, as the bare page lists it.
 type groupSpec struct {
 	Name, Section, Hint string
 	Workflow            []string // numbered lines for the group page, may be empty
+	Output              []string // what --format json emits, for the group page; may be empty
 	Cmds                []cmdSpec
 }
 
@@ -47,7 +49,8 @@ const (
 var groups = []groupSpec{
 	{
 		Name: "status", Section: secOverview,
-		Hint: "the first glance: connection, machine, default recipe, counters",
+		Output: []string{"--format json: today's fields, plus counts and attention."},
+		Hint:   "the first glance: connection, machine, default recipe, counters",
 		Cmds: []cmdSpec{{
 			Usage: "status [--format json]", Summary: "the first glance: medewid, machine, default recipe, counters, open problems",
 			Touches: touchNothing, Examples: []string{"medewictl status", "medewictl status --format json"},
@@ -80,7 +83,8 @@ var groups = []groupSpec{
 	},
 	{
 		Name: "roaster", Section: secInventory,
-		Hint: "who roasts",
+		Output: jsonGeneral,
+		Hint:   "who roasts",
 		Cmds: []cmdSpec{
 			{
 				Name: "list", Usage: "roaster list", Summary: "the roasters", Touches: touchNothing,
@@ -98,7 +102,8 @@ var groups = []groupSpec{
 	},
 	{
 		Name: "coffee", Section: secInventory,
-		Hint: "what you bought",
+		Output: jsonGeneral,
+		Hint:   "what you bought",
 		Workflow: []string{
 			"1. coffee add / coffee list        the coffee exists",
 			"2. batch open COFFEE_ID            you opened a package (see 'medewictl batch --help')",
@@ -120,7 +125,8 @@ var groups = []groupSpec{
 	},
 	{
 		Name: "batch", Section: secInventory,
-		Hint: "a package you opened: portioning, doses left",
+		Output: append(append([]string{}, jsonGeneral...), "batch finish carries the daemon's \"warnings\" or \"cleared\"."),
+		Hint:   "a package you opened: portioning, doses left",
 		Workflow: []string{
 			"1. coffee add / coffee list        the coffee exists",
 			"2. batch open COFFEE_ID            you opened a package",
@@ -166,7 +172,8 @@ var groups = []groupSpec{
 	},
 	{
 		Name: "drink", Section: secBrewing,
-		Hint: "what you make (cappuccino, ...)",
+		Output: jsonGeneral,
+		Hint:   "what you make (cappuccino, ...)",
 		Cmds: []cmdSpec{
 			{
 				Name: "list", Usage: "drink list", Summary: "the drinks", Touches: touchNothing,
@@ -184,7 +191,8 @@ var groups = []groupSpec{
 	},
 	{
 		Name: "profile", Section: secBrewing,
-		Hint: "the pressure profiles you use",
+		Output: append(append([]string{}, jsonGeneral...), "profile list is the array of profiles."),
+		Hint:   "the pressure profiles you use",
 		Workflow: []string{
 			"The library holds what the machine held; nothing is written to the machine.",
 			"A profile is never changed or deleted: only its name, its \"made from\"",
@@ -215,7 +223,8 @@ var groups = []groupSpec{
 	},
 	{
 		Name: "recipe", Section: secBrewing,
-		Hint: "a drink from one batch: temperature, grind, output, profile",
+		Output: append(append([]string{}, jsonGeneral...), "recipe show is the recipe with a \"versions\" array; recipe add|set carry the daemon's", "\"warnings\" or \"cleared\". Not on recipe default|next."),
+		Hint:   "a drink from one batch: temperature, grind, output, profile",
 		Workflow: []string{
 			"A change (recipe set) adds a version; a shot keeps the version it ran with.",
 			"The default recipe is the one a new shot links to; the next recipe is",
@@ -255,7 +264,8 @@ var groups = []groupSpec{
 	},
 	{
 		Name: "brew", Section: secBrewing,
-		Hint: "the shots: list, show, curve, notes, weights, move to a recipe",
+		Output: append(append([]string{}, jsonGeneral...), "brew points is the array of points (with --every, of buckets). Not on brew note."),
+		Hint:   "the shots: list, show, curve, notes, weights, move to a recipe",
 		Workflow: []string{
 			"A shot links to a recipe once, when it ends: the default or the next one.",
 			"To link it afterwards, use brew move. Only shots that started at or after",
@@ -294,7 +304,8 @@ var groups = []groupSpec{
 	},
 	{
 		Name: "machine", Section: secMachine,
-		Hint: "status, power, release, read, mark",
+		Output: append(append([]string{}, jsonGeneral...), "machine read is {\"read\", \"changed\"}; machine show is {\"read\", \"stale\",", "\"stale_label\", \"last_refusal\"}; machine history is the array of reads.", "Not on machine power, mark, release, reclaim."),
+		Hint:   "status, power, release, read, mark",
 		Cmds: []cmdSpec{
 			{
 				Name: "status", Usage: "machine status [--format json]", Summary: "the machine now: power, temperature, firmware, display, release and apply state", Touches: touchNothing,
@@ -332,7 +343,8 @@ var groups = []groupSpec{
 	},
 	{
 		Name: "settings", Section: secMachine,
-		Hint: "show, back up and change the machine's settings",
+		Output: append(append([]string{}, jsonGeneral...), "settings apply --dry-run is the plan and settings apply --status the apply (null if none).", "In apply, --json FILE is the plan's input, --format json the output.", "Not on settings show, settings backup, apply --confirm|--retry|--rollback|--close."),
+		Hint:   "show, back up and change the machine's settings",
 		Workflow: []string{
 			"A confirm restarts the controller: the machine is away for about a minute and",
 			"comes back as after a power-on. It needs the person's own yes, every time.",
@@ -356,6 +368,38 @@ var groups = []groupSpec{
 			{
 				Name: "apply", Usage: "settings apply (--set 'PATH=VALUE' ... | --json FILE | --confirm ID | --retry ID | --rollback ID | --close | --status) [--dry-run] [--out DIR] [--yes]",
 				Summary: "change settings: a plan and its cost, a backup, then a confirm by the plan's id", Touches: touchRestore,
+				Notes: []string{
+					"PATH is a setting's path as levabak show prints it.",
+					"Some names appear in more than one menu; the unit tells them apart",
+					"(minutes, degrees).",
+					"VALUE is a number as levabak show prints it; the unit may be left out",
+					"(50 or 50min); - means \"not set\" where the setting has that.",
+					"Some words stand for their number (End: STOP; see levabak write --help);",
+					"a switch takes on and off (Profiles/Execute PI=off), not the MCu's /.",
+					"Times take minutes and seconds (03m:30s, 3:30, 00m:02.5s) or seconds (2.5s);",
+					"a pump power is a phase angle (88 or 88°), not a flow rate; a",
+					"Ramp & Soak target is PID, -, an output (40%) or a setpoint (105.0°).",
+					"medewictl settings show writes the menu's forms (00m:02.5s, SUSTAIN, on, -),",
+					"and the plan shows old and new values that way (SUSTAIN (1), on, -).",
+					"The warm-up flushes and the Ramp & Soak points stay as the menu keeps",
+					"them: active ones first, sorted by time; a plan that breaks that order",
+					"is refused (set Duration 0 to switch a flush off).",
+					"A value that would change the entry to one outside the range the menu",
+					"offers is refused, where the layout knows one (levabak layout, column",
+					"range); setting the value the machine already holds is no change. With",
+					"--allow-out-of-range the plan takes it, marks its line OUT OF RANGE and",
+					"warns: how the firmware treats it is not known. It lifts the range check",
+					"only, and only for the plan it is given with; a retry or rollback sends",
+					"the stored image as it is.",
+					"--json FILE (- for stdin) is one JSON object of strings, {\"PATH\": \"VALUE\"};",
+					"a key given twice: the last wins; settings show writes one with every setting.",
+					"--confirm ID prints the plan first, then asks, or (--yes: the barista said",
+					"yes to it) goes on. --retry sends the new settings of an open apply again,",
+					"--rollback the old ones, --close closes it without a restore. --status shows",
+					"the current or last apply; with --out, it saves its pre-apply backup: the",
+					"settings from before the apply, not a new read of the machine. A plan saves",
+					"a backup first (--out, default $MEDEWICTL_BACKUP_DIR).",
+				},
 				Examples: []string{
 					"medewictl settings apply --dry-run --set 'PID 1/Eco=79'",
 					"medewictl settings apply --out ~/backups --set 'PID 1/Eco=79'",
@@ -366,7 +410,8 @@ var groups = []groupSpec{
 	},
 	{
 		Name: "maintenance", Section: secMachine,
-		Hint: "log of backflushes, descales, part changes",
+		Output: jsonGeneral,
+		Hint:   "log of backflushes, descales, part changes",
 		Workflow: []string{
 			"KIND is backflush-water, backflush-detergent, descale, group-gasket,",
 			"shower-screen or water-filter.",
@@ -396,6 +441,15 @@ var groups = []groupSpec{
 	},
 }
 
+// jsonGeneral is what every group page with --format json says first.
+var jsonGeneral = []string{
+	"--format json, after the action, on every command that prints a record or a list:",
+	"one JSON document on stdout, in two-space indent, with the daemon's own field",
+	"names; an object for one record, an array for a list ([] when empty); text stays",
+	"the default. A failed command prints no document, only its error on stderr.",
+	"Every record has an \"id\": ID=$(medewictl batch open 3 --format json | jq .id)",
+}
+
 // footer is the shared paragraph on the bare page.
 const footer = `Exit codes: 0 success, 1 failure (or: check found problems), 2 usage error.
 Options before the command: --url U, --cert F, --key F, --ca F, --insecure.
@@ -405,6 +459,9 @@ key and ca fall back to client.crt, client.key and ca.crt in
 $XDG_CONFIG_HOME/medewi (~/.config/medewi).
 --insecure talks plain HTTP to a medewid started with --insecure-http
 (e.g. --url http://127.0.0.1:8080); it never skips certificate checks.
+
+--format json (after the action) gives one JSON document on most commands; the
+group pages say which and in what shape.
 
 Run 'medewictl GROUP --help' for a group's commands.`
 
@@ -444,6 +501,12 @@ func writeGroup(w io.Writer, name string) bool {
 			_, _ = fmt.Fprintf(w, "  %s\n", c.Usage)
 			_, _ = fmt.Fprintf(w, "      %s\n", c.Summary)
 		}
+		if len(g.Output) > 0 {
+			_, _ = fmt.Fprintln(w, "\nOutput")
+			for _, l := range g.Output {
+				_, _ = fmt.Fprintf(w, "  %s\n", l)
+			}
+		}
 		_, _ = fmt.Fprintln(w, "\nExamples")
 		for _, c := range g.Cmds {
 			for _, ex := range c.Examples {
@@ -475,6 +538,9 @@ func lookupCmd(group, name string) (cmdSpec, bool) {
 // usage line.
 func writeCmdHead(w io.Writer, c cmdSpec) {
 	_, _ = fmt.Fprintf(w, "%s\n\nusage: medewictl %s\n", c.Summary, c.Usage)
+	if len(c.Notes) > 0 {
+		_, _ = fmt.Fprintf(w, "\n%s\n", strings.Join(c.Notes, "\n"))
+	}
 }
 
 // writeCmdTail prints a command page below its option list: touches and

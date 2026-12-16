@@ -1055,7 +1055,7 @@ func TestApplyHelpTellsPaths(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"apply", []string{"apply", "--help"}, []string{"--rollback", "--set", "levabak show"}},
+		{"apply", []string{"apply", "--help"}, []string{"levabak show", "the unit tells them apart", "OUT OF RANGE", "--rollback", "--set"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, srv := newFake(t)
@@ -1074,7 +1074,7 @@ func TestApplyHelpTellsPaths(t *testing.T) {
 // A refused plan for an unknown path points to where paths come from; other
 // refusals do not.
 func TestApplyPlanRefusedHint(t *testing.T) {
-	const hint = "paths are those of \"levabak show\"; see medewictl --help\n"
+	const hint = "paths are those of \"levabak show\"; see medewictl settings apply --help\n"
 	f, srv := newFake(t)
 	f.planCode = http.StatusBadRequest
 	code, _, stderr := execApply(t, srv, newTTY("apply\n"), "apply", "--set", "Alpha/Gain=3")

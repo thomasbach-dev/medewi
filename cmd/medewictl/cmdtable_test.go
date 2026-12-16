@@ -80,3 +80,50 @@ func TestBatchPageWritesDownTheOrder(t *testing.T) {
 	writeGroup(&b, "batch")
 	inOrder(t, b.String(), "1. coffee add", "2. batch open", "3. recipe add --batch", "4. batch portion")
 }
+
+// The value rules of an apply are on its page, in the old help's words.
+func TestSettingsApplyPageHasValueRules(t *testing.T) {
+	spec, ok := lookupCmd("settings", "apply")
+	if !ok {
+		t.Fatal("no settings apply entry")
+	}
+	var b bytes.Buffer
+	writeCmdHead(&b, spec)
+	page := strings.ReplaceAll(b.String(), "\n", " ")
+	for _, want := range []string{
+		"the unit tells them apart",
+		"End: STOP", "a switch takes on and off",
+		"03m:30s", "or seconds (2.5s)", "a pump power is a phase angle (88 or 88°), not a flow rate",
+		"Ramp & Soak target is PID, -, an output (40%) or a setpoint (105.0°)",
+		"SUSTAIN (1), on, -",
+		"active ones first, sorted by time", "set Duration 0 to switch a flush off",
+		"outside the range the menu", "OUT OF RANGE", "It lifts the range check",
+		"a retry or rollback sends the stored image as it is",
+		"a key given twice: the last wins",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("settings apply page lacks %q", want)
+		}
+	}
+}
+
+func TestFormatJSONDocumented(t *testing.T) {
+	for g, want := range map[string]string{
+		"batch":    "jq .id",
+		"recipe":   `"versions" array`,
+		"machine":  `"stale_label"`,
+		"brew":     "array of points",
+		"settings": "--dry-run is the plan",
+	} {
+		var b bytes.Buffer
+		writeGroup(&b, g)
+		if p := b.String(); !strings.Contains(p, "--format json") || !strings.Contains(p, want) {
+			t.Errorf("%s page lacks --format json or %q", g, want)
+		}
+	}
+	var b bytes.Buffer
+	writeBare(&b)
+	if !strings.Contains(b.String(), "--format json") {
+		t.Error("bare page does not point at --format json")
+	}
+}
