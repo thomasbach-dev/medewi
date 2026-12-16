@@ -462,18 +462,21 @@ func TestNoteFailure(t *testing.T) {
 }
 
 func TestNoteUsage(t *testing.T) {
-	for _, args := range [][]string{
-		{"note"},
-		{"note", "12"},
-		{"note", "abc", "x"},
-		{"note", "0", "x"},
-		{"note", "-3", "x"},
-		{"note", "--clear"},
-		{"note", "--clear", "12", "x"},
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"brew", "note"}, "brew note needs a brew ID and a text"},
+		{[]string{"brew", "note", "12"}, "brew note needs a brew ID and a text"},
+		{[]string{"brew", "note", "abc", "x"}, "brew note: bad brew ID \"abc\""},
+		{[]string{"brew", "note", "0", "x"}, "brew note: bad brew ID \"0\""},
+		{[]string{"brew", "note", "-3", "x"}, "unknown shorthand flag"},
+		{[]string{"brew", "note", "--clear"}, "brew note --clear needs exactly one brew ID"},
+		{[]string{"brew", "note", "--clear", "12", "x"}, "brew note --clear needs exactly one brew ID"},
 	} {
 		var out, errb bytes.Buffer
-		if code := run(args, &out, &errb); code != 2 || !strings.Contains(errb.String(), "medewictl: ") {
-			t.Errorf("%q: exit %d, stderr %q; want 2", args, code, errb.String())
+		if code := run(tc.args, &out, &errb); code != 2 || !strings.Contains(errb.String(), "medewictl: ") || !strings.Contains(errb.String(), tc.want) || strings.Contains(errb.String(), "moved to") {
+			t.Errorf("%q: exit %d, stderr %q; want 2 and %q", tc.args, code, errb.String(), tc.want)
 		}
 	}
 }

@@ -16,11 +16,13 @@ func TestMovedNames(t *testing.T) {
 		{"backup", "settings backup"},
 		{"apply", "settings apply"},
 	} {
-		var out, errb bytes.Buffer
-		code := run([]string{tc.old, "--whatever"}, &out, &errb)
-		want := "medewictl: " + tc.old + " moved to: " + tc.new + "\n"
-		if code != 2 || out.Len() != 0 || errb.String() != want {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 2 and %q", tc.old, code, out.String(), errb.String(), want)
+		for _, args := range [][]string{{tc.old}, {tc.old, "--whatever"}} {
+			var out, errb bytes.Buffer
+			code := run(args, &out, &errb)
+			want := "medewictl: " + tc.old + " moved to: " + tc.new + "\n"
+			if code != 2 || out.Len() != 0 || errb.String() != want {
+				t.Errorf("%q: exit %d, stdout %q, stderr %q; want 2 and %q", args, code, out.String(), errb.String(), want)
+			}
 		}
 	}
 }
@@ -47,6 +49,7 @@ func TestRegisteredInTable(t *testing.T) {
 		}
 	}
 	for _, g := range groups {
+		// status (until Task 7 makes it the overview) and export have a bare form, no actions.
 		if _, ok := recordCommands[g.Name]; !ok || g.Name == "status" || g.Name == "export" {
 			continue
 		}
