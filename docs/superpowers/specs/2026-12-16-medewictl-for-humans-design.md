@@ -49,7 +49,16 @@ inventory is not in order.
    "moved" hints), so they cannot drift. No generated docs file: the
    README points at the help pages, which are the single source.
 
+7. Tab completion for bash and zsh: `medewictl completion bash|zsh`
+   prints the script. It completes the groups, the subcommands of a
+   group and the global options, generated from the same command table.
+
 ## Non-goals
+
+- Completing options of a subcommand (`--grams-in`), and ids from the
+  daemon (a coffee id, a recipe id). Both are a later slice: options
+  live in each command's flag set, not in the table, and ids need a
+  daemon connection on every tab press.
 
 - No new data model, no schema change, no daemon API change beyond what
   `status` and `check` need (below).
@@ -296,6 +305,8 @@ with `--all`, and the docs say what a flush is and why it is kept.
 
 ## Decided by Thomas
 
+- Tab completion in zsh and bash (asked for 2026-12-16; its scope above
+  is my call).
 - Dialing in is a normal recipe on the open batch (option A); trial shots
   are recorded against the coffee and its recipe version.
 - The four headed sections above; `drink` sits under Brewing, `profile`
@@ -323,6 +334,9 @@ with `--all`, and the docs say what a flush is and why it is kept.
   endpoints); the CLI formats it.
 - `status` JSON is a superset; unreachable medewid exits 1.
 - No generated docs file; README points at the help pages.
+- Completion covers groups, subcommands and global options only (see
+  non-goals); the Nix module installs the scripts if it already installs
+  other shell files, else the README says how to load them.
 - Order of work: table and generated help first, then renames, then
   `status`/`check`, then docs.
 
