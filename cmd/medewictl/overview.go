@@ -60,7 +60,7 @@ func statusMain(cfg *config, args []string, e env) int {
 		brews += ", last " + shotWhen(*d.LastShot, now)
 	}
 	_, _ = fmt.Fprintf(w, "brews       %s\n", brews)
-	_, _ = fmt.Fprintf(w, "inventory   %s, %d batches open\n", plural(d.Counts.Coffees, "coffee", "coffees"), d.Counts.OpenBatches)
+	_, _ = fmt.Fprintf(w, "inventory   %s, %s open\n", plural(d.Counts.Coffees, "coffee", "coffees"), plural(d.Counts.OpenBatches, "batch", "batches"))
 	if d.Attention > 0 {
 		_, _ = fmt.Fprintf(w, "attention   %s: medewictl check\n", plural(d.Attention, "thing", "things"))
 	}
@@ -75,7 +75,7 @@ func plural(n int, one, many string) string {
 }
 
 // machineLine says in a few words what the machine is doing. It is "hot and
-// ready" on the machine's own READY (MachineReady), not on Ready: see the
+// ready" on Ready (the boiler settled) or MachineReady (the machine's own READY): see the
 // machine status entry in the table.
 func machineLine(s apijson.Status, now time.Time) string {
 	temp := func(f *float64) string { return fmt.Sprintf("%g", *f) }
@@ -88,7 +88,7 @@ func machineLine(s apijson.Status, now time.Time) string {
 		return "brewing"
 	case s.Power == "eco" || s.Power == "standby" || s.Power == "cold":
 		return s.Power
-	case s.MachineReady:
+	case s.Ready || s.MachineReady:
 		return "hot and ready"
 	case s.Temp != nil && s.Setpoint != nil:
 		return fmt.Sprintf("heating %s/%s °C", temp(s.Temp), temp(s.Setpoint))

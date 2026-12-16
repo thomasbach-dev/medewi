@@ -59,6 +59,17 @@ func TestStatusAttentionOne(t *testing.T) {
 	}
 }
 
+func TestStatusOverviewSingular(t *testing.T) {
+	ov := `{"counts":{"shots":1,"coffees":1,"open_batches":1},"default_recipe":null,"last_shot":null,"attention":0}`
+	srv := newInvServer(t, ovLists(ov))
+	_, out, _ := execAt(t, srv, "status")
+	for _, want := range []string{"brews       1 shot\n", "inventory   1 coffee, 1 batch open\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
 func TestStatusJSONSuperset(t *testing.T) {
 	srv := newInvServer(t, ovLists(ovFull))
 	code, out, errs := execAt(t, srv, "status", "--format", "json")
@@ -136,6 +147,7 @@ func TestMachineLine(t *testing.T) {
 		want string
 	}{
 		{apijson.Status{Connected: true, Power: "active", MachineReady: true}, "hot and ready"},
+		{apijson.Status{Connected: true, Power: "active", Ready: true, Temp: f(91), Setpoint: f(91)}, "hot and ready"},
 		{apijson.Status{Connected: true, Power: "active", Temp: f(71), Setpoint: f(91)}, "heating 71/91 °C"},
 		{apijson.Status{Connected: true, Power: "active", Temp: f(71)}, "heating 71 °C"},
 		{apijson.Status{Connected: true, Power: "active"}, "heating"},

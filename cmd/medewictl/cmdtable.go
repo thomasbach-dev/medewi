@@ -53,6 +53,7 @@ var groups = []groupSpec{
 		Hint:   "the first glance: connection, machine, default recipe, counters",
 		Cmds: []cmdSpec{{
 			Usage: "status [--format json]", Summary: "the first glance: medewid, machine, default recipe, counters, open problems",
+			Notes:   []string{"With --format json an unreachable medewid still prints the text line on stdout and exits 1 (a liveness probe)."},
 			Touches: touchNothing, Examples: []string{"medewictl status", "medewictl status --format json"},
 		}},
 	},
@@ -310,7 +311,7 @@ var groups = []groupSpec{
 		Cmds: []cmdSpec{
 			{
 				Name: "status", Usage: "machine status [--format json]", Summary: "the machine now: power, temperature, firmware, display, release and apply state", Touches: touchNothing,
-				Notes:    []string{"ready is the boiler settled on the setpoint; machine_ready is the machine's own READY, which", "comes minutes later. status says \"hot and ready\" on machine_ready."},
+				Notes:    []string{"ready is the boiler settled on the setpoint; machine_ready is the machine's own READY, which comes", "minutes later and is not sent for a profile with its own lower PID 1 setpoint. status shows \"hot and ready\"", "when either is set."},
 				Examples: []string{"medewictl machine status"},
 			},
 			{
