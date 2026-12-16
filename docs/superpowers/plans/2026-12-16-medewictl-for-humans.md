@@ -190,19 +190,23 @@
 - [ ] **Step 2: Run, expect FAIL; implement; run, expect PASS.**
 - [ ] **Step 3: Commit** `feat(medewictl): check`.
 
-### Task 9: Shell completion
+### Task 9: Shell completion, installed by the Nix package and the module
 
 **Files:**
 - Create: `cmd/medewictl/completion.go`, `cmd/medewictl/completion_test.go`
-- Modify: `cmd/medewictl/cmdtable.go` (add `completion` to the Overview section), `nix/module.nix` only if it installs other shell files (check first)
+- Modify: `cmd/medewictl/cmdtable.go` (add `completion` to the Overview section), `flake.nix` (the `medewictl` package), `nix/module.nix` (`environment.systemPackages`), `nix/vm-test.nix` (assert the files)
 
 **Interfaces:**
-- Produces: `medewictl completion bash|zsh` prints a script; `func completionWords(args []string) []string` returns the candidates for the words typed so far (empty `args`: group names; `[group]`: its subcommand names plus `--help`; global options before the group), used by a hidden `medewictl __complete WORDS...` that the scripts call.
+- Produces: `medewictl completion bash|zsh` prints a script; the zsh script starts with `#compdef medewictl` so it works as the file `_medewictl` in `share/zsh/site-functions`; `func completionWords(args []string) []string` returns the candidates for the words typed so far (empty `args`: group names; `[group]`: its subcommand names plus `--help`; global options before the group), used by a hidden `medewictl __complete WORDS...` that the scripts call.
 - Consumes: `groups`.
 
-- [ ] **Step 1: Write failing tests**: `completionWords(nil)` equals all group names; `completionWords([]string{"batch",""})` contains `open`, `portion`, `finish`; unknown group gives none; `completion zsh` output contains `compdef` and `__complete`, `completion bash` contains `complete -F`; `completion fish` exits 2.
-- [ ] **Step 2: Run, expect FAIL; implement; run, expect PASS.** Verify by hand in `zsh` and `bash`: `source <(medewictl completion zsh)`, then `medewictl ba<TAB>`, `medewictl batch <TAB>`.
-- [ ] **Step 3: Commit** `feat(medewictl): bash and zsh completion`.
+- [ ] **Step 1: Write failing Go tests**: `completionWords(nil)` equals all group names; `completionWords([]string{"batch",""})` contains `open`, `portion`, `finish`; unknown group gives none; `completion zsh` output starts with `#compdef medewictl` and contains `__complete`; `completion bash` contains `complete -F`; `completion fish` exits 2.
+- [ ] **Step 2: Run, expect FAIL; implement; run, expect PASS** (`nix develop --command go test -race ./cmd/medewictl/ -run Completion`).
+- [ ] **Step 3: Install in the package.** In `flake.nix` change `medewictl = build "medewictl";` to `build "medewictl"` with `.overrideAttrs` adding `nativeBuildInputs = [ pkgs.installShellFiles ]` and a `postInstall` that runs `installShellCompletion --cmd medewictl --bash <($out/bin/medewictl completion bash) --zsh <($out/bin/medewictl completion zsh)` (if the build is cross-compiled, guard with `stdenv.buildPlatform.canExecute stdenv.hostPlatform`). NixOS links `share/bash-completion` and `share/zsh/site-functions` of every system package when `programs.bash.completion` / `programs.zsh.enable` are on (the defaults for bash); the package therefore needs no further wiring wherever it is installed (module, the person's own NixOS config, home-manager).
+- [ ] **Step 4: Install on the brewhost.** In `nix/module.nix` add `self.packages.${pkgs.stdenv.hostPlatform.system}.medewictl` to `environment.systemPackages` with a comment (the client for the daemon on the same host; completion comes with the package). This is the plan's call: check first that nothing in `docs/deployment.md` says medewictl is deliberately not on the host, and if it does, skip this step and tell the person.
+- [ ] **Step 5: Assert in the VM test** (`nix/vm-test.nix`): after boot, `brewhost.succeed("test -s /run/current-system/sw/share/bash-completion/completions/medewictl")` and the same for `share/zsh/site-functions/_medewictl`; if the zsh path is not linked by default on the test node, set `programs.zsh.enable = true` in the node.
+- [ ] **Step 6: Full check of the Nix side**: `nix build .#checks.x86_64-linux.test -L` or the VM check's attribute name (see `flake.nix`'s `checks`); Expected: PASS. By hand in `zsh` and `bash`: `source <(medewictl completion zsh)` (zsh: after `autoload -U compinit && compinit`), then `medewictl ba<TAB>`, `medewictl batch <TAB>`.
+- [ ] **Step 7: Commit** `feat(medewictl): bash and zsh completion, installed by the package`.
 
 ### Task 10: Docs
 
