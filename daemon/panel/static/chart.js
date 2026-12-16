@@ -221,9 +221,11 @@ function chartChip(c, d) {
   b.appendChild(document.createTextNode(d.name));
   var ch = { d: d, el: b, v: document.createElement("b"), was: document.createElement("span"), unit: document.createElement("span") };
   ch.was.className = "was";
-  b.appendChild(ch.v);
-  b.appendChild(ch.was);
-  b.appendChild(ch.unit);
+  if (!d.previous) { // the ninth chip shows no value
+    b.appendChild(ch.v);
+    b.appendChild(ch.was);
+    b.appendChild(ch.unit);
+  }
   b.addEventListener("click", function () { chartToggle(d); });
   c.chips.push(ch);
   return b;
