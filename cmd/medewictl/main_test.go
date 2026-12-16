@@ -109,7 +109,7 @@ func TestBackupFileNames(t *testing.T) {
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
 	out := t.TempDir()
-	code, _, stderr := exec(t, srv, "backup", "--out", out)
+	code, _, stderr := exec(t, srv, "settings", "backup", "--out", out)
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
@@ -155,7 +155,7 @@ func TestBackupFileNames(t *testing.T) {
 func backupFiles(t *testing.T, srv *httptest.Server, args ...string) []string {
 	t.Helper()
 	out := t.TempDir()
-	code, _, stderr := exec(t, srv, append([]string{"backup", "--out", out}, args...)...)
+	code, _, stderr := exec(t, srv, append([]string{"settings", "backup", "--out", out}, args...)...)
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
@@ -215,7 +215,7 @@ func TestBackupNoteNothingUsable(t *testing.T) {
 	defer srv.Close()
 	for _, note := range []string{"..", "._", "/", "   "} {
 		out := t.TempDir()
-		code, _, stderr := exec(t, srv, "backup", "--out", out, "--note", note)
+		code, _, stderr := exec(t, srv, "settings", "backup", "--out", out, "--note", note)
 		if code != 2 || !strings.Contains(stderr, "medewictl: --note: nothing usable left") {
 			t.Errorf("--note %q: exit %d, stderr %q", note, code, stderr)
 		}
@@ -244,7 +244,7 @@ func TestBackupNameUsage(t *testing.T) {
 func TestBackupStdout(t *testing.T) {
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
-	code, stdout, stderr := exec(t, srv, "backup", "--out", "-")
+	code, stdout, stderr := exec(t, srv, "settings", "backup", "--out", "-")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
@@ -260,7 +260,7 @@ func TestBackupMCmFailureWritesNothing(t *testing.T) {
 	srv := backupServer(http.StatusBadGateway)
 	defer srv.Close()
 	out := t.TempDir()
-	code, _, _ := exec(t, srv, "backup", "--out", out)
+	code, _, _ := exec(t, srv, "settings", "backup", "--out", out)
 	if code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
@@ -286,7 +286,7 @@ func TestPowerFailureExit1(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":false,"state":"active","error":"brew open"}`))
 	}))
 	defer srv.Close()
-	code, stdout, stderr := exec(t, srv, "power", "eco")
+	code, stdout, stderr := exec(t, srv, "machine", "power", "eco")
 	if code != 1 {
 		t.Fatalf("exit %d", code)
 	}
@@ -300,7 +300,7 @@ func TestPowerOK(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true,"state":"standby"}`))
 	}))
 	defer srv.Close()
-	code, stdout, _ := exec(t, srv, "power", "standby")
+	code, stdout, _ := exec(t, srv, "machine", "power", "standby")
 	if code != 0 || !strings.Contains(stdout, "standby") {
 		t.Fatalf("exit %d out %q", code, stdout)
 	}
@@ -308,7 +308,7 @@ func TestPowerOK(t *testing.T) {
 
 func TestPowerRejectsBadState(t *testing.T) {
 	var out, errb bytes.Buffer
-	if code := run([]string{"power", "turbo"}, &out, &errb); code != 2 {
+	if code := run([]string{"machine", "power", "turbo"}, &out, &errb); code != 2 {
 		t.Fatalf("exit %d", code)
 	}
 }
@@ -323,7 +323,7 @@ func TestMark(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer srv.Close()
-	if code, _, stderr := exec(t, srv, "mark", "pre-infusion", "over"); code != 0 {
+	if code, _, stderr := exec(t, srv, "machine", "mark", "pre-infusion", "over"); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 }
@@ -334,12 +334,12 @@ func TestMarkFailure(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":false,"error":"no raw traffic log"}`))
 	}))
 	defer srv.Close()
-	code, _, stderr := exec(t, srv, "mark", "x")
+	code, _, stderr := exec(t, srv, "machine", "mark", "x")
 	if code != 1 || !strings.Contains(stderr, "no raw traffic log") {
 		t.Fatalf("exit %d stderr %q", code, stderr)
 	}
 	var out, errb bytes.Buffer
-	if code := run([]string{"mark"}, &out, &errb); code != 2 {
+	if code := run([]string{"machine", "mark"}, &out, &errb); code != 2 {
 		t.Errorf("mark without text: exit %d, want 2", code)
 	}
 }
@@ -428,7 +428,7 @@ func noteServer(t *testing.T, code int, reply string, path, body *string) *httpt
 func TestNote(t *testing.T) {
 	var path, body string
 	srv := noteServer(t, 200, `{"ok":true,"id":12,"notes":"x"}`, &path, &body)
-	code, stdout, stderr := exec(t, srv, "note", "12", "sour", "<b>&", "--", "grind", "finer")
+	code, stdout, stderr := exec(t, srv, "brew", "note", "12", "sour", "<b>&", "--", "grind", "finer")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
@@ -443,7 +443,7 @@ func TestNote(t *testing.T) {
 func TestNoteClear(t *testing.T) {
 	var path, body string
 	srv := noteServer(t, 200, `{"ok":true,"id":12,"notes":""}`, &path, &body)
-	code, stdout, stderr := exec(t, srv, "note", "--clear", "12")
+	code, stdout, stderr := exec(t, srv, "brew", "note", "--clear", "12")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
@@ -455,7 +455,7 @@ func TestNoteClear(t *testing.T) {
 func TestNoteFailure(t *testing.T) {
 	var path, body string
 	srv := noteServer(t, 404, `{"ok":false,"error":"no such brew"}`, &path, &body)
-	code, _, stderr := exec(t, srv, "note", "99", "x")
+	code, _, stderr := exec(t, srv, "brew", "note", "99", "x")
 	if code != 1 || !strings.Contains(stderr, "no such brew") || !strings.HasPrefix(stderr, "medewictl: ") {
 		t.Errorf("exit %d stderr %q", code, stderr)
 	}
@@ -545,7 +545,7 @@ func TestBackupOutFromEnv(t *testing.T) {
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
 	dir := t.TempDir()
-	code, _, stderr := execEnv(t, srv, map[string]string{envBackupDir: dir}, "backup")
+	code, _, stderr := execEnv(t, srv, map[string]string{envBackupDir: dir}, "settings", "backup")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
@@ -558,7 +558,7 @@ func TestBackupOutFlagWins(t *testing.T) {
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
 	a, b := t.TempDir(), t.TempDir()
-	if code, _, stderr := execEnv(t, srv, map[string]string{envBackupDir: a}, "backup", "--out", b); code != 0 {
+	if code, _, stderr := execEnv(t, srv, map[string]string{envBackupDir: a}, "settings", "backup", "--out", b); code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
 	if n := dirNames(t, a); len(n) != 0 {
@@ -573,7 +573,7 @@ func TestBackupOutDashWithEnv(t *testing.T) {
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
 	dir := t.TempDir()
-	code, stdout, stderr := execEnv(t, srv, map[string]string{envBackupDir: dir}, "backup", "--out", "-")
+	code, stdout, stderr := execEnv(t, srv, map[string]string{envBackupDir: dir}, "settings", "backup", "--out", "-")
 	if code != 0 || !strings.Contains(stdout, mcuBody) {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
@@ -586,7 +586,7 @@ func TestBackupNoOut(t *testing.T) {
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
 	t.Setenv(envBackupDir, t.TempDir()) // the caller's shell: exec clears it
-	code, _, stderr := exec(t, srv, "backup")
+	code, _, stderr := exec(t, srv, "settings", "backup")
 	want := "backup needs --out DIR (or --out -), or MEDEWICTL_BACKUP_DIR"
 	if code != 2 || !strings.Contains(stderr, want) {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
@@ -598,7 +598,7 @@ func TestExecIgnoresOldNames(t *testing.T) {
 	t.Setenv("MEDEWID_CTL_CERT", "/nonexistent/old")
 	srv := backupServer(http.StatusOK)
 	defer srv.Close()
-	if code, _, stderr := exec(t, srv, "backup", "--out", t.TempDir()); code != 0 {
+	if code, _, stderr := exec(t, srv, "settings", "backup", "--out", t.TempDir()); code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, stderr)
 	}
 }
@@ -728,9 +728,9 @@ func TestRelease(t *testing.T) {
 		args []string
 		want time.Duration
 	}{
-		{"explicit", []string{"release", "--until", "+30min"}, 30 * time.Minute},
-		{"equals form", []string{"release", "--until=+30min"}, 30 * time.Minute},
-		{"default", []string{"release"}, time.Hour},
+		{"explicit", []string{"machine", "release", "--until", "+30min"}, 30 * time.Minute},
+		{"equals form", []string{"machine", "release", "--until=+30min"}, 30 * time.Minute},
+		{"default", []string{"machine", "release"}, time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var gotUntil time.Time
@@ -774,7 +774,7 @@ func TestReleaseBannerWarning(t *testing.T) {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"ok":true,"until":"2030-01-01T00:00:00Z","banner":` + banner + `}`))
 		}))
-		code, _, stderr := exec(t, srv, "release")
+		code, _, stderr := exec(t, srv, "machine", "release")
 		srv.Close()
 		if code != 0 || strings.Contains(stderr, "warning") != wantWarn {
 			t.Errorf("banner %s: exit %d stderr %q, want warning=%t", banner, code, stderr, wantWarn)
@@ -788,7 +788,7 @@ func TestReleaseFailure(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":false,"error":"store write failed"}`))
 	}))
 	defer srv.Close()
-	code, _, stderr := exec(t, srv, "release")
+	code, _, stderr := exec(t, srv, "machine", "release")
 	if code != 1 || !strings.Contains(stderr, "store write failed") {
 		t.Fatalf("exit %d stderr %q", code, stderr)
 	}
@@ -799,11 +799,11 @@ func TestReleaseBadUntilSendsNothing(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	defer srv.Close()
 	for _, a := range []string{"30min", "+0s", "-5min", "+6000000h"} {
-		if code, _, _ := exec(t, srv, "release", "--until", a); code != 2 {
+		if code, _, _ := exec(t, srv, "machine", "release", "--until", a); code != 2 {
 			t.Errorf("--until %s: exit %d, want 2", a, code)
 		}
 	}
-	if code, _, _ := exec(t, srv, "release", "extra"); code != 2 {
+	if code, _, _ := exec(t, srv, "machine", "release", "extra"); code != 2 {
 		t.Errorf("extra arg: exit %d, want 2", code)
 	}
 	if called {
@@ -821,11 +821,11 @@ func TestReclaim(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer srv.Close()
-	code, stdout, stderr := exec(t, srv, "reclaim")
+	code, stdout, stderr := exec(t, srv, "machine", "reclaim")
 	if code != 0 || stdout != "reclaimed\n" {
 		t.Fatalf("exit %d out %q err %q", code, stdout, stderr)
 	}
-	if code, _, _ := exec(t, srv, "reclaim", "now"); code != 2 {
+	if code, _, _ := exec(t, srv, "machine", "reclaim", "now"); code != 2 {
 		t.Errorf("extra arg: exit %d, want 2", code)
 	}
 }
@@ -836,7 +836,7 @@ func TestReclaimFailure(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":false,"error":"store write failed"}`))
 	}))
 	defer srv.Close()
-	code, _, stderr := exec(t, srv, "reclaim")
+	code, _, stderr := exec(t, srv, "machine", "reclaim")
 	if code != 1 || !strings.Contains(stderr, "store write failed") {
 		t.Fatalf("exit %d stderr %q", code, stderr)
 	}

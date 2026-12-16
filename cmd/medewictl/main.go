@@ -122,6 +122,9 @@ func runEnv(args []string, e env) int {
 		usage(stderr)
 		return 2
 	}
+	if hint, ok := movedHint(rest); ok {
+		return usageErr(e, "%s", hint)
+	}
 	sub, rest := rest[0], rest[1:]
 	if f, ok := recordCommands[sub]; ok {
 		return f(cfg, rest, e)

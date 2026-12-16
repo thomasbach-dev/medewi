@@ -142,7 +142,7 @@ func TestFormatJSONEmptyList(t *testing.T) {
 		{"recipe", "list"},
 		{"profile", "list"},
 		{"machine", "history"},
-		{"brews"},
+		{"brew", "list"},
 	} {
 		srv := newInvServer(t, map[string]string{"/api/profiles": `{"profiles":[]}`, "/api/machine/reads": `{"reads":[]}`})
 		code, out, _ := execAt(t, srv, append(args, "--format", "json")...)
@@ -159,7 +159,7 @@ func TestFormatJSONBrews(t *testing.T) {
 		args  []string
 		array bool
 	}{
-		{[]string{"brews"}, true},
+		{[]string{"brew", "list"}, true},
 		{[]string{"brew", "show", "412"}, false},
 		{[]string{"brew", "move", "412", "--none"}, false},
 		{[]string{"brew", "weigh", "412", "--in", "18", "--out", "44"}, false},
@@ -180,7 +180,7 @@ func TestFormatJSONBrews(t *testing.T) {
 func TestFormatJSONApply(t *testing.T) {
 	f, srv := newFake(t)
 	dir := t.TempDir()
-	code, out, errs := execApply(t, srv, nil, "apply", "--dry-run", "--format", "json", "--out", dir, "--set", "PID 1/Eco=79")
+	code, out, errs := execApply(t, srv, nil, "settings", "apply", "--dry-run", "--format", "json", "--out", dir, "--set", "PID 1/Eco=79")
 	if code != 0 {
 		t.Fatalf("dry run: exit %d, %s", code, errs)
 	}
@@ -192,17 +192,17 @@ func TestFormatJSONApply(t *testing.T) {
 		t.Errorf("the backup line belongs on stderr, got %q", errs)
 	}
 	// --json FILE stays the plan's input; --format json is the output.
-	code, out, errs = execApplyIn(t, srv, nil, `{"PID 1/Eco":"79"}`, "apply", "--dry-run", "--format", "json", "--out", dir, "--json", "-")
+	code, out, errs = execApplyIn(t, srv, nil, `{"PID 1/Eco":"79"}`, "settings", "apply", "--dry-run", "--format", "json", "--out", dir, "--json", "-")
 	if code != 0 || oneJSONValue(t, out).(map[string]any)["id"] != testID {
 		t.Errorf("--json - with --format json: exit %d, stdout %s, stderr %q", code, out, errs)
 	}
 	f.polls = []any{record("closed", "applied", "applied and verified", goodSteps...)}
-	code, out, errs = execApply(t, srv, nil, "apply", "--status", "--format", "json")
+	code, out, errs = execApply(t, srv, nil, "settings", "apply", "--status", "--format", "json")
 	if code != 0 || errs != "" || oneJSONValue(t, out).(map[string]any)["result"] != "applied" {
 		t.Errorf("status: exit %d, stdout %s, stderr %q", code, out, errs)
 	}
 	f.polls = nil
-	code, out, _ = execApply(t, srv, nil, "apply", "--status", "--format", "json")
+	code, out, _ = execApply(t, srv, nil, "settings", "apply", "--status", "--format", "json")
 	if code != 0 || strings.TrimSpace(out) != "null" {
 		t.Errorf("no apply: exit %d, stdout %q, want null", code, out)
 	}
@@ -210,11 +210,11 @@ func TestFormatJSONApply(t *testing.T) {
 	// restores and is text.
 	n := len(f.seen())
 	for _, args := range [][]string{
-		{"apply", "--set", "PID 1/Eco=79", "--format", "json"},
-		{"apply", "--confirm", testID, "--format", "json"},
-		{"apply", "--retry", testID, "--format", "json"},
-		{"apply", "--rollback", testID, "--format", "json"},
-		{"apply", "--close", "--format", "json"},
+		{"settings", "apply", "--set", "PID 1/Eco=79", "--format", "json"},
+		{"settings", "apply", "--confirm", testID, "--format", "json"},
+		{"settings", "apply", "--retry", testID, "--format", "json"},
+		{"settings", "apply", "--rollback", testID, "--format", "json"},
+		{"settings", "apply", "--close", "--format", "json"},
 	} {
 		code, out, errs := execApply(t, srv, nil, args...)
 		if code != 2 || out != "" || !strings.Contains(errs, "--format json") {
@@ -235,7 +235,7 @@ func TestFormatUnknownIsUsageError(t *testing.T) {
 		}
 	}
 	_, srv := newFake(t)
-	if code, out, errs := execApply(t, srv, nil, "apply", "--status", "--format", "xml"); code != 2 || out != "" || !strings.Contains(errs, "--format") {
+	if code, out, errs := execApply(t, srv, nil, "settings", "apply", "--status", "--format", "xml"); code != 2 || out != "" || !strings.Contains(errs, "--format") {
 		t.Errorf("apply: exit %d, stdout %q, stderr %q", code, out, errs)
 	}
 }

@@ -27,7 +27,6 @@ func init() {
 	recordCommands["roaster"] = roasterMain
 	recordCommands["coffee"] = coffeeMain
 	recordCommands["drink"] = drinkMain
-	recordCommands["apply"] = applyMain
 }
 
 // apiCall runs one request and decodes a 200 body into out (nil: ignore). For

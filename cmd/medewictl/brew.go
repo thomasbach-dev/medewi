@@ -13,7 +13,6 @@ import (
 )
 
 func init() {
-	recordCommands["brews"] = brewsList
 	recordCommands["brew"] = brewMain
 }
 
@@ -179,7 +178,7 @@ func (b brewRec) lines(today time.Time) string {
 
 func brewMain(cfg *config, args []string, e env) int {
 	return recordMain("brew", cfg, args, e, map[string]func(*config, []string, env) int{
-		"show": brewShow, "points": brewPoints, "move": brewMove, "weigh": brewWeigh, "drop-suggestion": brewDropSuggestion,
+		"list": brewsList, "note": noteMain, "show": brewShow, "points": brewPoints, "move": brewMove, "weigh": brewWeigh, "drop-suggestion": brewDropSuggestion,
 	})
 }
 
@@ -193,7 +192,7 @@ func timeOpt(flag, s string, now time.Time) (string, error) {
 }
 
 func brewsList(cfg *config, args []string, e env) int {
-	c := newAction(cfg, e, "brews", "", "brews [--since T] [--until T] [--limit N]")
+	c := newAction(cfg, e, "brew", "list", "brew list [--since T] [--until T] [--limit N]")
 	c.formatFlag()
 	since := c.fs.StringP("since", "s", "", "only brews from this time on (inclusive)")
 	until := c.fs.StringP("until", "u", "", "only brews that started before this time (exclusive)")

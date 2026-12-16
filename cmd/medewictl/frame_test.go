@@ -26,12 +26,12 @@ func TestServerErrorOneWording(t *testing.T) {
 		want string
 	}{
 		{[]string{"status"}, "medewictl: busy\n"},
-		{[]string{"power", "eco"}, "medewictl: busy, state: active\n"},
-		{[]string{"mark", "x"}, "medewictl: busy\n"},
-		{[]string{"note", "3", "x"}, "medewictl: busy\n"},
-		{[]string{"release"}, "medewictl: busy\n"},
-		{[]string{"reclaim"}, "medewictl: busy\n"},
-		{[]string{"backup", "--out", t.TempDir()}, "medewictl: mcu: busy\n"},
+		{[]string{"machine", "power", "eco"}, "medewictl: busy, state: active\n"},
+		{[]string{"machine", "mark", "x"}, "medewictl: busy\n"},
+		{[]string{"brew", "note", "3", "x"}, "medewictl: busy\n"},
+		{[]string{"machine", "release"}, "medewictl: busy\n"},
+		{[]string{"machine", "reclaim"}, "medewictl: busy\n"},
+		{[]string{"settings", "backup", "--out", t.TempDir()}, "medewictl: mcu: busy\n"},
 	} {
 		code, stdout, stderr := exec(t, srv, tc.args...)
 		if code != 1 || stdout != "" || stderr != tc.want {
@@ -48,9 +48,9 @@ func TestArgCountShowsCommandUsage(t *testing.T) {
 		line string
 	}{
 		{[]string{"status", "x"}, "usage: medewictl status [--format json]\n"},
-		{[]string{"reclaim", "now"}, "usage: medewictl reclaim\n"},
-		{[]string{"release", "x"}, "usage: medewictl release [--until TIME]\n"},
-		{[]string{"backup", "--out", "d", "x"}, "usage: medewictl backup [--out DIR|-] [--note TEXT]\n"},
+		{[]string{"machine", "reclaim", "now"}, "usage: medewictl machine reclaim\n"},
+		{[]string{"machine", "release", "x"}, "usage: medewictl machine release [--until TIME]\n"},
+		{[]string{"settings", "backup", "--out", "d", "x"}, "usage: medewictl settings backup [--out DIR|-] [--note TEXT]\n"},
 	} {
 		var out, errb bytes.Buffer
 		code, stderr := run(tc.args, &out, &errb), errb.String()
