@@ -366,8 +366,11 @@ function chartPointer(c) {
     c.holdTimer = setTimeout(function () { chartBusy(c); }, chartHold + 50);
     chartBusy(c);
   }
+  // A mouse holds only by moving: a card swapped in under a mouse at
+  // rest fires pointerenter, and that must not hold the part again.
   c.root.addEventListener("pointerenter", function (e) {
-    if (e.pointerType !== "mouse") c.over = true;
+    if (e.pointerType === "mouse") return;
+    c.over = true;
     hold();
   });
   c.root.addEventListener("pointermove", function (e) {
