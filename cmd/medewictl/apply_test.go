@@ -1020,7 +1020,7 @@ func TestStatusShowsApply(t *testing.T) {
 			`"apply":{"id":"k3f9x2","state":"open","message":"partly written"}}`))
 	}))
 	defer srv.Close()
-	code, stdout, stderr := exec(t, srv, "status")
+	code, stdout, stderr := exec(t, srv, "machine", "status")
 	if code != 0 || !strings.Contains(stdout, "apply: k3f9x2 open: partly written\n") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
@@ -1028,7 +1028,7 @@ func TestStatusShowsApply(t *testing.T) {
 		_, _ = w.Write([]byte(`{"connected":true,"apply":null}`))
 	}))
 	defer srv2.Close()
-	if _, stdout, _ := exec(t, srv2, "status"); strings.Contains(stdout, "apply") {
+	if _, stdout, _ := exec(t, srv2, "machine", "status"); strings.Contains(stdout, "apply") {
 		t.Errorf("no apply, but: %q", stdout)
 	}
 }

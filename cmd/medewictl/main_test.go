@@ -351,7 +351,7 @@ func TestStatusOutput(t *testing.T) {
 			`"display":{"rows":["SOAK 1.0b       ","1: 91.0°   READY","              7%","0.1b  0s   0ml  "],"at":"2026-11-05T10:00:00Z"}}`))
 	}))
 	defer srv.Close()
-	code, stdout, stderr := exec(t, srv, "status")
+	code, stdout, stderr := exec(t, srv, "machine", "status")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
@@ -377,7 +377,7 @@ func TestStatusLastBrewNotes(t *testing.T) {
 			_, _ = w.Write([]byte(`{"connected":true,"power":"active","last_brew":{"id":7,"started_at":"2026-11-05T10:00:00Z",` +
 				`"kind":"shot","duration_s":28,"peak_bar":9.1,"volume_ml":36,"link":"default","notes":` + string(n) + `}}`))
 		}))
-		code, stdout, stderr := exec(t, srv, "status")
+		code, stdout, stderr := exec(t, srv, "machine", "status")
 		srv.Close()
 		if code != 0 || !strings.Contains(stdout, "last_brew: "+want) {
 			t.Errorf("notes %q: exit %d, stderr %q, stdout:\n%s", notes, code, stderr, stdout)
@@ -399,7 +399,7 @@ func TestStatusLastBrewLink(t *testing.T) {
 			_, _ = w.Write([]byte(`{"connected":true,"power":"active","last_brew":{"id":7,"started_at":"2026-11-05T10:00:00Z",` +
 				`"kind":"` + c.kind + `","duration_s":28,"peak_bar":9.1,"volume_ml":36,"notes":"","link":"` + c.link + `"}}`))
 		}))
-		code, stdout, stderr := exec(t, srv, "status")
+		code, stdout, stderr := exec(t, srv, "machine", "status")
 		srv.Close()
 		want := "last_brew: id=7 kind=" + c.kind + " started=2026-11-05T10:00:00Z duration_s=28 peak_bar=9.1 volume_ml=36" + c.want
 		if code != 0 || !strings.Contains(stdout, want) {
@@ -491,8 +491,8 @@ func TestInsecurePlainHTTP(t *testing.T) {
 	t.Setenv("MEDEWICTL_KEY", "")
 	t.Setenv("MEDEWICTL_CA", "")
 	for _, args := range [][]string{
-		{"--insecure", "--url", srv.URL, "status"},
-		{"status", "--insecure", "--url", srv.URL},
+		{"--insecure", "--url", srv.URL, "machine", "status"},
+		{"machine", "status", "--insecure", "--url", srv.URL},
 	} {
 		var out, errb bytes.Buffer
 		if code := run(args, &out, &errb); code != 0 || !strings.Contains(out.String(), "power: active\n") {
@@ -508,7 +508,7 @@ func TestInsecureNeedsHTTPURL(t *testing.T) {
 	defer srv.Close()
 	// --insecure never means "skip certificate checks over https".
 	var out, errb bytes.Buffer
-	if code := run([]string{"--insecure", "--url", srv.URL, "status"}, &out, &errb); code != 2 {
+	if code := run([]string{"--insecure", "--url", srv.URL, "machine", "status"}, &out, &errb); code != 2 {
 		t.Fatalf("--insecure with https: exit %d, want 2", code)
 	}
 	// An http:// URL without --insecure must not silently send plaintext.
@@ -516,7 +516,7 @@ func TestInsecureNeedsHTTPURL(t *testing.T) {
 		t.Error("plaintext request reached the server")
 	}))
 	defer plain.Close()
-	args := append(tlsArgs(t, srv), "--url", plain.URL, "status")
+	args := append(tlsArgs(t, srv), "--url", plain.URL, "machine", "status")
 	if code := run(args, &out, &errb); code != 2 {
 		t.Fatalf("http URL without --insecure: exit %d, want 2", code)
 	}
@@ -528,7 +528,7 @@ func TestEnvAndMissingConfig(t *testing.T) {
 	t.Setenv("MEDEWICTL_KEY", "")
 	t.Setenv("MEDEWICTL_CA", "")
 	var out, errb bytes.Buffer
-	if code := run([]string{"status"}, &out, &errb); code != 2 {
+	if code := run([]string{"machine", "status"}, &out, &errb); code != 2 {
 		t.Fatalf("exit %d, want 2", code)
 	}
 }
@@ -630,7 +630,7 @@ func TestRenamedVariables(t *testing.T) {
 	t.Setenv("MEDEWICTL_KEY", argVal(t, args, "--key"))
 	t.Setenv("MEDEWICTL_CA", argVal(t, args, "--ca"))
 	var out, errb bytes.Buffer
-	if code := run([]string{"--url", srv.URL, "status"}, &out, &errb); code != 0 {
+	if code := run([]string{"--url", srv.URL, "machine", "status"}, &out, &errb); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, errb.String())
 	}
 }
@@ -645,7 +645,7 @@ func TestOldVariableNamed(t *testing.T) {
 			clearEnv(t)
 			t.Setenv(p[0], "/nonexistent/value")
 			var out, errb bytes.Buffer
-			code := run([]string{"--url", "https://127.0.0.1:1", "status"}, &out, &errb)
+			code := run([]string{"--url", "https://127.0.0.1:1", "machine", "status"}, &out, &errb)
 			want := "medewictl: " + p[0] + " is now " + p[1] + "; rename it\n"
 			if code != 2 || errb.String() != want {
 				t.Fatalf("exit %d, stderr %q, want %q", code, errb.String(), want)
@@ -668,7 +668,7 @@ func TestOldAndNewVariableBothSet(t *testing.T) {
 	t.Setenv("MEDEWID_CTL_KEY", "/nonexistent/old")
 	t.Setenv("MEDEWID_CTL_CA", "/nonexistent/old")
 	var out, errb bytes.Buffer
-	if code := run([]string{"--url", srv.URL, "status"}, &out, &errb); code != 0 {
+	if code := run([]string{"--url", srv.URL, "machine", "status"}, &out, &errb); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, errb.String())
 	}
 }
@@ -692,7 +692,7 @@ func TestDefaultCredentialFiles(t *testing.T) {
 		}
 	}
 	var out, errb bytes.Buffer
-	if code := run([]string{"--url", srv.URL, "status"}, &out, &errb); code != 0 {
+	if code := run([]string{"--url", srv.URL, "machine", "status"}, &out, &errb); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, errb.String())
 	}
 	if !strings.Contains(out.String(), "connected: true") {
@@ -705,7 +705,7 @@ func TestMissingDefaultCredentialNamesPath(t *testing.T) {
 	cfgHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	var out, errb bytes.Buffer
-	if code := run([]string{"--url", "https://127.0.0.1:1", "status"}, &out, &errb); code != 2 {
+	if code := run([]string{"--url", "https://127.0.0.1:1", "machine", "status"}, &out, &errb); code != 2 {
 		t.Fatalf("exit %d, want 2; stderr %q", code, errb.String())
 	}
 	if want := filepath.Join(cfgHome, "medewi", "client.crt"); !strings.Contains(errb.String(), want) {
@@ -853,7 +853,7 @@ func TestStatusReleasedUntil(t *testing.T) {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"connected":false,"released_until":` + tc.json + `}`))
 		}))
-		code, stdout, stderr := exec(t, srv, "status")
+		code, stdout, stderr := exec(t, srv, "machine", "status")
 		srv.Close()
 		if code != 0 || !strings.Contains(stdout, tc.want) {
 			t.Errorf("%s: exit %d out %q err %q", tc.json, code, stdout, stderr)
@@ -872,7 +872,7 @@ func TestStatusMachineReadStale(t *testing.T) {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"connected":true,` + tc.json + `}`))
 		}))
-		code, stdout, stderr := exec(t, srv, "status")
+		code, stdout, stderr := exec(t, srv, "machine", "status")
 		srv.Close()
 		if code != 0 || strings.Contains(stdout, "machine read") != (tc.want != "") || !strings.Contains(stdout, tc.want) {
 			t.Errorf("%s: exit %d out %q err %q", tc.json, code, stdout, stderr)
@@ -882,7 +882,7 @@ func TestStatusMachineReadStale(t *testing.T) {
 
 func TestSingleDashLongFlagRejected(t *testing.T) {
 	var out, errb bytes.Buffer
-	if code := run([]string{"-ca", "x", "status"}, &out, &errb); code != 2 {
+	if code := run([]string{"-ca", "x", "machine", "status"}, &out, &errb); code != 2 {
 		t.Fatalf("exit %d, want 2", code)
 	}
 	if !strings.Contains(errb.String(), "unknown shorthand flag") {

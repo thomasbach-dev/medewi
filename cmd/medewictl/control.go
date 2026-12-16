@@ -15,23 +15,13 @@ import (
 	"github.com/thomasbach-dev/medewi/apijson"
 )
 
-// The commands that watch and steer medewid and the machine: status,
-// power, mark, release and reclaim (under machine), note (under brew) and
-// backup (under settings).
-func init() {
-	recordCommands["status"] = statusMain // until the overview replaces it
-}
+// The commands that watch and steer medewid and the machine: machine
+// status, power, mark, release and reclaim, note (under brew) and backup
+// (under settings).
 
-// machineStatus is machine status.
-func machineStatus(cfg *config, args []string, e env) int {
-	return statusRun(newAction(cfg, e, "machine", "status", "machine status [--format json]"), args, e)
-}
-
-func statusMain(cfg *config, args []string, e env) int {
-	return statusRun(newAction(cfg, e, "status", "", "status [--format json]"), args, e)
-}
-
-func statusRun(c *recordCmd, args []string, e env) int {
+// machineStatusMain is machine status: the daemon's /api/status as it is.
+func machineStatusMain(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "machine", "status", "machine status [--format json]")
 	c.formatFlag()
 	if code, done := c.parse(args, 0); done {
 		return code

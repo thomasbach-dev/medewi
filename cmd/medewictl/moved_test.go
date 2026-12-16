@@ -49,8 +49,8 @@ func TestRegisteredInTable(t *testing.T) {
 		}
 	}
 	for _, g := range groups {
-		// status (until Task 7 makes it the overview) and export have a bare form, no actions.
-		if _, ok := recordCommands[g.Name]; !ok || g.Name == "status" || g.Name == "export" {
+		// export has a bare form, no actions.
+		if _, ok := recordCommands[g.Name]; !ok || g.Name == "export" {
 			continue
 		}
 		for _, c := range g.Cmds {

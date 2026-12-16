@@ -310,6 +310,7 @@ var groups = []groupSpec{
 		Cmds: []cmdSpec{
 			{
 				Name: "status", Usage: "machine status [--format json]", Summary: "the machine now: power, temperature, firmware, display, release and apply state", Touches: touchNothing,
+				Notes:    []string{"ready is the boiler settled on the setpoint; machine_ready is the machine's own READY, which", "comes minutes later. status says \"hot and ready\" on machine_ready."},
 				Examples: []string{"medewictl machine status"},
 			},
 			{

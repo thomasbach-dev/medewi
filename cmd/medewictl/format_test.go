@@ -71,7 +71,7 @@ func formatCases() []formatCase {
 		{name: "maintenance add", reply: maintDescale, args: []string{"maintenance", "add", "descale"}, key: "id", value: 3.0},
 		{name: "maintenance set", lists: map[string]string{"/api/maintenance/3": maintDescale}, reply: maintDescale, args: []string{"maintenance", "set", "3", "--note", "x"}, key: "id", value: 3.0},
 		{name: "maintenance remove", reply: maintDescale, args: []string{"maintenance", "remove", "3"}, key: "id", value: 3.0},
-		{name: "status", lists: map[string]string{"/api/status": statusJSON}, args: []string{"status"}, key: "power", value: "eco"},
+		{name: "machine status", lists: map[string]string{"/api/status": statusJSON}, args: []string{"machine", "status"}, key: "power", value: "eco"},
 	}
 }
 
