@@ -17,6 +17,7 @@ const (
 	touchPower   = "power toggle"
 	touchLog     = "the raw traffic log"
 	touchRelease = "release: medewid stops talking to the machine until reclaimed"
+	touchReclaim = "reclaim: medewid talks to the machine again"
 	touchRestore = "restore: the controller resets, the machine is away for about a minute"
 )
 
@@ -152,7 +153,7 @@ var groups = []groupSpec{
 				Examples: []string{"medewictl batch list", "medewictl batch list --all"},
 			},
 			{
-				Name: "open", Usage: "batch open COFFEE_ID [--opened DATE]", Summary: "you opened a package of a coffee; prints the new record", Touches: touchStore,
+				Name: "open", Usage: "batch open COFFEE_ID [--opened DATE]", Summary: "you opened a package of a coffee; prints the new record (its first #N is the batch's id, not the coffee's)", Touches: touchStore,
 				Examples: []string{"medewictl batch open 3", "medewictl batch open 3 --opened yesterday"},
 			},
 			{
@@ -237,6 +238,8 @@ var groups = []groupSpec{
 			"The default recipe is the one a new shot links to; the next recipe is",
 			"the one the next shot links to, for 30 minutes, and then the default is",
 			"back. See 'medewictl batch --help' for dialing in a new batch.",
+			"--batch takes an open batch, portioned or not: dialing in is a recipe on",
+			"the open batch.",
 		},
 		Cmds: []cmdSpec{
 			{
@@ -294,6 +297,7 @@ var groups = []groupSpec{
 			},
 			{
 				Name: "move", Usage: "brew move ID (--to RECIPE | --suggested | --none)", Summary: "link a brew to another recipe, or to none", Touches: touchStore,
+				Notes:    []string{"--suggested: the recipe medewid kept when a linked shot did not fit its recipe but fitted exactly one other open recipe (brew show prints 'fits: ...'); an unlinked shot has none."},
 				Examples: []string{"medewictl brew move 415 --to 5", "medewictl brew move 415 --suggested"},
 			},
 			{
@@ -329,7 +333,7 @@ var groups = []groupSpec{
 				Examples: []string{"medewictl machine release --until +2h"},
 			},
 			{
-				Name: "reclaim", Usage: "machine reclaim", Summary: "take the machine back now", Touches: touchRelease,
+				Name: "reclaim", Usage: "machine reclaim", Summary: "take the machine back now", Touches: touchReclaim,
 				Examples: []string{"medewictl machine reclaim"},
 			},
 			{
@@ -378,6 +382,9 @@ var groups = []groupSpec{
 				Name: "apply", Usage: "settings apply (--set 'PATH=VALUE' ... | --json FILE | --confirm ID | --retry ID | --rollback ID | --close | --status) [--dry-run] [--out DIR] [--yes]",
 				Summary: "change settings: a plan and its cost, a backup, then a confirm by the plan's id", Touches: touchRestore,
 				Notes: []string{
+					"--confirm, --retry and --rollback restart the controller: away about a minute,",
+					"back as after a power-on (it heats, cold mode is lost); each needs the",
+					"person's own yes, every time. --close only when the person says so.",
 					"PATH is a setting's path as levabak show prints it.",
 					"Some names appear in more than one menu; the unit tells them apart",
 					"(minutes, degrees).",

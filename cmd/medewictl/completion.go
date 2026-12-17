@@ -30,7 +30,7 @@ const zshScript = `#compdef medewictl
 _medewictl() {
     local -a candidates
     candidates=("${(@f)$(medewictl __complete "${(@)words[2,CURRENT]}" 2>/dev/null)}")
-    compadd -a candidates
+    (( ${#candidates} )) && compadd -a candidates
 }
 if [ "$funcstack[1]" = "_medewictl" ]; then
     _medewictl "$@"

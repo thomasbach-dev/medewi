@@ -67,6 +67,9 @@ func TestCompletionScripts(t *testing.T) {
 	if !strings.HasPrefix(out.String(), "#compdef medewictl\n") || !strings.Contains(out.String(), "__complete") {
 		t.Errorf("zsh script: %q", out.String())
 	}
+	if !strings.Contains(out.String(), "(( ${#candidates} )) && compadd -a candidates") {
+		t.Errorf("zsh script offers an empty candidate when nothing matches: %q", out.String())
+	}
 	out.Reset()
 	if code := run([]string{"completion", "bash"}, &out, &errb); code != 0 {
 		t.Fatalf("bash: exit %d", code)

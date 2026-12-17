@@ -96,7 +96,7 @@ Rules for every tool and format:
 A command that creates a record (`roaster add`, `coffee add`, `drink add`,
 `batch open`, `recipe add`) prints the record on stdout. With
 `--format json` that is the record as the daemon stores it, so a script
-reads its `id` field. `apply --dry-run --format json` prints the plan, and
+reads its `id` field. `settings apply --dry-run --format json` prints the plan, and
 its `id` is the plan's id. `recipe set` makes a version, not a record with
 an id: its document is the new version, with `seq` its number.
 

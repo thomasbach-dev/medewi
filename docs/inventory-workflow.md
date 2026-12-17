@@ -20,12 +20,15 @@ Both print the new record; the id is the first `#N`.
 medewictl batch open 3          # 3 is the coffee's id; --opened DATE if it was earlier
 ```
 
+The first `#N` it prints is the batch's id, not the coffee's.
+
 A batch is one package you opened. It has no doses yet: you have not
 portioned it.
 
 ## 3. Dialing in
 
-Before you portion, find the recipe on the open batch.
+Before you portion, find the recipe on the open batch. `recipe add --batch`
+takes an open batch, portioned or not: dialing in is a recipe on the open batch.
 
 ```sh
 medewictl recipe add --batch 2 --drink 1 --temp 93 --grind 14 --out 36 --profile 4
@@ -66,7 +69,7 @@ A shot is linked to a recipe once, when it ends: the default or the next
 one. If it ran before, link it yourself:
 
 ```sh
-medewictl brew move 415 --to 5        # or --suggested, or --none
+medewictl brew move 415 --to 5        # or --none; --suggested only where brew show prints "fits:"
 ```
 
 Only shots that started at or after the portioning use up doses. A shot
@@ -92,8 +95,8 @@ and exits 1 if there are any. It counts shots of the last 14 days
 | a coffee with no batch | `batch open COFFEE_ID` if you opened a package; otherwise ignore it |
 | a batch opened but not portioned (more than 14 days) | `batch portion ID --grams-in G --basket TEXT --doses N` |
 | a batch with no recipe | `recipe add --batch ID ...` |
-| a batch with 0 doses left | shots from before the portioning: `brew move ID --to RECIPE`; count off: `batch correct ID --by=N`; bag empty: `batch finish ID` |
-| shots linked to no recipe | `brew move ID --suggested` or `--to RECIPE` |
+| a batch with no doses left | the shots from before the portioning have no recipe, and linking them does not change the doses (`brew move ID --to RECIPE` still files them, when the batch has one recipe); count off: `batch correct ID --by=N`; bag empty: `batch finish ID` |
+| shots linked to no recipe | `brew move ID --to RECIPE` (`recipe list` shows the ids) |
 | the machine does not answer to the spec | `machine status` |
 | an apply is left open | `settings apply --status`, then retry, roll back or close (the [runbook](runbooks/eeprom-restore.md)) |
 | the machine's profile changed since it was read | `machine read` |

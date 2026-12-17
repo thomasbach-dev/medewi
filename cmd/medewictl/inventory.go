@@ -239,7 +239,7 @@ func recordMain(kind string, cfg *config, args []string, e env, actions map[stri
 			}
 		}
 		sort.Strings(names)
-		return usageErr(e, "%s needs an action: %s (see medewictl --help)", kind, strings.Join(names, ", "))
+		return usageErr(e, "%s needs an action: %s (see medewictl %s --help)", kind, strings.Join(names, ", "), kind)
 	}
 	if args[0] == "-h" || args[0] == "--help" {
 		if !writeGroup(e.stderr, kind) {
@@ -249,7 +249,7 @@ func recordMain(kind string, cfg *config, args []string, e env, actions map[stri
 	}
 	f, ok := actions[args[0]]
 	if !ok {
-		return usageErr(e, "%s: unknown action %q (see medewictl --help)", kind, args[0])
+		return usageErr(e, "%s: unknown action %q (see medewictl %s --help)", kind, args[0], kind)
 	}
 	return f(cfg, args[1:], e)
 }

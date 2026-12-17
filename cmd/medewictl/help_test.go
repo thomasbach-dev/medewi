@@ -61,3 +61,32 @@ func TestHelpNamesProfileCommands(t *testing.T) {
 		}
 	}
 }
+
+// The apply help carries the hard rule: a restart needs the person's own
+// yes every time.
+func TestApplyHelpStatesTheRestartRule(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run([]string{"settings", "apply", "--help"}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d, %q", code, errb.String())
+	}
+	text := strings.Join(strings.Fields(out.String()+errb.String()), " ")
+	for _, want := range []string{
+		"--confirm, --retry and --rollback restart the controller: away about a minute, back as after a power-on (it heats, cold mode is lost); each needs the person's own yes, every time. --close only when the person says so.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("apply help lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestReclaimTouchesItsOwnWording(t *testing.T) {
+	c, ok := lookupCmd("machine", "reclaim")
+	if !ok || c.Touches == lookupTouches("release") {
+		t.Errorf("reclaim touches %q", c.Touches)
+	}
+}
+
+func lookupTouches(name string) string {
+	c, _ := lookupCmd("machine", name)
+	return c.Touches
+}
