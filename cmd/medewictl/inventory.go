@@ -27,7 +27,6 @@ func init() {
 	recordCommands["roaster"] = roasterMain
 	recordCommands["coffee"] = coffeeMain
 	recordCommands["drink"] = drinkMain
-	recordCommands["apply"] = applyMain
 }
 
 // apiCall runs one request and decodes a 200 body into out (nil: ignore). For
@@ -178,8 +177,15 @@ func usageErr(e env, format string, a ...any) int {
 // newAction starts a flag set for one action; line is its usage line.
 func newAction(cfg *config, e env, kind, action, line string) *recordCmd {
 	fs := cli.NewFlagSet(kind+" "+action, e.stderr, func(fs *pflag.FlagSet) {
-		_, _ = fmt.Fprintf(e.stderr, "usage: medewictl %s\n", line)
+		spec, ok := lookupCmd(kind, action)
+		if !ok {
+			_, _ = fmt.Fprintf(e.stderr, "usage: medewictl %s\n", line)
+			fs.PrintDefaults()
+			return
+		}
+		writeCmdHead(e.stderr, spec)
 		fs.PrintDefaults()
+		writeCmdTail(e.stderr, spec)
 	})
 	cfg.register(fs)
 	return &recordCmd{cfg: cfg, e: e, fs: fs}
@@ -223,6 +229,9 @@ func recordMain(kind string, cfg *config, args []string, e env, actions map[stri
 		return def(cfg, args, e)
 	}
 	if len(args) == 0 {
+		if writeGroup(e.stderr, kind) {
+			return 2
+		}
 		names := make([]string, 0, len(actions))
 		for n := range actions {
 			if n != "" {
@@ -230,15 +239,17 @@ func recordMain(kind string, cfg *config, args []string, e env, actions map[stri
 			}
 		}
 		sort.Strings(names)
-		return usageErr(e, "%s needs an action: %s (see medewictl --help)", kind, strings.Join(names, ", "))
+		return usageErr(e, "%s needs an action: %s (see medewictl %s --help)", kind, strings.Join(names, ", "), kind)
 	}
 	if args[0] == "-h" || args[0] == "--help" {
-		usage(e.stderr)
+		if !writeGroup(e.stderr, kind) {
+			usage(e.stderr)
+		}
 		return 0
 	}
 	f, ok := actions[args[0]]
 	if !ok {
-		return usageErr(e, "%s: unknown action %q (see medewictl --help)", kind, args[0])
+		return usageErr(e, "%s: unknown action %q (see medewictl %s --help)", kind, args[0], kind)
 	}
 	return f(cfg, args[1:], e)
 }

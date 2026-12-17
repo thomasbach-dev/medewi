@@ -122,7 +122,18 @@
         levacap = build "levacap";
         levasim = build "levasim";
         medewid = build "medewid";
-        medewictl = build "medewictl";
+        # Ships the bash and zsh completion: NixOS links share/bash-completion
+        # and share/zsh/site-functions of every system package.
+        medewictl = (build "medewictl").overrideAttrs (old: {
+          nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.installShellFiles ];
+          postInstall =
+            (old.postInstall or "")
+            + pkgs.lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
+              installShellCompletion --cmd medewictl \
+                --bash <($out/bin/medewictl completion bash) \
+                --zsh <($out/bin/medewictl completion zsh)
+            '';
+        });
         levalog = build "levalog";
         levabak = build "levabak";
         levarestore = build "levarestore";

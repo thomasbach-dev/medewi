@@ -10,25 +10,26 @@ simulator (`cmd/levasim`), conformance suite (`conformance/`), capture
 tooling (`cmd/levacap`), the always-on daemon `medewid` with its client
 `medewictl`, the log decoder `levalog`, the offline settings-backup
 reader `levabak` and `levarestore`, which puts a backup's EEPROM image
-back on the machine. `medewictl apply` changes settings through medewid
+back on the machine. `medewictl settings apply` changes settings through medewid
 with the same kind of restore. The only writes to the machine are the
 power toggles and these restores.
 
 ## Documentation
 
 - [Use cases](docs/use-cases.md)
+- [Inventory workflow](docs/inventory-workflow.md): a new coffee to doses left, `status` and `check`
 - [Architecture](docs/architecture.md)
 - [Decision records](docs/decisions/)
 - [Phase 1 design](docs/design/2026-11-01-phase1-foundations.md)
 - [Capture-session runbook](docs/runbooks/capture-session.md) (first contact,
   conformance runs, firmware-flash gate; release the machine from medewid
-  first with `medewictl release`)
+  first with `medewictl machine release`)
 - [Firmware update](docs/runbooks/firmware-update.md): backup, medewid
   released and stopped, the vendor's flash (by the barista), the
   conformance gate and the settings diff
 - [Troubleshooting a lost connection](docs/runbooks/troubleshoot-connection.md)
 - [Restoring a backup](docs/runbooks/eeprom-restore.md) with `levarestore`,
-  or by hand as the fallback, and changing settings with `medewictl apply`
+  or by hand as the fallback, and changing settings with `medewictl settings apply`
   (bytes reach the bootloader port only through `levarestore` and
   medewid's apply; [decision 0009](docs/decisions/0009-bootloader-access.md))
 - [CLI conventions](docs/cli-conventions.md) (GNU-style `--long` options,
@@ -78,7 +79,7 @@ environment variables (flags win):
 | `MEDEWID_DISPLAY_FOR` | `--display-for` | `500ms`; at most `2s` |
 | `MEDEWID_RECONNECT_MAX` | `--reconnect-max` | `10s`, at least `1s`; cap of the reconnect backoff, so a power-on is noticed within it |
 | `MEDEWID_LOG_FLAVOUR` | `--log-flavour` | `text`; `systemd` drops timestamps and `level=` and prefixes syslog priorities for the journal |
-| `MEDEWID_BOOTLOADER_ADDR` | `--bootloader` | the machine's host, port 2323; for `medewictl apply`; its host must be the machine's host |
+| `MEDEWID_BOOTLOADER_ADDR` | `--bootloader` | the machine's host, port 2323; for `medewictl settings apply`; its host must be the machine's host |
 
 The API requires mutual TLS: set the server certificate, key and client CA.
 Every certificate the client CA signs is an admin. `--tls-metrics-ca`
@@ -234,17 +235,17 @@ apart. `/api/status` carries the latest LCD rows (`display`) and
 standby or a disconnect); `ready` is medewid's earlier "boiler at
 temperature". `[READY]` runs the event hook with `MEDEWI_EVENT=MACHINE_READY`
 and drives `medewi_machine_ready`. `POST /api/mark` (`{"text": "…"}`, the
-panel's Mark field or `medewictl mark`) writes `mark: …` into the raw log,
+panel's Mark field or `medewictl machine mark`) writes `mark: …` into the raw log,
 to find a moment again later. Design:
 [docs/design/2026-11-05-display-sampling.md](docs/design/2026-11-05-display-sampling.md).
 
 **Brew notes.** After tasting, you can attach a short note to a recorded
 brew: `POST /api/brews/{id}/note` with `{"text": "…"}`, or `medewictl
-note ID TEXT…`. The note goes into the brew's `notes` in the database, so
+brew note ID TEXT…`. The note goes into the brew's `notes` in the database, so
 it survives a restart, and `GET /api/brews` and `last_brew` in
 `/api/status` return it. A note is optional, one line, at most 200 bytes
 of UTF-8, without control characters; a new note replaces the old one,
-and `""` (`medewictl note --clear ID`) removes it. The ops panel does not
+and `""` (`medewictl brew note --clear ID`) removes it. The ops panel does not
 list brews yet, so it has no note field.
 
 NixOS module (`nixosModules.medewid`): options
@@ -272,49 +273,44 @@ server CA. Unset, the three files default to `client.crt`, `client.key` and
 `https://`, and an `http://` URL without it is refused.
 
 ```sh
-medewictl status
-medewictl power eco            # active | eco | standby
-medewictl mark pre-infusion over
-medewictl note 42 a bit sour, grind finer   # note on brew 42 (id from status' last_brew)
-medewictl note --clear 42                   # remove it
-medewictl backup [--out DIR] [--note TEXT]   # DIR defaults to $MEDEWICTL_BACKUP_DIR
-medewictl release --until=+1h30min  # free the machine; default +1h; also 15:00 (systemd.time)
-medewictl reclaim                   # take it back early
-medewictl apply --set 'PID 1/Eco=79'        # change a setting: plan, backup, question, restore, read-back
-medewictl settings > settings.json          # the settings as apply --json takes them; edit, then:
-medewictl apply --json settings.json        # only the edited lines change
-medewictl apply --status                    # the current or last apply
+medewictl status                       # the first glance: connection, machine, default recipe, counters
+medewictl check                        # what is not in order, with the command that fixes it
+medewictl brew list                    # the newest shots with their recipe (--all: with flushes)
+medewictl brew note 42 a bit sour, grind finer
+medewictl brew weigh 42 --in 18.2 --out 44
+medewictl brew move 42 --to 2          # a shot is linked once, when it ends; move it by hand
+medewictl recipe default 1             # new shots link to this recipe
+medewictl recipe set 1 --grind 2.2     # adds a version
+medewictl batch open 1                 # a package you opened; then: batch portion
+medewictl machine power eco            # active | eco | standby
+medewictl machine release --until=+1h30min   # free the machine; default +1h; also 15:00 (systemd.time)
+medewictl machine reclaim              # take it back early
+medewictl settings backup --out DIR    # DIR defaults to $MEDEWICTL_BACKUP_DIR
+medewictl settings apply --dry-run --set 'PID 1/Eco=79'   # change a setting: plan first, then a confirm
+medewictl maintenance add descale --note "citric acid"
+medewictl export --output export.json  # everything as one JSON document
 medewictl --insecure --url http://127.0.0.1:8080 status
-medewictl roaster add "Roaster One" --location Sampletown   # inventory: roaster list|add|set
-medewictl coffee add "medium roast A" --roaster 1 --roasted 2026-11-20   # coffee list|add|set
-medewictl drink add cappuccino                              # drink list|add|rename
-medewictl batch open 1                                      # batch list|open|portion|set|correct|finish|reopen
-medewictl batch portion 1 --grams-in 18 --basket "18 g basket" --doses 16
-medewictl machine read                                       # read the profiles and doses now; show|history
-medewictl profile list                                       # the library: list|show|set|archive|unarchive
-medewictl recipe add --batch 1 --drink 1 --temp 92 --grind 2.4 --out 45 --profile 1   # recipe list|add|set|show; a version names its profile
-medewictl recipe set 1 --grind 2.2 --note "a bit sour"      # adds a version
-medewictl recipe default 1                                  # new shots link to this recipe; none clears it
-medewictl recipe next 2                                     # the next shot only, for 30 minutes
-medewictl recipe describe 1 "spicy, dark chocolate"         # how the drink tastes: the line on the panel's button
-medewictl brews --limit 5                                   # the newest brews with their recipe
-medewictl brew show 42                                      # one brew: what it reported, and a levalog line for its raw log
-medewictl brew points 42 --every 1s                         # its curve from the database: pressure and setpoint, flow, volume, temperature
-medewictl brew move 42 --to 2                               # a shot is linked once, when it ends; move it by hand
-medewictl brew weigh 42 --in 18.2 --out 44                  # grams in and out of this shot
-medewictl maintenance add descale --note "citric acid"      # the maintenance log: add|list|set|remove; bare: last time per kind
-medewictl maintenance                                       # backflush-water ... water-filter: last day and "6 days ago", or never
-medewictl export --output export.json                       # everything as one JSON document, for an agent
-medewictl export --coffee 1                                 # one coffee with all its batches
-medewictl export --batch 1 --curve                          # one batch, with every shot's curve
-medewictl export --recipe 1 --since=-7d                     # one recipe, the shots of the last week
-medewictl batch open 1 --format json | jq .id               # --format json: one JSON document, for scripts
-medewictl recipe show 1 --format json | jq '.versions[0].profile_id'
 ```
+
+The list above is the common part. `medewictl --help` lists the command
+groups (overview, inventory, brewing, machine); `medewictl GROUP --help`
+has a group's workflow, commands and examples. How a new coffee goes from
+the shelf to a recipe with doses left: [docs/inventory-workflow.md](docs/inventory-workflow.md).
+
+Tab completion for bash and zsh comes from the same command table as the
+help pages. The Nix package installs it; otherwise add one line to your
+shell's startup file:
+
+```sh
+source <(medewictl completion zsh)    # or: source <(medewictl completion bash)
+```
+
+In zsh, `compinit` must have run first (`autoload -U compinit && compinit`
+in `~/.zshrc`, before this line); the script calls `compdef`.
 
 `--format json` is on every command that prints a record or a list: one
 JSON document on stdout with the daemon's field names, an array for a
-list. On `apply` it goes with `--dry-run` (the plan) and `--status`; there
+list. On `settings apply` it goes with `--dry-run` (the plan) and `--status`; there
 `--json FILE` stays the plan's input. See
 [docs/cli-conventions.md](docs/cli-conventions.md).
 
@@ -323,16 +319,16 @@ doses left per batch, but does not load a recipe onto the machine
 ([decision 0010](docs/decisions/0010-recipe-data-model.md)). A shot is
 linked once, when it ends: to the next recipe if you tapped one at or
 before the pump started, else to the default, else to nothing. Each linked shot
-counts one dose of its batch. `brews` shows where a shot ran with
+counts one dose of its batch. `brew list` shows where a shot ran with
 another profile or temperature than its recipe says, and may suggest the
 one other open recipe that fits. medewi never moves a shot by itself.
 
-`release` makes medewid give up the machine until the given time (it
-returns once the connection is closed, so `medewictl release && levacap …`
+`machine release` makes medewid give up the machine until the given time (it
+returns once the connection is closed, so `medewictl machine release && levacap …`
 works); the release survives a daemon restart and ends by itself, or with
-`reclaim`. The ops panel shows it with a Reclaim button.
+`machine reclaim`. The ops panel shows it with a Reclaim button.
 
-`backup` reads the controller settings and writes two files into `DIR`:
+`settings backup` reads the controller settings and writes two files into `DIR`:
 `<ts>_<fw>[_<note>].mcu.txt` and `.mcm.hex` (one timestamp for both), where
 `<ts>` looks like `2026-11-03T041500Z` and `<fw>` is the firmware version;
 `--note` adds `<note>`. A damaged MCu dump is refused. Read the files with
@@ -355,16 +351,16 @@ needs the machine released from medewid:
 ```sh
 MACHINE=machine.example:23
 SRC=$(ls private/backups/*_pre-restore.mcm.hex | tail -1)
-medewictl release --until=+1h
+medewictl machine release --until=+1h
 levarestore --machine "$MACHINE" "$SRC"
-medewictl reclaim
+medewictl machine reclaim
 ```
 
 The procedure, and what to do when a run fails, is in
 [docs/runbooks/eeprom-restore.md](docs/runbooks/eeprom-restore.md);
 `levarestore --help` has the outcomes.
 
-`medewictl apply` changes settings through medewid, with no release.
+`medewictl settings apply` changes settings through medewid, with no release.
 medewid makes a plan: it takes a fresh backup and sets the values in
 its image. medewictl saves the plan's two dumps as a backup (note
 `pre-apply-ID`, into `--out DIR` or `$MEDEWICTL_BACKUP_DIR`), shows each
@@ -377,7 +373,7 @@ the plan and stops; `--confirm ID --yes` confirms it later, for an
 agent after the barista's yes. A failed apply stays open until the
 barista runs `--retry ID`, `--rollback ID` or `--close`
 ([decision 0009](docs/decisions/0009-bootloader-access.md); the
-runbook's part "With `medewictl apply`").
+runbook's part "With `medewictl settings apply`").
 
 ### Local trial run without TLS
 
@@ -417,13 +413,13 @@ Terminal 2, the client:
 ```sh
 MEDEWI_BIN=$HOME/tmp/medewi-bin
 export MEDEWID_URL=http://127.0.0.1:8080
-"$MEDEWI_BIN/medewictl" --insecure status
-"$MEDEWI_BIN/medewictl" --insecure power eco        # active | eco | standby
+"$MEDEWI_BIN/medewictl" --insecure machine status
+"$MEDEWI_BIN/medewictl" --insecure machine power eco      # active | eco | standby
 mkdir -p private/backups
-"$MEDEWI_BIN/medewictl" --insecure backup --out private/backups
+"$MEDEWI_BIN/medewictl" --insecure settings backup --out private/backups
 ```
 
-Pull a flush and a shot: they appear in `medewictl status` (`last_brew`)
+Pull a flush and a shot: they appear in `medewictl machine status` (`last_brew`)
 and under `$MEDEWID_URL/api/brews`; counters are at `$MEDEWID_URL/metrics`.
 
 ## Build and test

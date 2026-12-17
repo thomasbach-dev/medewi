@@ -531,3 +531,45 @@ func TestDropSuggestion(t *testing.T) {
 		t.Errorf("unknown brew: %v, want ErrNotFound", err)
 	}
 }
+
+// Dialing in is a normal recipe on a batch that is not portioned yet: its
+// trial shots link like any shot, but only shots started at or after
+// PortionedAt use up doses.
+func TestTrialShotsBeforePortioningDoNotUseDoses(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	cid := addTestCoffee(t, s, "medium roast A")
+	b, err := s.AddBatch(ctx, cid, "2026-12-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := choiceRecipe(t, s, b) // on the batch before its portioning
+	if err := s.SetDefault(ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	trial := shotAt(t, s, at10(5, 0))
+	link(t, s, trial, "default")
+
+	p := Portion{GramsIn: 18, Basket: "18 g", Doses: 16, FrozenOn: "2026-12-01"}
+	if err := s.PortionBatch(ctx, b, p, at10(30, 0)); err != nil {
+		t.Fatal(err)
+	}
+	left := func(want int) {
+		t.Helper()
+		got, err := s.Batch(ctx, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := got.DosesLeft(); d == nil || *d != want {
+			t.Errorf("DosesLeft = %v, want %d", d, want)
+		}
+	}
+	left(16)
+	wantLinked(t, s, trial, "default", r, 1)
+
+	later := shotAt(t, s, at10(45, 0))
+	link(t, s, later, "default")
+	wantLinked(t, s, later, "default", r, 1)
+	left(15)
+	wantLinked(t, s, trial, "default", r, 1)
+}

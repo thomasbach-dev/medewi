@@ -16,7 +16,7 @@ import (
 type FormValue struct{ Path, Value string }
 
 // ApplyForm lists the settings of img an apply can set, in the form
-// medewictl apply --json takes: the entries with an MCu path starting
+// medewictl settings apply --json takes: the entries with an MCu path starting
 // with prefix, not a guess, and with a byte in the region the checksum
 // is known to cover (Set changes no byte outside it). Each value is the
 // menu's form of the image's bytes (Menu: "-", a word, on or off, a time

@@ -183,7 +183,7 @@ func eepromRows(b *backup.Backup, fw, prefix string, hideUnset bool, ls *layouts
 }
 
 // showApply prints the settings of one backup's EEPROM image that an
-// apply can set, as the JSON object medewictl apply --json takes.
+// apply can set, as the JSON object medewictl settings apply --json takes.
 func showApply(bks []backup.Backup, firmware, prefix string, hideUnset bool, stdout, stderr io.Writer) int {
 	if len(bks) != 1 {
 		return fail(stderr, 2, "--format apply takes exactly one backup, found %d", len(bks))

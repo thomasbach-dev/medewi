@@ -37,7 +37,7 @@ before:
 - **The EEPROM layout.** medewi knows the layout for firmware 3.2 only
   (`levabak layout`). An image only fits the firmware version it came
   from (firmware manual p. 58, [decision 0007](../decisions/0007-settings-write-mechanisms.md)).
-  On a firmware without a known layout `medewictl apply` and the machine
+  On a firmware without a known layout `medewictl settings apply` and the machine
   reads are refused, and `levarestore` refuses every image made on
   another version.
 - **The settings.** Whether an update keeps them is not known; plan for
@@ -67,16 +67,16 @@ comparison.
    (2323)", "The line is shared"). A backup sends `MCb` and `MCf`: `b` and
    `f` are menu keys too, and `f` erases the firmware. So medewid is
    released and stopped (section 2), and no `levacap`, `levarestore`,
-   `medewictl backup` or `medewictl apply` runs until the flash is over.
+   `medewictl settings backup` or `medewictl settings apply` runs until the flash is over.
 3. **No old image onto the new firmware.** Not with `levarestore`, not
-   with `medewictl apply`, not by hand, until a layout for the new
+   with `medewictl settings apply`, not by hand, until a layout for the new
    firmware is known (step 4.6).
 4. **Backups and captures are private.** They hold the license key. They
    stay in the gitignored `private/` directory and are never committed.
    The vendor's XML and help text are not committed either.
 5. **The hard rules of `CLAUDE.md` hold throughout.** An agent contacts
    the machine only when the barista asks, and asks before every
-   `levarestore` run and every `medewictl apply --confirm`, `--retry` or
+   `levarestore` run and every `medewictl settings apply --confirm`, `--retry` or
    `--rollback`.
 
 ## Prerequisites
@@ -94,7 +94,7 @@ comparison.
   `MEDEWI_MACHINE_ADDR` and `MEDEWI_XML_PATH` set (`.envrc`, see the
   README's Configuration section) and `medewictl` set up for medewid.
   ssh access to brewhost with `sudo`.
-- No apply open: `medewictl apply --status` shows `no apply` or a
+- No apply open: `medewictl settings apply --status` shows `no apply` or a
   `closed` apply. An open apply holds images for the old firmware; close
   it first ([eeprom-restore.md](eeprom-restore.md), "An apply is open").
 
@@ -103,8 +103,8 @@ comparison.
 ### 1.1 medewid's state
 
 ```sh
-medewictl status
-medewictl apply --status
+medewictl machine status
+medewictl settings apply --status
 ```
 
 Expected: `connected: true`, `spec_ok: true`, `released_until: none`,
@@ -115,7 +115,7 @@ medewid holds the machine for steps 1.2 and 1.3.
 
 ```sh
 D=private/backups
-medewictl backup --out "$D" --note pre-flash
+medewictl settings backup --out "$D" --note pre-flash
 levabak check "$D"/*_pre-flash.*
 ```
 
@@ -126,7 +126,7 @@ Its file names carry the old firmware version.
 ### 1.3 Note the firmware and the XML
 
 ```sh
-OLD_FW=$(medewictl status | sed -n 's/^firmware: //p'); echo "$OLD_FW"
+OLD_FW=$(medewictl machine status | sed -n 's/^firmware: //p'); echo "$OLD_FW"
 echo "$MEDEWI_XML_PATH"
 ```
 
@@ -143,7 +143,7 @@ medewid for long enough to cover the whole update, up to the gate
 (section 2 says why the release alone is not enough for the flash):
 
 ```sh
-medewictl release --until=+4h
+medewictl machine release --until=+4h
 ```
 
 Then, in the repo, on the old firmware:
@@ -203,7 +203,7 @@ stays off the machine until the release ends.
 
 A stop waits for a running bootloader session of an apply
 ([deployment.md](../deployment.md), "Changing settings with `medewictl
-apply`"). With no apply open (Prerequisites) there is none.
+settings apply`"). With no apply open (Prerequisites) there is none.
 
 ## 3. The flash
 
@@ -296,7 +296,7 @@ stop as for a failed `help` above: medewid sends these commands too.
 
 **The firmware version did not change.** If the new banner shows the
 same version as before, medewi's tools cannot tell the two firmwares
-apart: `levarestore` and `medewictl apply` would take images and the
+apart: `levarestore` and `medewictl settings apply` would take images and the
 layout of the old one. Treat it as a new firmware all the same until
 step 4.6 shows that the layout holds.
 
@@ -347,11 +347,11 @@ Expected: `active`. The release of step 1.4 may still hold: then
 medewid starts without touching the machine. Hand it back:
 
 ```sh
-medewictl reclaim
-medewictl status
+medewictl machine reclaim
+medewictl machine status
 ```
 
-After `reclaim` medewid dials at once. Expected after a few seconds: `connected: true`, `spec_ok: true`,
+After `machine reclaim` medewid dials at once. Expected after a few seconds: `connected: true`, `spec_ok: true`,
 `firmware:` with the new version, `released_until: none`. In the
 journal (`journalctl -u medewid`): `medewid serving … spec=NAME` with
 the new name, `connected … firmware=NEW`, `reports started`. A line
@@ -369,7 +369,7 @@ verify").
 
 ```sh
 D=private/backups
-medewictl backup --out "$D" --note post-flash
+medewictl settings backup --out "$D" --note post-flash
 levabak check "$D"/*_post-flash.*
 OLD=$(ls "$D"/*_pre-flash.mcu.txt | tail -1); echo "$OLD"
 NEW=$(ls "$D"/*_post-flash.mcu.txt | tail -1); echo "$NEW"
@@ -407,7 +407,7 @@ levabak --firmware "$NEW_FW" layout
 `no layout for firmware ...` (exit 1) means medewi does not know where
 the new firmware keeps its settings. Then, until a layout exists:
 
-- `medewictl apply` refuses every plan (`no layout for this firmware`).
+- `medewictl settings apply` refuses every plan (`no layout for this firmware`).
 - Machine reads (`medewictl machine read`, and the one after each
   backup) are refused with `no layout for firmware ...`; the profile
   library keeps the last read from the old firmware.
@@ -439,7 +439,7 @@ For the first days on the new firmware:
   medewid's start has no `spec lacks field; its value stays unknown`; a
   field the new XML lacks or renamed shows up there.
 - The panel shows temperature, setpoint and mode; a flush and a shot are
-  recorded (`medewictl brews --limit 5`) with sensible curves
+  recorded (`medewictl brew list --limit 5`) with sensible curves
   (`medewictl brew show ID`).
 - The machine's own behaviour: READY, eco, standby, programs. The facts
   in [machine-behaviour.md](../machine-behaviour.md) were seen on 3.2; a

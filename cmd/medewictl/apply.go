@@ -77,11 +77,17 @@ func applyFail(w io.Writer, code int, format string, a ...any) int {
 func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done bool) {
 	fs := pflag.NewFlagSet("apply", pflag.ContinueOnError)
 	fs.SetOutput(e.stderr)
+	fs.Usage = func() {
+		spec, _ := lookupCmd("settings", "apply")
+		writeCmdHead(e.stderr, spec)
+		fs.PrintDefaults()
+		writeCmdTail(e.stderr, spec)
+	}
 	cfg.register(fs)
 	var sets []string
 	var jsonFile, confirmID, retryID, rollbackID, format string
-	fs.StringArrayVar(&sets, "set", nil, "change the setting PATH to VALUE ('PATH=VALUE', split at the first =); repeatable; PATH as levabak show prints it (see medewictl --help)")
-	fs.StringVar(&jsonFile, "json", "", "INPUT: send FILE (- for stdin) as the plan: one flat JSON object of strings, {\"PATH\": \"VALUE\"}; a key given twice: the last one wins; medewictl settings writes one with every setting")
+	fs.StringArrayVar(&sets, "set", nil, "change the setting PATH to VALUE ('PATH=VALUE', split at the first =); repeatable; PATH as levabak show prints it (see medewictl settings apply --help)")
+	fs.StringVar(&jsonFile, "json", "", "INPUT: send FILE (- for stdin) as the plan: one flat JSON object of strings, {\"PATH\": \"VALUE\"}; a key given twice: the last one wins; medewictl settings show writes one with every setting")
 	fs.StringVar(&format, "format", "text", "OUTPUT: text, or json, the plan (with --dry-run) or the status as one JSON document; not the --json input")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "make the plan, show it, save the backup, and stop")
 	fs.BoolVar(&o.allow, "allow-out-of-range", false, "take a value outside the range the menu offers; the plan marks it, with a warning")
@@ -120,7 +126,7 @@ func parseApply(cfg *config, args []string, e env) (o applyOpts, code int, done 
 				return usageErr("--%s needs an ID (the plan's id)", f.name)
 			}
 			if !isApplyID(f.id) {
-				return usageErr("--%s wants an apply id, such as k3f9x2 (see medewictl apply --status); got %q", f.name, f.id)
+				return usageErr("--%s wants an apply id, such as k3f9x2 (see medewictl settings apply --status); got %q", f.name, f.id)
 			}
 			o.action, o.id = f.name, f.id
 		}
@@ -278,7 +284,7 @@ func (c *applyClient) plan(o applyOpts) int {
 	if resp.StatusCode != http.StatusOK {
 		code := c.fail("plan refused (%s): %s", resp.Status, apiError(body))
 		if resp.StatusCode == http.StatusBadRequest {
-			c.fail(`paths are those of "levabak show"; see medewictl --help`)
+			c.fail(`paths are those of "levabak show"; see medewictl settings apply --help`)
 		}
 		return code
 	}
@@ -297,12 +303,12 @@ func (c *applyClient) plan(o applyOpts) int {
 	sum := planText(p, c.e.now()) + backupLine + costText(p)
 	if o.dryRun {
 		c.out(sum)
-		c.out(fmt.Sprintf("dry run: nothing applied. Next: medewictl apply --confirm %s (asks at the terminal), "+
-			"or after the person's yes: medewictl apply --confirm %s --yes\n", p.ID, p.ID))
+		c.out(fmt.Sprintf("dry run: nothing applied. Next: medewictl settings apply --confirm %s (asks at the terminal), "+
+			"or after the person's yes: medewictl settings apply --confirm %s --yes\n", p.ID, p.ID))
 		return 0
 	}
 	hint := fmt.Sprintf("no terminal to ask on: plan %s was not applied. "+
-		"Run with --dry-run, show the plan, and after a yes run: medewictl apply --confirm %s --yes", p.ID, p.ID)
+		"Run with --dry-run, show the plan, and after a yes run: medewictl settings apply --confirm %s --yes", p.ID, p.ID)
 	if code := c.ask(sum, hint); code != 0 {
 		return code
 	}
@@ -315,7 +321,7 @@ func (c *applyClient) plan(o applyOpts) int {
 // old image's path ("" without dir).
 func (c *applyClient) saveBackup(id, firmware, dir, what string) (line, oldImage string, code int) {
 	if dir == "" {
-		return "pre-apply backup: kept in medewid; save it with medewictl apply --status --out DIR\n", "", 0
+		return "pre-apply backup: kept in medewid; save it with medewictl settings apply --status --out DIR\n", "", 0
 	}
 	type dump struct {
 		ext  string
@@ -523,7 +529,7 @@ func (c *applyClient) confirm(id string, yes bool) int {
 	}
 	switch {
 	case p != nil && p.ID == id && p.State != "planned":
-		return c.fail("apply %s was already confirmed; see: medewictl apply --status", id)
+		return c.fail("apply %s was already confirmed; see: medewictl settings apply --status", id)
 	case p == nil || p.ID != id:
 		return c.ranOut(id)
 	}
@@ -532,7 +538,7 @@ func (c *applyClient) confirm(id string, yes bool) int {
 		c.out(sum)
 	} else {
 		hint := fmt.Sprintf("no terminal to ask on: plan %s was not applied. "+
-			"After a yes to the plan shown by --dry-run, run: medewictl apply --confirm %s --yes", id, id)
+			"After a yes to the plan shown by --dry-run, run: medewictl settings apply --confirm %s --yes", id, id)
 		if code := c.ask(sum, hint); code != 0 {
 			return code
 		}
@@ -561,7 +567,7 @@ func (c *applyClient) restart(action, id string, yes bool) int {
 	if yes {
 		c.out(sum)
 	} else {
-		hint := fmt.Sprintf("no terminal to ask on: nothing was sent. After a yes, run: medewictl apply --%s %s --yes", action, id)
+		hint := fmt.Sprintf("no terminal to ask on: nothing was sent. After a yes, run: medewictl settings apply --%s %s --yes", action, id)
 		if code := c.ask(sum, hint); code != 0 {
 			return code
 		}
@@ -599,13 +605,13 @@ func (c *applyClient) follow(id, oldImage string) int {
 		}
 		if err != nil {
 			if fails++; fails >= 3 {
-				return c.fail("lost medewid; the apply runs on: medewictl apply --status")
+				return c.fail("lost medewid; the apply runs on: medewictl settings apply --status")
 			}
 			continue
 		}
 		fails = 0
 		if a.ID != id {
-			return c.fail("medewid shows apply %s, not %s; see medewictl apply --status", a.ID, id)
+			return c.fail("medewid shows apply %s, not %s; see medewictl settings apply --status", a.ID, id)
 		}
 		printed = min(printed, len(a.Steps))
 		for _, s := range a.Steps[printed:] {
@@ -622,7 +628,7 @@ func (c *applyClient) follow(id, oldImage string) int {
 			c.openEnd(c.e.stderr, *a, oldImage)
 			return 1
 		default:
-			return c.fail("unexpected state %s; see: medewictl apply --status", a.State)
+			return c.fail("unexpected state %s; see: medewictl settings apply --status", a.State)
 		}
 	}
 }
@@ -645,7 +651,7 @@ func (c *applyClient) closedEnd(a apijson.Apply) int {
 	case "applied", "rolled-back":
 		return 0
 	case "applied-unchecked":
-		_, _ = fmt.Fprintln(c.e.stderr, "medewictl: warning: the image was sent and read back, but the settings as the machine shows them were not checked; look at them with medewictl backup and levabak show")
+		_, _ = fmt.Fprintln(c.e.stderr, "medewictl: warning: the image was sent and read back, but the settings as the machine shows them were not checked; look at them with medewictl settings backup and levabak show")
 		return 0
 	}
 	return 1
@@ -653,19 +659,19 @@ func (c *applyClient) closedEnd(a apijson.Apply) int {
 
 // openEnd says that the apply is open and what to do.
 func (c *applyClient) openEnd(w io.Writer, a apijson.Apply, oldImage string) {
-	retry := fmt.Sprintf("  medewictl apply --retry %s      send the new settings again\n", a.ID)
-	rollback := fmt.Sprintf("  medewictl apply --rollback %s   send the old settings\n", a.ID)
+	retry := fmt.Sprintf("  medewictl settings apply --retry %s      send the new settings again\n", a.ID)
+	rollback := fmt.Sprintf("  medewictl settings apply --rollback %s   send the old settings\n", a.ID)
 	lines := retry + rollback
 	if a.Advice == "rollback" {
-		rollback = fmt.Sprintf("  medewictl apply --rollback %s   send the old settings (advised: the bootloader refused the image)\n", a.ID)
+		rollback = fmt.Sprintf("  medewictl settings apply --rollback %s   send the old settings (advised: the bootloader refused the image)\n", a.ID)
 		lines = rollback + retry
 	}
 	if a.Advice == "" {
 		lines = "Either way works here: --retry sends the new settings, --rollback the old ones.\n" + lines
 	}
 	_, _ = fmt.Fprintf(w, "The apply %s is open. The machine may show wrong settings.\n%s"+
-		"  medewictl apply --close             close it, after a repair by other means\n"+
-		"To see what the machine holds now: medewictl backup --out DIR, then levabak diff with the pre-apply backup.\n", a.ID, lines)
+		"  medewictl settings apply --close             close it, after a repair by other means\n"+
+		"To see what the machine holds now: medewictl settings backup --out DIR, then levabak diff with the pre-apply backup.\n", a.ID, lines)
 	if oldImage != "" {
 		_, _ = fmt.Fprintf(w, "The old image: %s\n", oldImage)
 	}

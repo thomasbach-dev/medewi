@@ -347,7 +347,7 @@ type MaintenanceLast struct {
 }
 
 // Settings are the machine's settings an apply can set, in the menu's
-// order: GET /api/settings. medewictl settings prints them as the one
+// order: GET /api/settings. medewictl settings show prints them as the one
 // JSON object apply --json takes.
 type Settings struct {
 	Settings []Setting `json:"settings"`
@@ -358,4 +358,46 @@ type Settings struct {
 type Setting struct {
 	Path  string `json:"path"`
 	Value string `json:"value"`
+}
+
+// Overview is GET /api/overview: what status prints.
+type Overview struct {
+	Counts        Counts          `json:"counts"`
+	DefaultRecipe *OverviewRecipe `json:"default_recipe"` // nil: none set
+	LastShot      *time.Time      `json:"last_shot"`      // start of the newest shot; nil without
+	Attention     int             `json:"attention"`      // len(Check.Problems)
+}
+
+// Counts are the overview's numbers.
+type Counts struct {
+	Shots       int `json:"shots"`
+	Coffees     int `json:"coffees"`
+	OpenBatches int `json:"open_batches"`
+}
+
+// OverviewRecipe is the default recipe, named.
+type OverviewRecipe struct {
+	ID         int64  `json:"id"`
+	CoffeeName string `json:"coffee_name"`
+	DrinkName  string `json:"drink_name"`
+}
+
+// Problem is one thing GET /api/check finds not in order. The fields set
+// depend on Kind: coffee-no-batch, batch-no-doses, batch-unportioned,
+// batch-no-recipe, shots-unlinked, spec-not-ok, apply-open, read-stale.
+type Problem struct {
+	Kind       string  `json:"kind"`
+	CoffeeID   *int64  `json:"coffee_id,omitempty"`
+	CoffeeName string  `json:"coffee_name,omitempty"`
+	BatchID    *int64  `json:"batch_id,omitempty"`
+	RecipeID   *int64  `json:"recipe_id,omitempty"` // the batch's only recipe, if exactly one
+	ShotIDs    []int64 `json:"shot_ids,omitempty"`  // newest first, at most 5
+	MoreShots  int     `json:"more_shots,omitempty"`
+	Reason     string  `json:"reason"`
+}
+
+// Check is GET /api/check: what is not in order, with shots since Since.
+type Check struct {
+	Since    time.Time `json:"since"`
+	Problems []Problem `json:"problems"` // never null
 }

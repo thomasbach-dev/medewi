@@ -63,7 +63,7 @@ hold for every restore:
 
 - `levarestore` (`cmd/levarestore`), run by a person or by an agent
   after point 5.
-- medewid's apply (`medewictl apply`,
+- medewid's apply (`medewictl settings apply`,
   [design](../superpowers/specs/2026-12-04-medewid-apply-design.md)),
   added by the PR that built it, with the operator's approval of its
   design. It meets the five points like this:
@@ -84,7 +84,7 @@ hold for every restore:
      and the cost; the confirm names the plan's id. A retry and a
      rollback each need their own yes.
   5. An agent asks first: the rule in `CLAUDE.md` covers
-     `medewictl apply` with `--confirm`, `--retry` and `--rollback`, and
+     `medewictl settings apply` with `--confirm`, `--retry` and `--rollback`, and
      the committed Claude Code settings carry "ask" rules for them.
 
 **The first runs.** Until the tool had restored and read back an image
@@ -95,7 +95,7 @@ identical ([machine-behaviour.md](../machine-behaviour.md), section
 "Bootloader port (2323)"). The condition is met, and `CLAUDE.md` no
 longer carries it for `levarestore`. medewid's apply has its own first
 run: until it is recorded, `CLAUDE.md` says that agents do not use
-`medewictl apply` with `--yes` against the machine.
+`medewictl settings apply` with `--yes` against the machine.
 
 ## Consequences
 
@@ -121,8 +121,8 @@ run: until it is recorded, `CLAUDE.md` says that agents do not use
   the early close works: the read-back was identical.
 - That an agent asks first is a rule, not a lock. Three things stand
   behind it: a permission rule of the kind "ask" for `levarestore`
-  (and for `medewictl apply` with `--confirm`, `--retry`, `--rollback`
+  (and for `medewictl settings apply` with `--confirm`, `--retry`, `--rollback`
   or `--close`) in the committed Claude Code settings, the address
   that `levarestore --yes` wants on the command line, and medewid
   itself, which holds the machine in normal operation. A restore that nobody prepared with
-  `medewictl release` stops at "another client holds the machine".
+  `medewictl machine release` stops at "another client holds the machine".

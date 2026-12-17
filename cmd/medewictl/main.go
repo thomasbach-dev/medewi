@@ -45,186 +45,7 @@ func (c *config) register(fs *pflag.FlagSet) {
 	fs.BoolVar(&c.insecure, "insecure", c.insecure, "plain HTTP without certificates, for a medewid run with --insecure-http (needs an http:// URL)")
 }
 
-func usage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, `usage: medewictl [--url U] [--cert F] [--key F] [--ca F] [--insecure] <subcommand>
-
-  status
-  power active|eco|standby
-  mark TEXT...              note TEXT in medewid's raw traffic log
-  note ID TEXT...           set the note of brew ID (one line, at most 200
-                             bytes; ID as in status' last_brew)
-  note --clear ID           remove the note of brew ID
-  backup [--out DIR|-] [--note TEXT]
-                             save MCu and MCm; --out defaults to
-                             $MEDEWICTL_BACKUP_DIR; --note TEXT is appended to both
-                             file names (letters, digits, . - _ kept, others
-                             become _)
-  settings [--path PREFIX]   the settings an apply can set, read from the
-                             machine now (an MCu and an MCm dump, like
-                             backup: seconds on the line; it writes nothing),
-                             printed as the JSON object apply --json takes,
-                             one setting per line; applied unedited, every
-                             line is "already set"; --path keeps one menu
-  release [--until TIME]     free the machine (default +1h; e.g. +1h30min, 15:00)
-  reclaim                    take it back now
-  apply --set 'PATH=VALUE' [--set ...] [--dry-run [--format json]] [--out DIR]
-  apply --json FILE [--dry-run [--format json]] [--out DIR]
-                             change settings: shows the plan and its cost,
-                             saves a backup (--out, default
-                             $MEDEWICTL_BACKUP_DIR), asks on the terminal;
-                             FILE (- for stdin) is one JSON object of strings,
-                             {"PATH": "VALUE"}; a key given twice: the last wins;
-                             settings writes one with every setting
-                             --allow-out-of-range takes a value outside the
-                             range the menu offers, marked in the plan
-  apply --confirm ID [--yes] confirm a plan (--yes: the barista said yes to it);
-                             prints the plan first, then asks or (--yes) goes on
-  apply --retry ID [--yes]   open apply: send the new settings again
-  apply --rollback ID [--yes]
-                             open apply: send the old settings
-  apply --close              close an open apply without a restore
-  apply --status [--out DIR] show the current or last apply; with --out,
-                             save its pre-apply backup: the settings from
-                             before the apply, not a new read of the machine
-
-  roaster list
-  roaster add NAME [--location CITY] [--website URL] [--notes TEXT]
-  roaster set ID [--name NAME] [--location CITY] [--website URL] [--notes TEXT]
-  coffee list
-  coffee add NAME [--roaster ID] [--roasted DATE] [--frozen DATE] [--notes TEXT]
-  coffee set ID [--name NAME] [--roaster ID|none] [--roasted DATE|none]
-                [--frozen DATE|none] [--notes TEXT]
-  drink list
-  drink add NAME
-  drink rename ID NAME       the inventory records; set changes only the
-                             fields given; DATE is 2026-11-24, today, ...
-  batch list [--all]
-  batch open COFFEE_ID [--opened DATE]
-  batch portion ID --grams-in G --basket TEXT --doses N [--frozen DATE]
-  batch set ID [--opened DATE] [--grams-in G] [--basket TEXT] [--doses N]
-               [--frozen DATE]
-  batch correct ID --by=N    add N (may be negative) to the correction
-  batch finish ID
-  batch reopen ID            a batch is one portioning of a coffee; --opened and
-                             --frozen take a DATE too
-                             add and open print the new record; its id is the
-                             first #N on the first line
-  recipe [list] [--all]
-  recipe add --batch ID --drink ID --temp C --grind TEXT --out G
-             --profile ID [--dose NAME] [--dose-ml ML] [--note TEXT]
-  recipe set ID [--temp C] [--grind TEXT] [--out G] [--dose NAME]
-             [--dose-ml ML|none] [--profile ID] [--note TEXT]
-                             adds a version; without --profile it keeps the
-                             current version's profile
-  recipe show ID             the versions, newest first
-  recipe default ID|none     the recipe a new shot links to
-  recipe next ID|none        the recipe of the next shot, for 30 minutes
-  recipe describe ID TEXT    one line on how the drink tastes, for the
-                             panel; "" clears it
-
-  brews [--since T] [--until T] [--limit N]
-                             the newest brews (default 20) with their recipe
-  brew show ID               one brew, with what it reported and a
-                             levalog -s/-u line (UTC) for its raw log
-  brew points ID [--every SPAN]
-                             the brew's curve, one row per stored sample:
-                             run time from pump start (s), pressure and its
-                             setpoint (bar), flow (ml/s), volume (ml; - above
-                             999 ml), flow-meter ticks, temperature and its
-                             setpoint (°C), heat (%); - is not known. --every
-                             (e.g. 0.5s): one row per bucket of run time,
-                             each value the last one in it, as levalog
-                             events --every; json is the array of points
-  brew move ID (--to RECIPE | --suggested | --none)
-  brew weigh ID [--in G|none] [--out G|none]
-                             the one not given is kept
-  brew drop-suggestion ID    a shot links once, when it ends; only brew move
-                             changes it later
-
-  export [--coffee ID | --batch ID | --recipe ID] [--since T] [--until T]
-         [--curve] [--output FILE]
-                             coffees, recipes with every version, their shots
-                             and profiles as one JSON document, for an agent;
-                             --since/--until limit the shots
-
-  machine read               read the machine's profiles and doses now
-  machine show               the last read; STALE when the machine has moved on
-  machine history [--limit N]
-                             one line per read, newest first
-  profile [list] [--all]     the profile library (--all: with archived ones)
-  profile show ID            the points, the lineage, the slots that hold it
-  profile set ID [--name TEXT] [--made-from ID|none]
-  profile archive ID
-  profile unarchive ID       a profile is never changed or deleted; only its
-                             name, its "made from" and its archive mark are
-
-  maintenance [last]         the last time each kind was done, never if not
-  maintenance list [--kind KIND] [--since T] [--until T] [--limit N]
-                             the log, newest first (default 20)
-  maintenance add KIND [--at TIME] [--note TEXT]
-                             enter what was done (--at default: now)
-  maintenance set ID [--kind KIND] [--at TIME] [--note TEXT]
-  maintenance remove ID      correct an entry, or delete a wrong one
-                             KIND is backflush-water, backflush-detergent,
-                             descale, group-gasket, shower-screen or
-                             water-filter
-
-  --format json, after the action, on every command that prints a record
-  or a list (not on power, mark, note, release, reclaim, backup, export,
-  settings, recipe default|next, apply --confirm|--retry|--rollback|--close):
-  one JSON document on stdout, in two-space indent, with the daemon's own
-  field names; an object for one record, an array for a list ([] when
-  empty); text stays the default. A failed command prints no document,
-  only its error on stderr. The shapes: recipe show is the recipe with a
-  "versions" array; recipe add|set and batch finish carry the daemon's
-  "warnings" or "cleared"; machine read is {"read", "changed"} and
-  machine show {"read", "stale", "stale_label", "last_refusal"};
-  profile list and machine history are the arrays of profiles and reads;
-  brew points is the array of points (with --every, of buckets);
-  apply --dry-run is the plan and apply --status the apply (null if none).
-  In apply, --json FILE is the plan's input, --format json the output.
-  Every record has an "id": ID=$(medewictl batch open 3 --format json | jq .id)
-
-  e.g. medewictl apply --out ~/backups --set 'PID 1/Eco=79'
-       medewictl apply --dry-run --set 'PID 1/Eco=79'
-       medewictl settings > settings.json   # edit it, then:
-       medewictl apply --json settings.json
-
-  PATH is a setting's path as levabak show prints it. Take a backup
-  and list it:
-       medewictl backup --out DIR
-       levabak show --path 'PID 1/' DIR    # the settings of one menu, with their paths
-  Some names appear in more than one menu; the unit tells them apart
-  (minutes, degrees).
-  To check a plan's paths and values offline, with no image written:
-       levabak write --check --newest --set 'PATH=VALUE' DIR   # levabak write --help
-  VALUE is a number as levabak show prints it; the unit may be left out
-  (50 or 50min); - means "not set" where the setting has that.
-  Some words stand for their number (End: STOP; see levabak write --help);
-  a switch takes on and off (Profiles/Execute PI=off), not the MCu's /.
-  Times take minutes and seconds (03m:30s, 3:30, 00m:02.5s) or seconds (2.5s);
-  a pump power is a phase angle (88 or 88°), not a flow rate; a
-  Ramp & Soak target is PID, -, an output (40%) or a setpoint (105.0°).
-  medewictl settings writes the menu's forms (00m:02.5s, SUSTAIN, on, -),
-  and the plan shows old and new values that way (SUSTAIN (1), on, -).
-  The warm-up flushes and the Ramp & Soak points stay as the menu keeps
-  them: active ones first, sorted by time; a plan that breaks that order
-  is refused (set Duration 0 to switch a flush off).
-  A value that would change the entry to one outside the range the menu
-  offers is refused, where the layout knows one (levabak layout, column
-  range); setting the value the machine already holds is no change. With --allow-out-of-range
-  the plan takes it, marks its line OUT OF RANGE and warns: how the
-  firmware treats it is not known. It lifts the range check only, and
-  only for the plan it is given with; a retry or rollback sends the
-  stored image as it is.
-
-Defaults come from $MEDEWID_URL (e.g. https://brewhost:8443),
-$MEDEWICTL_CERT, $MEDEWICTL_KEY and $MEDEWICTL_CA; unset cert,
-key and ca fall back to client.crt, client.key and ca.crt in
-$XDG_CONFIG_HOME/medewi (~/.config/medewi).
---insecure talks plain HTTP to a medewid started with --insecure-http
-(e.g. --url http://127.0.0.1:8080); it never skips certificate checks.`)
-}
+func usage(w io.Writer) { writeBare(w) }
 
 // oldNames maps the retired certificate variables to their new names.
 var oldNames = [][2]string{
@@ -273,6 +94,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 // isTerminal reports whether f is a character device, as a terminal is.
 
 func runEnv(args []string, e env) int {
+	if len(args) > 0 && args[0] == "__complete" { // hidden: the completion scripts call it
+		return completeMain(args[1:], e)
+	}
 	stderr := e.stderr
 	cfg := &config{
 		url:  os.Getenv("MEDEWID_URL"),
@@ -300,6 +124,9 @@ func runEnv(args []string, e env) int {
 	if len(rest) == 0 {
 		usage(stderr)
 		return 2
+	}
+	if hint, ok := movedHint(rest); ok {
+		return usageErr(e, "%s", hint)
 	}
 	sub, rest := rest[0], rest[1:]
 	if f, ok := recordCommands[sub]; ok {

@@ -15,20 +15,13 @@ import (
 	"github.com/thomasbach-dev/medewi/apijson"
 )
 
-// The commands that watch and steer medewid and the machine: status,
-// power, mark, note, backup, release and reclaim.
-func init() {
-	recordCommands["status"] = statusMain
-	recordCommands["power"] = powerMain
-	recordCommands["mark"] = markMain
-	recordCommands["note"] = noteMain
-	recordCommands["backup"] = backupMain
-	recordCommands["release"] = releaseMain
-	recordCommands["reclaim"] = reclaimMain
-}
+// The commands that watch and steer medewid and the machine: machine
+// status, power, mark, release and reclaim, note (under brew) and backup
+// (under settings).
 
-func statusMain(cfg *config, args []string, e env) int {
-	c := newAction(cfg, e, "status", "", "status")
+// machineStatusMain is machine status: the daemon's /api/status as it is.
+func machineStatusMain(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "machine", "status", "machine status [--format json]")
 	c.formatFlag()
 	if code, done := c.parse(args, 0); done {
 		return code
@@ -98,13 +91,13 @@ func printStatus(w io.Writer, s *apijson.Status) {
 // powerMain switches the machine's power. A failed switch also names the
 // state the machine is in: the daemon reads it back after the write.
 func powerMain(cfg *config, args []string, e env) int {
-	c := newAction(cfg, e, "power", "", "power active|eco|standby")
+	c := newAction(cfg, e, "machine", "power", "machine power active|eco|standby")
 	if code, done := c.parse(args, 1); done {
 		return code
 	}
 	state := c.args[0]
 	if state != "active" && state != "eco" && state != "standby" {
-		return usageErr(e, "power needs one of active, eco, standby")
+		return usageErr(e, "machine power needs one of active, eco, standby")
 	}
 	if code, ok := c.connect(); !ok {
 		return code
@@ -133,14 +126,14 @@ func powerMain(cfg *config, args []string, e env) int {
 // markMain notes a text in medewid's raw traffic log. The text may hold
 // dashes: flags only before it.
 func markMain(cfg *config, args []string, e env) int {
-	c := newAction(cfg, e, "mark", "", "mark TEXT...")
+	c := newAction(cfg, e, "machine", "mark", "machine mark TEXT...")
 	c.fs.SetInterspersed(false)
 	if code, done := c.parse(args, -1); done {
 		return code
 	}
 	text := strings.Join(c.args, " ")
 	if text == "" {
-		return usageErr(e, "mark needs a text")
+		return usageErr(e, "machine mark needs a text")
 	}
 	if code, ok := c.connect(); !ok {
 		return code
@@ -151,7 +144,7 @@ func markMain(cfg *config, args []string, e env) int {
 // noteMain sets or clears the note of a brew. Like mark, flags only
 // before the text.
 func noteMain(cfg *config, args []string, e env) int {
-	c := newAction(cfg, e, "note", "", "note ID TEXT... | note --clear ID")
+	c := newAction(cfg, e, "brew", "note", "brew note ID TEXT... | brew note --clear ID")
 	c.fs.SetInterspersed(false)
 	clearNote := c.fs.Bool("clear", false, "remove the note instead of setting one")
 	if code, done := c.parse(args, -1); done {
@@ -181,19 +174,19 @@ func noteMain(cfg *config, args []string, e env) int {
 func noteArgs(rest []string, clearNote bool) (int64, string, error) {
 	switch {
 	case clearNote && len(rest) != 1:
-		return 0, "", errors.New("note --clear needs exactly one brew ID")
+		return 0, "", errors.New("brew note --clear needs exactly one brew ID")
 	case !clearNote && len(rest) < 2:
-		return 0, "", errors.New("note needs a brew ID and a text (or --clear ID)")
+		return 0, "", errors.New("brew note needs a brew ID and a text (or --clear ID)")
 	}
 	id, err := strconv.ParseInt(rest[0], 10, 64)
 	if err != nil || id < 1 {
-		return 0, "", fmt.Errorf("note: bad brew ID %q: want a positive integer", rest[0])
+		return 0, "", fmt.Errorf("brew note: bad brew ID %q: want a positive integer", rest[0])
 	}
 	return id, strings.Join(rest[1:], " "), nil
 }
 
 func releaseMain(cfg *config, args []string, e env) int {
-	c := newAction(cfg, e, "release", "", "release [--until TIME]")
+	c := newAction(cfg, e, "machine", "release", "machine release [--until TIME]")
 	untilArg := c.fs.String("until", "+1h", "release until this time: +SPAN (e.g. +1h30min), HH:MM or a date")
 	if code, done := c.parse(args, 0); done {
 		return code
@@ -214,7 +207,7 @@ func releaseMain(cfg *config, args []string, e env) int {
 		return code
 	}
 	if r.Until == nil {
-		return runErr(e, "release: the reply names no end")
+		return runErr(e, "machine release: the reply names no end")
 	}
 	_, _ = fmt.Fprintf(e.stdout, "released until %s (local time)\n", r.Until.Local().Format(time.DateTime))
 	if r.Banner != nil && !*r.Banner {
@@ -224,7 +217,7 @@ func releaseMain(cfg *config, args []string, e env) int {
 }
 
 func reclaimMain(cfg *config, args []string, e env) int {
-	c := newAction(cfg, e, "reclaim", "", "reclaim")
+	c := newAction(cfg, e, "machine", "reclaim", "machine reclaim")
 	if code, done := c.parse(args, 0); done {
 		return code
 	}
@@ -246,7 +239,7 @@ var backupKinds = []struct{ name, endpoint, ext string }{
 
 // backupMain saves MCu and MCm, as files in a directory or to stdout.
 func backupMain(cfg *config, args []string, e env) int {
-	c := newAction(cfg, e, "backup", "", "backup [--out DIR|-] [--note TEXT]")
+	c := newAction(cfg, e, "settings", "backup", "settings backup [--out DIR|-] [--note TEXT]")
 	outDir := c.fs.String("out", "", "output directory, or - for stdout (env "+envBackupDir+")")
 	note := c.fs.String("note", "", "text appended to the file names (unsafe characters become _)")
 	if code, done := c.parse(args, 0); done {
@@ -256,7 +249,7 @@ func backupMain(cfg *config, args []string, e env) int {
 		*outDir = os.Getenv(envBackupDir)
 	}
 	if *outDir == "" {
-		return usageErr(e, "backup needs --out DIR (or --out -), or "+envBackupDir)
+		return usageErr(e, "settings backup needs --out DIR (or --out -), or "+envBackupDir)
 	}
 	if *note != "" && strings.Trim(safeName(*note, '_'), "._") == "" {
 		return usageErr(e, "--note: nothing usable left")

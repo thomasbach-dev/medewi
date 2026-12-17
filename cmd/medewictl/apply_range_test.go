@@ -30,7 +30,7 @@ func TestApplyOutOfRange(t *testing.T) {
 	// The flag goes to medewid; the plan shows the mark and the warning.
 	f, srv := newFake(t)
 	f.plan = outOfRangePlan()
-	code, stdout, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--allow-out-of-range", "--set", "Profiles/Limit=1.5")
+	code, stdout, stderr := execApply(t, srv, nil, "settings", "apply", "--dry-run", "--allow-out-of-range", "--set", "Profiles/Limit=1.5")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
@@ -41,14 +41,14 @@ func TestApplyOutOfRange(t *testing.T) {
 
 	// Without the flag, no query.
 	f, srv = newFake(t)
-	if code, _, stderr := execApply(t, srv, nil, "apply", "--dry-run", "--set", "PID 1/Eco=79"); code != 0 || f.planQ != "" {
+	if code, _, stderr := execApply(t, srv, nil, "settings", "apply", "--dry-run", "--set", "PID 1/Eco=79"); code != 0 || f.planQ != "" {
 		t.Errorf("exit %d, query %q, stderr %q", code, f.planQ, stderr)
 	}
 
 	// --format json: the fields.
 	f, srv = newFake(t)
 	f.plan = outOfRangePlan()
-	code, stdout, _ = execApply(t, srv, nil, "apply", "--dry-run", "--format", "json", "--allow-out-of-range", "--set", "Profiles/Limit=1.5")
+	code, stdout, _ = execApply(t, srv, nil, "settings", "apply", "--dry-run", "--format", "json", "--allow-out-of-range", "--set", "Profiles/Limit=1.5")
 	var doc struct {
 		Allow   bool `json:"allow_out_of_range"`
 		Changes []struct {
@@ -67,7 +67,7 @@ func TestApplyOutOfRange(t *testing.T) {
 	f, srv = newFake(t)
 	f.plan = outOfRangePlan()
 	tty := newTTY("apply\n")
-	if code, _, stderr := execApply(t, srv, tty, "apply", "--allow-out-of-range", "--set", "Profiles/Limit=1.5"); code != 0 {
+	if code, _, stderr := execApply(t, srv, tty, "settings", "apply", "--allow-out-of-range", "--set", "Profiles/Limit=1.5"); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 	if len(tty.writes) != 1 {
@@ -78,7 +78,7 @@ func TestApplyOutOfRange(t *testing.T) {
 	f, srv = newFake(t)
 	f.polls = append([]any{outOfRangePlan()}, goodPolls()...)
 	tty = newTTY("apply\n")
-	if code, _, stderr := execApply(t, srv, tty, "apply", "--confirm", testID); code != 0 {
+	if code, _, stderr := execApply(t, srv, tty, "settings", "apply", "--confirm", testID); code != 0 {
 		t.Fatalf("confirm: exit %d, stderr %q", code, stderr)
 	}
 	inOrder(t, strings.Join(tty.writes, ""), limitLine, rangeWarn, `Type "apply"`)
@@ -100,7 +100,7 @@ func TestApplyOutOfRangeRetry(t *testing.T) {
 			f.polls = append([]any{open}, goodPolls()...)
 		}
 		tty := newTTY("apply\n")
-		if code, _, stderr := execApply(t, srv, tty, "apply", "--"+tc.form, testID); code != 0 {
+		if code, _, stderr := execApply(t, srv, tty, "settings", "apply", "--"+tc.form, testID); code != 0 {
 			t.Fatalf("%s: exit %d, stderr %q", tc.form, code, stderr)
 		}
 		if len(tty.writes) != 1 {
@@ -124,7 +124,7 @@ func TestApplyOutOfRangeUsage(t *testing.T) {
 		{"--close", "--allow-out-of-range"},
 	} {
 		f, srv := newFake(t)
-		code, _, stderr := execApply(t, srv, newTTY("apply\n"), append([]string{"apply"}, args...)...)
+		code, _, stderr := execApply(t, srv, newTTY("apply\n"), append([]string{"settings", "apply"}, args...)...)
 		if code != 2 || !strings.Contains(stderr, "--allow-out-of-range goes with --set or --json") {
 			t.Errorf("%v: exit %d, stderr %q", args, code, stderr)
 		}
@@ -142,7 +142,7 @@ func TestApplyRetryUnreadPlanNote(t *testing.T) {
 	other.ID, other.State = "zzzzzz", "open"
 	f.polls = []any{other}
 	tty := newTTY("no\n")
-	_, _, _ = execApply(t, srv, tty, "apply", "--retry", testID)
+	_, _, _ = execApply(t, srv, tty, "settings", "apply", "--retry", testID)
 	if len(tty.writes) != 1 {
 		t.Fatalf("tty %q", tty.writes)
 	}

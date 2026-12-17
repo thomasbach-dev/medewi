@@ -39,9 +39,10 @@ pkgs.testers.runNixOSTest {
   nodes.brewhost = {
     imports = [ self.nixosModules.medewid ];
     networking.hosts."127.0.0.1" = [ "brewhost" ];
+    # NixOS links share/zsh/site-functions only with zsh enabled.
+    programs.zsh.enable = true;
     environment.systemPackages = [
       pkgs.curl
-      self.packages.${system}.medewictl
     ];
 
     # Secrets live outside the store in a real deployment; here they are
@@ -119,6 +120,9 @@ pkgs.testers.runNixOSTest {
     brewhost.succeed("levabak layout | grep 0x0173 >/dev/null")
     # levarestore is installed too; only its help runs here, never a restore.
     brewhost.succeed("levarestore --help")
+    # medewictl's completion comes with the package, linked by the system profile.
+    brewhost.succeed("test -s /run/current-system/sw/share/bash-completion/completions/medewictl.bash")
+    brewhost.succeed("test -s /run/current-system/sw/share/zsh/site-functions/_medewictl")
 
     curl = "curl -sf --cacert ${pki}/ca.crt "
     mtls = curl + "--cert ${pki}/client.crt --key ${pki}/client.key "
@@ -137,7 +141,7 @@ pkgs.testers.runNixOSTest {
     # medewictl reaches the apply API over mTLS; nothing was applied yet.
     ctl = ("MEDEWID_URL=" + api + " MEDEWICTL_CERT=${pki}/client.crt "
       "MEDEWICTL_KEY=${pki}/client.key MEDEWICTL_CA=${pki}/ca.crt ")
-    out = brewhost.succeed(ctl + "medewictl apply --status").strip()
+    out = brewhost.succeed(ctl + "medewictl settings apply --status").strip()
     assert out == "no apply", out
 
     # The tripwire never fired: medewid kept off the bootloader port.

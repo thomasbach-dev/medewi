@@ -12,7 +12,7 @@
   {{- end}}
   {{- with .Apply}}
   <div id="apply" class="{{.State}}">
-    {{- if eq .State "open"}}Apply {{.ID}} is open: {{.Message}}. See: medewictl apply --status
+    {{- if eq .State "open"}}Apply {{.ID}} is open: {{.Message}}. See: medewictl settings apply --status
     {{- else}}Apply {{.ID}} is running: {{.Message}}{{end -}}
   </div>
   {{- end}}

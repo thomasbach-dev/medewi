@@ -83,33 +83,40 @@ const brewLines = "#412 07:14  shot  31.2 s  61 ml  medium roast A / cappuccino 
 
 func TestBrewsList(t *testing.T) {
 	srv := newInvServer(t, map[string]string{"/api/brews": brewList(t)})
-	code, out, errs := execAt(t, srv, "brews")
+	code, out, errs := execAt(t, srv, "brew", "list")
 	if code != 0 || out != brewLines || errs != "" {
 		t.Errorf("exit %d, stderr %q, stdout:\n%s\nwant:\n%s", code, errs, out, brewLines)
 	}
-	if r := srv.seen(); r[0].path != "/api/brews?limit=20" {
+	if r := srv.seen(); r[0].path != "/api/brews?limit=20&exclude=flush" {
 		t.Errorf("requested %q", r[0].path)
 	}
 
-	code, _, errs = execAt(t, srv, "brews", "--limit", "5", "-s", "2026-12-07 06:00", "--until", "2026-12-07 09:00 UTC")
+	code, _, errs = execAt(t, srv, "brew", "list", "--limit", "5", "-s", "2026-12-07 06:00", "--until", "2026-12-07 09:00 UTC")
 	if code != 0 {
 		t.Fatalf("exit %d, %s", code, errs)
 	}
 	since := time.Date(2026, 12, 7, 6, 0, 0, 0, time.Local).UTC().Format(time.RFC3339Nano)
-	want := "/api/brews?limit=5&since=" + since + "&until=2026-12-07T09:00:00Z"
+	want := "/api/brews?limit=5&exclude=flush&since=" + since + "&until=2026-12-07T09:00:00Z"
 	if r := srv.seen(); r[len(r)-1].path != want {
 		t.Errorf("requested %q, want %q", r[len(r)-1].path, want)
 	}
 
+	if code, _, errs := execAt(t, srv, "brew", "list", "--all"); code != 0 {
+		t.Fatalf("--all: exit %d, %s", code, errs)
+	}
+	if r := srv.seen(); r[len(r)-1].path != "/api/brews?limit=20" {
+		t.Errorf("--all requested %q", r[len(r)-1].path)
+	}
+
 	n := len(srv.seen())
-	for _, args := range [][]string{{"brews", "--since", "never"}, {"brews", "--limit", "0"}, {"brews", "--limit", "501"}, {"brews", "x"}} {
+	for _, args := range [][]string{{"brew", "list", "--since", "never"}, {"brew", "list", "--limit", "0"}, {"brew", "list", "--limit", "501"}, {"brew", "list", "x"}} {
 		if code, _, _ := execAt(t, srv, args...); code != 2 || len(srv.seen()) != n {
 			t.Errorf("%v: exit %d, requests %d->%d", args, code, n, len(srv.seen()))
 		}
 	}
 
 	srv.lists["/api/brews"] = "[]"
-	if _, out, _ := execAt(t, srv, "brews"); out != "no brews\n" {
+	if _, out, _ := execAt(t, srv, "brew", "list"); out != "no brews\n" {
 		t.Errorf("empty: %q", out)
 	}
 }
@@ -474,10 +481,10 @@ func TestBatchFinishSaysWhatItCleared(t *testing.T) {
 func TestUntilHelpSaysExclusive(t *testing.T) {
 	srv := newInvServer(t, nil)
 	for cmd, want := range map[string]string{
-		"brews":  "only brews that started before this time (exclusive)",
-		"export": "only shots that started before this time (exclusive)",
+		"brew list": "only brews that started before this time (exclusive)",
+		"export":    "only shots that started before this time (exclusive)",
 	} {
-		code, out, errs := execAt(t, srv, cmd, "--help")
+		code, out, errs := execAt(t, srv, append(strings.Fields(cmd), "--help")...)
 		if code != 0 || !strings.Contains(out+errs, want) {
 			t.Errorf("%s: exit %d, help:\n%s%s", cmd, code, out, errs)
 		}

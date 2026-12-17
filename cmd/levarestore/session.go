@@ -70,7 +70,7 @@ func sendImage(ctx context.Context, e env, j job, wl *wireLog) int {
 	case bootloader.NotStarted:
 		switch {
 		case errors.Is(res.Err, bootloader.ErrBusy):
-			why = "Another client holds the machine: release medewid (medewictl release) and close other apps, then run this again."
+			why = "Another client holds the machine: release medewid (medewictl machine release) and close other apps, then run this again."
 		case errors.Is(res.Err, bootloader.ErrFirmware):
 			why = fmt.Sprintf("The machine runs firmware %s, the image is for firmware %s.", orUnknown(res.Seen), j.firmware)
 		}
@@ -146,7 +146,7 @@ func readBack(ctx context.Context, e env, j job) int {
 }
 
 func unverified(stderr io.Writer, reason string) int {
-	return fail(stderr, 1, "sent, but not verified: %s. If the machine is back (display on, banner on port 23): medewictl reclaim, then medewictl backup and levabak diff against the image. "+
+	return fail(stderr, 1, "sent, but not verified: %s. If the machine is back (display on, banner on port 23): medewictl machine reclaim, then medewictl settings backup and levabak diff against the image. "+
 		"If it is not back: docs/runbooks/eeprom-restore.md, \"The controller does not come back after closing\".", reason)
 }
 

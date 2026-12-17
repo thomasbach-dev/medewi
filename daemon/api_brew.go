@@ -169,7 +169,15 @@ func (a *api) brews(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	bs, err := a.d.Store().BrewsBetween(r.Context(), since, until, limit)
+	noFlush := false
+	switch v := r.URL.Query().Get("exclude"); v {
+	case "":
+	case "flush":
+		noFlush = true
+	default:
+		return nil, refuse(http.StatusBadRequest, "exclude must be flush")
+	}
+	bs, err := a.d.Store().BrewsListed(r.Context(), since, until, limit, noFlush)
 	if err != nil {
 		slog.Warn("api: list brews", "err", err)
 		return nil, refuse(http.StatusInternalServerError, "store error")

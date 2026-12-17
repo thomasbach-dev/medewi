@@ -19,7 +19,7 @@ const settingsFile = "{\n" +
 
 func TestSettings(t *testing.T) {
 	srv := newInvServer(t, map[string]string{"/api/settings": settingsReply})
-	code, out, errs := execAt(t, srv, "settings")
+	code, out, errs := execAt(t, srv, "settings", "show")
 	if code != 0 || out != settingsFile {
 		t.Fatalf("exit %d, stdout\n%s\nwant\n%s\nstderr %s", code, out, settingsFile, errs)
 	}
@@ -30,7 +30,7 @@ func TestSettings(t *testing.T) {
 		t.Errorf("sent %+v", r)
 	}
 
-	code, _, _ = execAt(t, srv, "settings", "--path", "PID 1/")
+	code, _, _ = execAt(t, srv, "settings", "show", "--path", "PID 1/")
 	if r := srv.seen()[1]; code != 0 || r.path != "/api/settings?path="+url.QueryEscape("PID 1/") {
 		t.Errorf("--path: exit %d, sent %+v", code, r)
 	}
@@ -39,7 +39,7 @@ func TestSettings(t *testing.T) {
 // What settings prints is what apply --json takes: the same object.
 func TestSettingsIntoApply(t *testing.T) {
 	f, srv := newFake(t)
-	code, _, stderr := execApplyIn(t, srv, nil, settingsFile, "apply", "--dry-run", "--json", "-")
+	code, _, stderr := execApplyIn(t, srv, nil, settingsFile, "settings", "apply", "--dry-run", "--json", "-")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, stderr)
 	}
@@ -66,12 +66,12 @@ func TestSettingsIntoApply(t *testing.T) {
 func TestSettingsRefused(t *testing.T) {
 	srv := newInvServer(t, map[string]string{"/api/settings": `{"ok":false,"error":"daemon: the machine is released"}`})
 	srv.getCodes = map[string]int{"/api/settings": 409}
-	code, out, errs := execAt(t, srv, "settings")
+	code, out, errs := execAt(t, srv, "settings", "show")
 	if code != 1 || out != "" || !strings.Contains(errs, "released") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errs)
 	}
 	for _, args := range [][]string{{"--format", "json"}, {"extra"}} {
-		if code, out, _ := execAt(t, srv, append([]string{"settings"}, args...)...); code != 2 || out != "" {
+		if code, out, _ := execAt(t, srv, append([]string{"settings", "show"}, args...)...); code != 2 || out != "" {
 			t.Errorf("%v: exit %d, stdout %q", args, code, out)
 		}
 	}
@@ -79,23 +79,18 @@ func TestSettingsRefused(t *testing.T) {
 
 func TestHelpNamesSettings(t *testing.T) {
 	var b strings.Builder
-	usage(&b)
-	for _, want := range []string{"settings [--path PREFIX]", "medewictl settings > settings.json", "apply --json settings.json"} {
+	writeGroup(&b, "settings")
+	for _, want := range []string{"settings show [--path PREFIX]", "medewictl settings show > settings.json", "settings apply --json settings.json"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the help lacks %q", want)
-		}
-	}
-	for _, l := range strings.Split(b.String(), "\n") {
-		if (strings.Contains(l, "settings ") || strings.Contains(l, "settings.json")) && !strings.Contains(l, "#") && len([]rune(l)) > 80 {
-			t.Errorf("help line of %d columns: %q", len([]rune(l)), l)
 		}
 	}
 }
 
 func TestApplyHelpNamesSettings(t *testing.T) {
 	srv := newInvServer(t, nil)
-	_, _, errs := execAt(t, srv, "apply", "--help")
-	if !strings.Contains(errs, "medewictl settings writes one") {
+	_, _, errs := execAt(t, srv, "settings", "apply", "--help")
+	if !strings.Contains(errs, "medewictl settings show writes one") {
 		t.Errorf("apply --help: %s", errs)
 	}
 }

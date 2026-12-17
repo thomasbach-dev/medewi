@@ -94,6 +94,7 @@ func (r readRec) historyLine() string {
 func machineMain(cfg *config, args []string, e env) int {
 	return recordMain("machine", cfg, args, e, map[string]func(*config, []string, env) int{
 		"read": machineRead, "show": machineShow, "history": machineHistory,
+		"status": machineStatusMain, "power": powerMain, "release": releaseMain, "reclaim": reclaimMain, "mark": markMain,
 	})
 }
 

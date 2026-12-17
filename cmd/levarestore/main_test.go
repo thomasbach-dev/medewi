@@ -329,7 +329,7 @@ func TestSummary(t *testing.T) {
 			"This resets the controller. The machine is away for about a minute\n" +
 			"and comes back as after a power-on: it heats, and cold mode is lost.\n" +
 			"All settings are overwritten with the image.\n" +
-			"medewid must be released for at least 15 more minutes (medewictl release).\n"
+			"medewid must be released for at least 15 more minutes (medewictl machine release).\n"
 	}
 	h := newHarness()
 	h.answer("restore\n")
@@ -374,7 +374,7 @@ func TestConfirm(t *testing.T) {
 	// The summary and the question reach the terminal as one piece: a
 	// summary that goes through a pipe (tee) can arrive after the question.
 	sum := h.stdout.String()
-	if !strings.HasPrefix(sum, "image:    ") || !strings.HasSuffix(sum, "(medewictl release).\n") {
+	if !strings.HasPrefix(sum, "image:    ") || !strings.HasSuffix(sum, "(medewictl machine release).\n") {
 		t.Errorf("stdout %q", sum)
 	}
 	if got := h.tty.out.String(); got != sum+`Type "restore" to go on: ` {
@@ -616,7 +616,7 @@ func TestHelp(t *testing.T) {
 	}
 	out := strings.Join(strings.Fields(h.stdout.String()), " ") // lines wrap
 	for _, s := range []string{
-		"--yes", "medewictl release", "medewictl reclaim", "partly written", "power-on",
+		"--yes", "medewictl machine release", "medewictl machine reclaim", "partly written", "power-on",
 		"eeprom-restore.md", "--machine", "--bootloader", "--timeout", "--wire-log",
 		"--firmware", "--help", "MEDEWI_MACHINE_ADDR", "levabak diff", "barista",
 		"sent, but not verified", "Only counters differ", "More than counters differ",

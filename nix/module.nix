@@ -237,6 +237,9 @@ in
       # Sends an EEPROM image to the machine's bootloader. It needs medewid
       # released, and each run needs the barista's yes (decision 0009).
       self.packages.${pkgs.stdenv.hostPlatform.system}.levarestore
+      # The client for the daemon on this host; the package carries the bash
+      # and zsh completion, which NixOS links into the system profile.
+      self.packages.${pkgs.stdenv.hostPlatform.system}.medewictl
     ];
 
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ listenPort ];

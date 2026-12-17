@@ -99,14 +99,14 @@ flowchart LR
 ## Releasing the machine
 
 The daemon can give the machine up until a given time (`medewictl
-release`, `POST /api/release`) so that another client (a conformance
+machine release`, `POST /api/release`) so that another client (a conformance
 run, a restore) gets a clean line; for a firmware flash the service is
 stopped as well
 ([runbook](runbooks/firmware-update.md)). The release end is persisted in
 the database, so it holds across a daemon restart; while it lasts the
 daemon sends nothing, not even at startup or shutdown, and the
 supervision loop does not reconnect. It ends at the stored time or on
-`medewictl reclaim`. A brew open when the connection ends is stored with
+`medewictl machine reclaim`. A brew open when the connection ends is stored with
 a truncated kind naming the cause (`truncated-lost`, `truncated-released`,
 `truncated-shutdown`, `truncated-crash`). A pump run already going when
 a session starts is waited out and not recorded, so the rest of such a
@@ -120,12 +120,12 @@ medewid changes settings on the machine with an edited EEPROM image
 under [decision 0009](decisions/0009-bootloader-access.md)). It takes
 two steps, so the yes covers exactly the changes that were shown:
 
-1. **Plan** (`medewictl apply --set 'PATH=VALUE'`, `POST
+1. **Plan** (`medewictl settings apply --set 'PATH=VALUE'`, `POST
    /api/apply/plan`). medewid takes a fresh `MCu` and `MCm`, checks them,
    and sets the values in the image with `backup.Layout.Set`. The answer
    holds an id, each old and new value, and the cost. The plan sends
    only the two dump commands. A plan lives in memory for 15 minutes.
-   `medewictl settings` (`GET /api/settings`) reads the same way and
+   `medewictl settings show` (`GET /api/settings`) reads the same way and
    keeps nothing: it prints the settings an apply can set as the
    plan's input (`backup.Layout.ApplyForm`), each value in a form that
    sets the same bytes again.
@@ -158,7 +158,7 @@ session. See the
 - `store/` — SQLite persistence of brews, their curves and an optional
   free-text note per brew (`notes`, set via `POST /api/brews/{id}/note`),
   the machine release and the one apply record. Settings backups are files
-  that `medewictl backup` writes, not database rows. The schema is at
+  that `medewictl settings backup` writes, not database rows. The schema is at
   version 6. Slice 1 started it again at version 1
   ([decision 0010](decisions/0010-recipe-data-model.md)), with the
   inventory and recipe tables:
@@ -209,9 +209,9 @@ session. See the
   strings). Request bodies stay with their handlers.
 - `cmd/medewid` — the daemon binary (mTLS API, plaintext health listener).
 - `cmd/medewictl` — client for status, power, release/reclaim, marks, brew notes, backups,
-  `apply`, and the inventory and recipes (`roaster`, `coffee`, `drink`,
+  `settings apply`, and the inventory and recipes (`roaster`, `coffee`, `drink`,
   `batch`, `recipe`), the machine reads (`machine`), the profile
-  library (`profile`) and the brews with their recipe (`brews`, `brew`).
+  library (`profile`) and the brews with their recipe (`brew`).
 - `program/` — finds machine program runs (warm-up, autotune, pressure and
   flow test, backflush, descale, purge) in report samples and LCD frames;
   pure, no I/O. `logview` feeds it for `levalog programs`.
@@ -353,8 +353,34 @@ A linked brew's `recipe` object has the batch's grams in
 `deviation.says` is what the version says: profile id, name and label,
 temperature, dose and dose volume. The status's `last_brew` is the
 newest closed brew; it is refreshed after a move, a weights change, a
-dropped suggestion and a note. `medewictl brews`, `brew show|points|move|
+dropped suggestion and a note. `medewictl brew list`, `brew show|points|move|
 weigh|drop-suggestion` and `recipe default|next` use these routes.
+
+## Overview, check and flushes
+
+Three more routes serve `medewictl status`, `medewictl check` and the
+brew list:
+
+- `GET /api/overview`: the first glance in one document: the counters
+  (shots, coffees, open batches), the last shot, the default recipe if
+  there is one, and `attention`, the number of problems `GET /api/check`
+  lists with its default window (the same function, so the two cannot
+  disagree).
+- `GET /api/check` (`?since=`, a time; default: the last 14 days) is
+  `{since, problems}`, read-only. Each problem has a `kind`, a `reason`
+  and the ids it is about (coffee, batch, recipe, up to five shots and
+  a count of more). Kinds: `coffee-no-batch`, `batch-unportioned`
+  (opened more than 14 days ago, still not portioned),
+  `batch-no-recipe`, `batch-no-doses` (no doses left; names the
+  unlinked shots from before the portioning), `shots-unlinked`;
+  from the daemon's own state `spec-not-ok`, `apply-open` and
+  `read-stale`. A batch with several problems shows the first that
+  applies. The client prints the commands that fix each kind and exits
+  1 when the list is not empty.
+- `GET /api/brews?exclude=flush` leaves flushes out of the list (any
+  other value is a 400). The filter is applied before `limit`, so a
+  limit of 20 gives 20 shots, not 20 minus the flushes.
+  `medewictl brew list` sends it unless `--all` is given. Flushes stay in the database.
 
 ## Profiles and machine reads
 
