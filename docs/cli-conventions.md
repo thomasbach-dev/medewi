@@ -73,11 +73,11 @@ object for one record, an array for a list (`[]` when empty, never
 several API calls, its help says what the object holds. The document is
 indented by two spaces, as `medewictl export` writes it: it reads well in
 a terminal and `jq` does not mind. A command that has nothing to print as
-a record (`power`, `mark`, `note`, `release`, `reclaim`, `backup`, the
-confirm forms of `apply`) takes no `--format`.
+a record (`machine power|mark|release|reclaim`, `brew note`, `settings backup`,
+the confirm forms of `settings apply`) takes no `--format`.
 
 `medewictl settings show` prints a document of its own and takes no
-`--format`: the file `apply --json` takes, one flat object of strings
+`--format`: the file `settings apply --json` takes, one flat object of strings
 in the menu's order, indented by two spaces, as `levabak show --format
 apply` writes it from a backup.
 
@@ -107,7 +107,7 @@ PLAN=$(medewictl settings apply --dry-run --format json --set 'Eco/Eco=50' | jq 
 
 Without `jq`, the text form keeps working: the **first `#N` on the first
 line is the new id** (a word may come before it: `recipe add` starts with
-the mark column, `open     #4  …`), and `apply --dry-run` prints
+the mark column, `open     #4  …`), and `settings apply --dry-run` prints
 `plan ID (firmware …` first. Warnings go to stderr, so they never come
 first.
 

@@ -44,13 +44,13 @@ has her yes for this run (an agent asks first, every time). With --yes,
 MEDEWI_MACHINE_ADDR is not taken without a prompt. --yes skips no check.
 
 The order of a restore:
-  medewictl settings backup        a fresh backup of what the machine holds now
-  levabak check BACKUP    is the image whole?
-  medewictl machine release       medewid lets go of the machine (15 minutes or more)
-  levarestore BACKUP      send the image and read it back
-  medewictl machine reclaim       medewid takes the machine again
-  medewictl settings backup        a backup of the restored state
-  levabak diff OLD NEW    the new backup against the image
+  medewictl settings backup   a fresh backup of what the machine holds now
+  levabak check BACKUP        is the image whole?
+  medewictl machine release   medewid lets go of the machine (15 minutes or more)
+  levarestore BACKUP          send the image and read it back
+  medewictl machine reclaim   medewid takes the machine again
+  medewictl settings backup   a backup of the restored state
+  levabak diff OLD NEW        the new backup against the image
 
 If it fails, the message says how far it got:
   not started         nothing was sent; the controller was not touched.

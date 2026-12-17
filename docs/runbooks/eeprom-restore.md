@@ -272,7 +272,7 @@ levabak check "$D"/*_post-restore.*
 levabak diff "$SRC" "$POST"
 ```
 
-Set `SRC` as in step 3 if you sent another image. `reclaim` can fail at
+Set `SRC` as in step 3 if you sent another image. `machine reclaim` can fail at
 first: medewid retries every 30 s. Try the backup again after a minute.
 
 Expected: `check` says `ok`; `diff` shows no `setting` row, and
@@ -1054,7 +1054,7 @@ levabak check "$D"/*_post-restore.*
 levabak diff "$D"/*_pre-restore.* "$D"/*_post-restore.*
 ```
 
-`reclaim` can fail at first: the controller needs a moment, and medewid
+`machine reclaim` can fail at first: the controller needs a moment, and medewid
 retries every 30 s. Try the backup again after a minute.
 
 Expected: `check` says `ok`; `diff` shows no `setting` row, and `eeprom`

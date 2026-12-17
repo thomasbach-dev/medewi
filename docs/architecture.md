@@ -209,9 +209,9 @@ session. See the
   strings). Request bodies stay with their handlers.
 - `cmd/medewid` — the daemon binary (mTLS API, plaintext health listener).
 - `cmd/medewictl` — client for status, power, release/reclaim, marks, brew notes, backups,
-  `apply`, and the inventory and recipes (`roaster`, `coffee`, `drink`,
+  `settings apply`, and the inventory and recipes (`roaster`, `coffee`, `drink`,
   `batch`, `recipe`), the machine reads (`machine`), the profile
-  library (`profile`) and the brews with their recipe (`brews`, `brew`).
+  library (`profile`) and the brews with their recipe (`brew`).
 - `program/` — finds machine program runs (warm-up, autotune, pressure and
   flow test, backflush, descale, purge) in report samples and LCD frames;
   pure, no I/O. `logview` feeds it for `levalog programs`.
@@ -378,8 +378,9 @@ brew list:
   applies. The client prints the commands that fix each kind and exits
   1 when the list is not empty.
 - `GET /api/brews?exclude=flush` leaves flushes out of the list (any
-  other value is a 400). `medewictl brew list` sends it unless `--all`
-  is given. Flushes stay in the database.
+  other value is a 400). The filter is applied before `limit`, so a
+  limit of 20 gives 20 shots, not 20 minus the flushes.
+  `medewictl brew list` sends it unless `--all` is given. Flushes stay in the database.
 
 ## Profiles and machine reads
 

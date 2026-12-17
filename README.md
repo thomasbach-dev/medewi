@@ -305,6 +305,9 @@ shell's startup file:
 source <(medewictl completion zsh)    # or: source <(medewictl completion bash)
 ```
 
+In zsh, `compinit` must have run first (`autoload -U compinit && compinit`
+in `~/.zshrc`, before this line); the script calls `compdef`.
+
 `--format json` is on every command that prints a record or a list: one
 JSON document on stdout with the daemon's field names, an array for a
 list. On `settings apply` it goes with `--dry-run` (the plan) and `--status`; there
@@ -316,16 +319,16 @@ doses left per batch, but does not load a recipe onto the machine
 ([decision 0010](docs/decisions/0010-recipe-data-model.md)). A shot is
 linked once, when it ends: to the next recipe if you tapped one at or
 before the pump started, else to the default, else to nothing. Each linked shot
-counts one dose of its batch. `brews` shows where a shot ran with
+counts one dose of its batch. `brew list` shows where a shot ran with
 another profile or temperature than its recipe says, and may suggest the
 one other open recipe that fits. medewi never moves a shot by itself.
 
-`release` makes medewid give up the machine until the given time (it
+`machine release` makes medewid give up the machine until the given time (it
 returns once the connection is closed, so `medewictl machine release && levacap …`
 works); the release survives a daemon restart and ends by itself, or with
-`reclaim`. The ops panel shows it with a Reclaim button.
+`machine reclaim`. The ops panel shows it with a Reclaim button.
 
-`backup` reads the controller settings and writes two files into `DIR`:
+`settings backup` reads the controller settings and writes two files into `DIR`:
 `<ts>_<fw>[_<note>].mcu.txt` and `.mcm.hex` (one timestamp for both), where
 `<ts>` looks like `2026-11-03T041500Z` and `<fw>` is the firmware version;
 `--note` adds `<note>`. A damaged MCu dump is refused. Read the files with

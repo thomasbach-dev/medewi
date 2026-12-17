@@ -22,7 +22,7 @@ flags and environment variables are in the [README](../README.md#daemon).
   nothing else at it. `MEDEWID_MACHINE_ADDR` is the text interface,
   normally port 23, and medewid refuses port 2323 there. medewid takes
   the bootloader's address from the machine's host, with port 2323
-  (see [Changing settings](#changing-settings-with-medewictl-apply)).
+  (see [Changing settings](#changing-settings-with-medewictl-settings-apply)).
 
 ## 1. Flake input
 

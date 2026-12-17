@@ -351,7 +351,7 @@ medewictl machine reclaim
 medewictl status
 ```
 
-After `reclaim` medewid dials at once. Expected after a few seconds: `connected: true`, `spec_ok: true`,
+After `machine reclaim` medewid dials at once. Expected after a few seconds: `connected: true`, `spec_ok: true`,
 `firmware:` with the new version, `released_until: none`. In the
 journal (`journalctl -u medewid`): `medewid serving … spec=NAME` with
 the new name, `connected … firmware=NEW`, `reports started`. A line
