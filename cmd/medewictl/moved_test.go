@@ -37,7 +37,7 @@ func TestSettingsOptionMovedHint(t *testing.T) {
 }
 
 // Every registered command is in the table, and each of its actions in the
-// table answers --help; the reverse waits for the commands later tasks add.
+// table answers --help; and every group in the table is dispatchable.
 func TestRegisteredInTable(t *testing.T) {
 	inTable := map[string]bool{}
 	for _, g := range groups {
@@ -50,6 +50,7 @@ func TestRegisteredInTable(t *testing.T) {
 	}
 	for _, g := range groups {
 		if _, ok := recordCommands[g.Name]; !ok {
+			t.Errorf("group %q is in the table but not dispatchable", g.Name)
 			continue
 		}
 		for _, c := range g.Cmds {

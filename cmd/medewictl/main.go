@@ -94,6 +94,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 // isTerminal reports whether f is a character device, as a terminal is.
 
 func runEnv(args []string, e env) int {
+	if len(args) > 0 && args[0] == "__complete" { // hidden: the completion scripts call it
+		return completeMain(args[1:], e)
+	}
 	stderr := e.stderr
 	cfg := &config{
 		url:  os.Getenv("MEDEWID_URL"),
