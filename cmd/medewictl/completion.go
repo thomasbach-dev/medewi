@@ -29,7 +29,7 @@ const zshScript = `#compdef medewictl
 # medewictl completion for zsh
 _medewictl() {
     local -a candidates
-    candidates=("${(@f)$(medewictl __complete "${(@)words[2,CURRENT]}" 2>/dev/null)}")
+    candidates=(${(f)"$(medewictl __complete "${(@)words[2,CURRENT]}" 2>/dev/null)"})
     (( ${#candidates} )) && compadd -a candidates
 }
 if [ "$funcstack[1]" = "_medewictl" ]; then

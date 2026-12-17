@@ -105,6 +105,7 @@ func (s *Store) CheckInventory(ctx context.Context, since, now time.Time) ([]Pro
 			// target, and only those from the batch's own time (from
 			// the day it was opened).
 			var ids []int64
+			// UTC midnight: a shot just after local midnight may fall to rule 5, harmless.
 			opened, perr := time.Parse(dateLayout, string(b.OpenedOn))
 			for _, u := range unlinked {
 				if len(recipes) == 1 && perr == nil && !named[u.id] && b.PortionedAt != nil &&

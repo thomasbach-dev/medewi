@@ -660,7 +660,7 @@ A recorded brew can carry one short note, for example a verdict after
 tasting. It is never required.
 
 ```sh
-medewictl machine status                            # last_brew: id=42 …
+medewictl machine status   # last_brew: id=42 …
 medewictl brew note 42 a bit sour, grind finer
 medewictl brew note --clear 42
 ```
