@@ -447,7 +447,7 @@ func TestPanelShowsApply(t *testing.T) {
 	// to look, on a coloured box of its own.
 	e.d.showApply(Apply{ID: "k3f9x2", State: ApplyOpen, Message: "partly written: the transfer was cut"})
 	wantHTML(t, machine(), `<div id="apply" class="open">`,
-		"Apply k3f9x2 is open: partly written: the transfer was cut. See: medewictl apply --status")
+		"Apply k3f9x2 is open: partly written: the transfer was cut. See: medewictl settings apply --status")
 	e.d.showApply(Apply{ID: "k3f9x2", State: ApplyRunning, Message: "sending the image"})
 	wantHTML(t, machine(), `<div id="apply" class="running">`, "Apply k3f9x2 is running: sending the image")
 	e.d.showApply(Apply{ID: "k3f9x2", State: ApplyClosed, Message: "done"})

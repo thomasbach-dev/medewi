@@ -154,7 +154,7 @@ machine:  machine.example:23, bootloader machine.example:2323
 This resets the controller. The machine is away for about a minute
 and comes back as after a power-on: it heats, and cold mode is lost.
 All settings are overwritten with the image.
-medewid must be released for at least 15 more minutes (medewictl release).
+medewid must be released for at least 15 more minutes (medewictl machine release).
 Type "restore" to go on:
 ```
 
@@ -204,7 +204,7 @@ Exit code 1, unless it says otherwise below.
 - **`not started: nothing was sent.`** The controller was not touched.
   The message says why:
   - `Another client holds the machine: release medewid (medewictl
-    release) and close other apps, then run this again.` Do step 2,
+    machine release) and close other apps, then run this again.` Do step 2,
     close the apps, then run the same command again (step 3); it asks
     for the yes again.
   - `The machine runs firmware ..., the image is for firmware ....` An
@@ -228,8 +228,8 @@ Exit code 1, unless it says otherwise below.
   again below the message (with `--wire-log`, under a new file name). See "The transfer fails" below.
 - **`sent, but not verified: ...`** The image was sent in full, but no
   good `MCm` came back in time. The message ends: `If the machine is
-  back (display on, banner on port 23): medewictl reclaim, then
-  medewictl backup and levabak diff against the image. If it is not
+  back (display on, banner on port 23): medewictl machine reclaim, then
+  medewictl settings backup and levabak diff against the image. If it is not
   back: docs/runbooks/eeprom-restore.md, "The controller does not come
   back after closing".` If it is back, that is step 5: do it and look
   at the diff there.
@@ -567,11 +567,11 @@ What you see:
 
 - medewictl ends with `The apply ID is open.` and three commands.
 - `medewictl status` shows the apply's line. The ops panel shows it on
-  a red box: `Apply ID is open: ... See: medewictl apply --status`.
+  a red box: `Apply ID is open: ... See: medewictl settings apply --status`.
 - The metric `medewi_apply_open` is 1, and the alert
   `MedewidApplyOpen` goes off (if you set it up, `docs/deployment.md`).
 - medewid refuses the power switch and new plans: `an apply is open;
-  see: medewictl apply --status`.
+  see: medewictl settings apply --status`.
   It still reads: reports, brews, status, backup. Release and reclaim
   work.
 

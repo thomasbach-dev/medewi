@@ -306,7 +306,7 @@ func summary(name string, j job) string {
 	return fmt.Sprintf("image:    %s  (check: ok, firmware %s)\n", name, j.firmware) +
 		fmt.Sprintf("machine:  %s, bootloader %s\n", j.machine, j.bootloader) +
 		costText +
-		"medewid must be released for at least 15 more minutes (medewictl release).\n"
+		"medewid must be released for at least 15 more minutes (medewictl machine release).\n"
 }
 
 // isTerminal reports whether f is a character device, as a terminal is.

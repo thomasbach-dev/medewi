@@ -228,7 +228,7 @@ func TestRestoreBusy(t *testing.T) {
 	if code := r.run(t.Context(), srv, backupFile(t)); code != 1 {
 		t.Fatalf("exit %d, want 1; stderr %s", code, r.stderr.String())
 	}
-	want := "levarestore: not started: nothing was sent. Another client holds the machine: release medewid (medewictl release) and close other apps, then run this again.\n"
+	want := "levarestore: not started: nothing was sent. Another client holds the machine: release medewid (medewictl machine release) and close other apps, then run this again.\n"
 	if !strings.Contains(r.stderr.String(), want) {
 		t.Errorf("stderr %q, want %q", r.stderr.String(), want)
 	}
@@ -451,7 +451,7 @@ func kc(img []byte, d int) string {
 // noMCuNote is the line for a backup without its MCu file.
 const noMCuNote = "levarestore: no MCu file next to it: the settings were not cross-checked\n"
 
-const notVerified = ". If the machine is back (display on, banner on port 23): medewictl reclaim, then medewictl backup and levabak diff against the image. " +
+const notVerified = ". If the machine is back (display on, banner on port 23): medewictl machine reclaim, then medewictl settings backup and levabak diff against the image. " +
 	"If it is not back: docs/runbooks/eeprom-restore.md, \"The controller does not come back after closing\".\n"
 
 func TestReadBackTimeout(t *testing.T) {

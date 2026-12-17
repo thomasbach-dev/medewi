@@ -217,7 +217,7 @@ events --run N names a run as runs numbers it, over the same input.
 events --run-at TIME names the run by its time, not its number, so the window
 does not matter: the run holding TIME (first to last sample), else the run
 starting at most 1 s after it (60 s when TIME is given to the minute, as
-medewictl brews prints it). Two such runs, or none, exit 1 and name the runs
+medewictl brew list prints it). Two such runs, or none, exit 1 and name the runs
 with their start times. TIME is a -s/-u timestamp ('2026-11-14 13:49:57 UTC' as
 brew show prints it); without -s/-u or FILE the raw logs from 15 min before to
 2 min after TIME are read, and run and run_t count in them. Not with --run,
@@ -227,8 +227,8 @@ then the program's number and the time since its first sample. Keep the same
 -s/-u: another window renumbers programs.
 events --match TEXT keeps only events whose text contains TEXT, ignoring case
 (note and notice text, banner and reply lines, a report's raw line, a frame's
-rows joined with |); it does not combine with --every. medewictl mark TEXT
-writes a note "mark: TEXT"; find marks with
+rows joined with |); it does not combine with --every.
+medewictl machine mark TEXT writes a note "mark: TEXT"; find marks with
 levalog events --event note --match TEXT
 events --margin SPAN (default 0) widens each run window on both sides; without
 --run/--run-kind it widens the -s/-u window instead (an open side stays open),

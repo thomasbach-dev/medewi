@@ -218,7 +218,7 @@ func run(args []string, stderr io.Writer, ready chan<- boundAddrs, done <-chan s
 	if errors.Is(err, store.ErrOldSchema) {
 		return exit(1, "%s holds a database of the old schema, which this version does not read.\n"+
 			"medewid has not changed the file and will not delete it.\n"+
-			"If an apply is open in it, close it first with the previous medewid version (medewictl apply --status shows it).\n"+
+			"If an apply is open in it, close it first with the previous medewid version (medewictl settings apply --status shows it).\n"+
 			"Then move the file away and start medewid again: it creates a new, empty database.", *dbPath)
 	}
 	if err != nil {

@@ -114,7 +114,7 @@ func TestShowApplyRefuses(t *testing.T) {
 
 func TestShowApplyHelp(t *testing.T) {
 	_, _, errs := run0(t, "show", "--help")
-	for _, w := range []string{"--format apply", "medewictl apply --json", "already set", "medewictl settings", "text, jsonl, csv or apply"} {
+	for _, w := range []string{"--format apply", "medewictl settings apply --json", "already set", "medewictl settings show", "text, jsonl, csv or apply"} {
 		if !strings.Contains(errs, w) {
 			t.Errorf("show --help lacks %q", w)
 		}

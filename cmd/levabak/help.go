@@ -13,7 +13,7 @@ const helpHead = `usage: levabak [--firmware V] SUBCOMMAND [OPTIONS] BACKUP ...
 
 levabak reads leva! settings backups offline: the MCu dump (the settings
 menu tree, *.mcu.txt) and the MCm dump (the firmware image with the EEPROM,
-*.mcm.hex) that "medewictl backup --out DIR" writes. write makes a new
+*.mcm.hex) that "medewictl settings backup --out DIR" writes. write makes a new
 MCm file from one, with edited entries. It never talks to the machine.
 
   check   is the backup whole? problems with line numbers; exit 1 if any
@@ -222,8 +222,8 @@ only when its flag byte says the test ran. There
 
 --format apply (show only) prints, for exactly one backup, the settings
 its EEPROM image holds that an apply can set: one JSON object, one
-"PATH": "VALUE" per line, the form medewictl apply --json takes
-(medewictl settings prints the same from the machine). Listed are the
+"PATH": "VALUE" per line, the form medewictl settings apply --json takes
+(medewictl settings show prints the same from the machine). Listed are the
 entries with an MCu path, not a guess, with a byte in the region the
 checksum covers, in the menu's order (from the MCu file; without one,
 in the image's order). Each value is written so that applying the
@@ -248,7 +248,7 @@ dump or a firmware without a layout is an error (exit 1), as for write.`,
 			"  levabak show --fields path,value x.mcu.txt              # without src and note",
 			"  levabak show --newest --hide-unset --path 'Profiles/' DIR  # the newest backup of DIR",
 			"  levabak show --eeprom --format csv private/backups/ | grep 0x0173  # Kc over time",
-			"  levabak show --newest --format apply DIR > settings.json  # edit, then medewictl apply --json",
+			"  levabak show --newest --format apply DIR > settings.json  # edit, then medewictl settings apply --json",
 		},
 	},
 	{
@@ -371,7 +371,7 @@ target, "PID", "-", an output "40%" or a setpoint "105.0°". The result differs
 from the source only in the entries' bytes and the checksum byte; write
 prints these changes like diff does (section, key, a, b, note), with
 the values of the entries set in the menu's forms, as the plan of
-medewictl apply shows them: "-", a word with its number ("SUSTAIN
+medewictl settings apply shows them: "-", a word with its number ("SUSTAIN
 (1)"), on or off, else the number, without a unit.
 
 write refuses (exit 1, no file written): a path without an EEPROM
@@ -397,7 +397,7 @@ value it holds (no change).
 
 --check does everything write does (the same edits, refusals, change
 rows and exit codes) and writes no file, not even a temporary one. It is
-the offline check of the plan for medewictl apply: the --set paths and
+the offline check of the plan for medewictl settings apply: the --set paths and
 values the plan will take, against a backup. --check with --out is a
 usage error (exit 2); without --check, --out is required.
 
@@ -406,7 +406,7 @@ keep FILE out of the repo. It is created with mode 0600. Name it like a
 backup (TIMESTAMP_FIRMWARE_NOTE.mcm.hex) and check, show --eeprom and
 diff read it.`,
 		examples: []string{
-			"  levabak write --check --set 'Eco/Eco=50' x.mcm.hex       # check a plan for medewictl apply; no file",
+			"  levabak write --check --set 'Eco/Eco=50' x.mcm.hex       # check a plan for medewictl settings apply; no file",
 			"  levabak write --check --newest --set 'Eco/Eco=50' DIR    # the same against DIR's newest backup",
 			"  levabak write --out copy.mcm.hex x.mcm.hex               # the same image again",
 			"  levabak write --out \"$D\"/2026-11-10T094200Z_3.2_edit.mcm.hex --set 'Eco/Eco=50' \"$D\"/2026-11-10T094200Z_3.2.mcm.hex",

@@ -1,5 +1,5 @@
 // Command levabak checks, lists and compares leva! settings backups: the
-// MCu menu dump and the MCm firmware (EEPROM) dump that medewictl backup
+// MCu menu dump and the MCm firmware (EEPROM) dump that medewictl settings backup
 // writes. Its write subcommand makes a new MCm file from one, with
 // edited entries. It works on files only; it never talks to the machine.
 package main

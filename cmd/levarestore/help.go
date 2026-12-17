@@ -18,7 +18,7 @@ before the barista has said yes.
 
 BACKUP is an *.mcm.hex file, or a directory that holds exactly one
 backup. For a file, the *.mcu.txt file next to it (the same name stem,
-named as medewictl backup names it) is checked against the image if it
+named as medewictl settings backup names it) is checked against the image if it
 is there. A directory's MCu file is checked against its MCm file too.
 
 The firmware version comes from the file name; --firmware gives it for
@@ -44,12 +44,12 @@ has her yes for this run (an agent asks first, every time). With --yes,
 MEDEWI_MACHINE_ADDR is not taken without a prompt. --yes skips no check.
 
 The order of a restore:
-  medewictl backup        a fresh backup of what the machine holds now
+  medewictl settings backup        a fresh backup of what the machine holds now
   levabak check BACKUP    is the image whole?
-  medewictl release       medewid lets go of the machine (15 minutes or more)
+  medewictl machine release       medewid lets go of the machine (15 minutes or more)
   levarestore BACKUP      send the image and read it back
-  medewictl reclaim       medewid takes the machine again
-  medewictl backup        a backup of the restored state
+  medewictl machine reclaim       medewid takes the machine again
+  medewictl settings backup        a backup of the restored state
   levabak diff OLD NEW    the new backup against the image
 
 If it fails, the message says how far it got:
@@ -70,8 +70,8 @@ If it fails, the message says how far it got:
                       change settings by hand.
   sent, but not verified
                       the image was sent, but no good MCm came back in
-                      time. If the machine is back: medewictl reclaim,
-                      then medewictl backup and levabak diff against the
+                      time. If the machine is back: medewictl machine reclaim,
+                      then medewictl settings backup and levabak diff against the
                       image. If not: the runbook's section "The
                       controller does not come back after closing".
   read-back differs   the image was sent, but MCm reads back other bytes.

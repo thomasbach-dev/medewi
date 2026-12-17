@@ -540,7 +540,7 @@ with this message:
 ```
 medewid: <path> holds a database of the old schema, which this version does not read.
 medewid has not changed the file and will not delete it.
-If an apply is open in it, close it first with the previous medewid version (medewictl apply --status shows it).
+If an apply is open in it, close it first with the previous medewid version (medewictl settings apply --status shows it).
 Then move the file away and start medewid again: it creates a new, empty database.
 ```
 
@@ -822,7 +822,7 @@ started: …; nothing was sent", or with the refusal ("an apply is open; see:
 medewictl settings apply --status", a brew is open, a program runs, the settings changed since the plan, no
 bootloader address). `GET /api/status` carries the apply's id, state
 and one line; the ops panel shows that line while an apply runs or is
-open, on a coloured box: `Apply ID is open: LINE. See: medewictl apply
+open, on a coloured box: `Apply ID is open: LINE. See: medewictl settings apply
 --status` (red), or `Apply ID is running: LINE` (yellow).
 
 If medewid cannot read its apply record at start, it does not start;
