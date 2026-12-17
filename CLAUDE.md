@@ -17,16 +17,16 @@ its `shots` sums up shots by phase),
 the restore client `bootloader/` (with `xmodem/`) and `restore/` (one
 restore session and the read-back compare), used by `cmd/levarestore`
 (sends a backup's EEPROM image to the bootloader and reads it back) and
-by medewid's apply (`medewictl apply`: changes settings with an edited
+by medewid's apply (`medewictl settings apply`: changes settings with an edited
 image, a plan, a yes and read-backs; decision 0009;
-`medewictl settings` writes its `--json` file)
+`medewictl settings show` writes its `--json` file)
 and the NixOS module `nix/module.nix`; the store holds the inventory
 (roasters, coffees, batches, drinks) and recipes in versions, with
 `medewictl` commands for them (decision 0010); profiles and machine
 reads (`medewictl machine`, `profile`: the library holds what the machine
 held, nothing is written to it) and a profile on each recipe version;
 shots are linked to recipes (the default or the next one;
-`medewictl brews`; a shot's curve: `medewictl brew points`); `medewictl export` writes recipes, versions, shots
+`medewictl brew list`; a shot's curve: `medewictl brew points`); `medewictl export` writes recipes, versions, shots
 and profiles as one JSON document; the panel (`daemon/panel*.go`,
 `daemon/panel/`: Go templates, htmx and uPlot) has a regular's view (pick a
 drink, see the steps) and a barista's view (last shot, recipes, an
@@ -52,7 +52,7 @@ nix develop --command go test -race ./leva/ -run TestName -v   # one test
 go run ./cmd/levasim --fixtures testdata/fixtures/shot-genlever # replay a real shot
 levalog summary captures/   # in nix develop: levalog runs the working tree's code
 levarestore --help          # the restore (decision 0009); against the machine only after the yes (hard rules)
-medewictl apply --help      # change settings: a plan, then a confirm by its id; the confirm only after the yes (hard rules)
+medewictl settings apply --help      # change settings: a plan, then a confirm by its id; the confirm only after the yes (hard rules)
 ```
 
 Every command follows [docs/cli-conventions.md](docs/cli-conventions.md):
@@ -100,7 +100,7 @@ local, gitignored `.envrc` — see the README's Configuration section.
 
 - **Bytes go to port 2323 only through `bootloader.Restore`.** It is the
   machine's bootloader port; the first byte resets the controller. Its
-  callers are `levarestore` and medewid's apply (`medewictl apply`),
+  callers are `levarestore` and medewid's apply (`medewictl settings apply`),
   both through `restore/`
   ([decision 0009](docs/decisions/0009-bootloader-access.md)); nothing
   else connects there. `leva.Dial` refuses the port; the sim ships a
@@ -108,7 +108,7 @@ local, gitignored `.envrc` — see the README's Configuration section.
   [docs/runbooks/eeprom-restore.md](docs/runbooks/eeprom-restore.md)
   stays as the fallback, for a person (decision 0008).
 - **An agent asks before every restore against the machine:** every
-  `levarestore` run, and every `medewictl apply` with `--confirm`,
+  `levarestore` run, and every `medewictl settings apply` with `--confirm`,
   `--retry` or `--rollback`.
   Every time, and the question says which image, what changes, and what
   the restore costs: the controller resets, the machine is away for about
@@ -118,7 +118,7 @@ local, gitignored `.envrc` — see the README's Configuration section.
   does not count. With `levarestore --yes`, the address goes on the
   command line (`--machine`). An agent never types into the bootloader
   by any other means.
-  For `medewictl apply`: a plan (`--set`, `--json`, `--dry-run`) and
+  For `medewictl settings apply`: a plan (`--set`, `--json`, `--dry-run`) and
   `--status` are free. The question shows the plan's changes and cost
   (the `--dry-run` output); the yes covers that plan's id only.
   `--close` resets nothing, but an agent runs it only when the person
@@ -140,7 +140,7 @@ local, gitignored `.envrc` — see the README's Configuration section.
   For the pure power toggles `MCa`/`MCe`/`MCE` (phase-2 daemon design) the
   clamp is vacuous and the watchdog is the firmware's own eco/standby
   timers; verify-after-write is still mandatory. An apply (`medewictl
-  apply`: an edited EEPROM image through the bootloader) is such a
+  settings apply`: an edited EEPROM image through the bootloader) is such a
   planned feature: its clamp is the range the menu offers where the
   layout knows one (`--allow-out-of-range` overrides it, marked in the
   plan), else only the entry's encoding; the plan shows every old and

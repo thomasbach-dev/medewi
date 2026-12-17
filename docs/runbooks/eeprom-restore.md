@@ -10,7 +10,7 @@ Two ways to put a backup's EEPROM image back on the machine:
   ([decision 0008](../decisions/0008-manual-restore-probe.md)). Use it
   when `levarestore` cannot help.
 
-And one way to change settings: **with `medewictl apply`** (the second
+And one way to change settings: **with `medewictl settings apply`** (the second
 part). medewid takes a fresh backup, edits it, sends it to the
 bootloader and reads it back. That part also says what to do when an
 apply stays open.
@@ -60,7 +60,7 @@ record of what the machine holds now, whatever you restore.
 
 ```sh
 D=private/backups
-medewictl backup --out "$D" --note pre-restore
+medewictl settings backup --out "$D" --note pre-restore
 levabak check "$D"/*_pre-restore.*
 ```
 
@@ -125,7 +125,7 @@ of it.
 ### 2. Release the machine
 
 ```sh
-medewictl release --until=+1h
+medewictl machine release --until=+1h
 ```
 
 From here on medewid is off the machine. The ops panel shows the
@@ -265,8 +265,8 @@ on the network? Then hand it back to medewid and compare:
 ```sh
 D=private/backups
 SRC=$(ls "$D"/*_pre-restore.mcm.hex | tail -1)
-medewictl reclaim
-medewictl backup --out "$D" --note post-restore
+medewictl machine reclaim
+medewictl settings backup --out "$D" --note post-restore
 POST=$(ls "$D"/*_post-restore.mcm.hex | tail -1)
 levabak check "$D"/*_post-restore.*
 levabak diff "$SRC" "$POST"
@@ -278,13 +278,13 @@ first: medewid retries every 30 s. Try the backup again after a minute.
 Expected: `check` says `ok`; `diff` shows no `setting` row, and
 `eeprom` rows only for the counters of the state block, or none at all.
 
-## With `medewictl apply`
+## With `medewictl settings apply`
 
-`medewictl apply` changes settings. medewid takes a fresh backup,
+`medewictl settings apply` changes settings. medewid takes a fresh backup,
 checks it, sets the values in the image, sends the image to the
 bootloader, and reads it back with `MCm` and `MCu`. You do not release
 the machine: medewid ends its own session for the transfer and takes
-the machine back afterwards. `medewictl apply --help` has the flags.
+the machine back afterwards. `medewictl settings apply --help` has the flags.
 
 It takes the settings that `levabak layout` knows, except those of
 confidence "guess". `levabak show --eeprom` lists those entries with
@@ -336,7 +336,7 @@ backup and list it:
 
 ```sh
 D=private/backups
-medewictl backup --out "$D"
+medewictl settings backup --out "$D"
 levabak show --path 'PID 1/' "$D"    # the settings of one menu, with their paths
 levabak show --newest --hide-unset --path 'Profiles/' "$D"   # the newest backup; only what is set
 ```
@@ -363,7 +363,7 @@ Some names appear in more than one menu; the unit tells them apart
   program that started in the last few seconds.
 - medewid connected and not released: `medewictl status` shows
   `connected: true` and `released_until: none`.
-- No apply open: `medewictl apply --status` shows `no apply`, or an
+- No apply open: `medewictl settings apply --status` shows `no apply`, or an
   apply that is `closed`.
 - A directory for the backup: `MEDEWICTL_BACKUP_DIR` set, or `--out DIR`
   on the command line.
@@ -377,7 +377,7 @@ show`.
 
 ```sh
 D=private/backups
-medewictl apply --out "$D" --set 'PID 1/Eco=79'
+medewictl settings apply --out "$D" --set 'PID 1/Eco=79'
 ```
 
 Give `--set` once per setting; all of them go in one restore. Or give a
@@ -387,7 +387,7 @@ file with `--json FILE` in place of `--set` (`-` reads standard input):
 D=private/backups
 F=private/settings.json
 printf '%s\n' '{"PID 1/Eco": "79"}' > "$F"
-medewictl apply --out "$D" --json "$F"
+medewictl settings apply --out "$D" --json "$F"
 ```
 
 The file is one flat JSON object. It maps each path to its value, and
@@ -396,7 +396,7 @@ that appears twice is not an error: the last value wins. Check your
 file for that. A file can list many settings: those that already have
 the value are shown as `already set` and are no change.
 
-To edit the settings as they are, let `medewictl settings` write the
+To edit the settings as they are, let `medewictl settings show` write the
 file: every setting an apply can set, read from the machine now, one
 per line, in the menu's order. Change the values you want and apply
 the file; the lines you left alone show as `already set`. Delete a line
@@ -405,9 +405,9 @@ to leave that setting out of the plan.
 ```sh
 D=private/backups
 F=private/settings.json
-medewictl settings > "$F"            # or: --path 'Profiles/' for one menu
+medewictl settings show > "$F"            # or: --path 'Profiles/' for one menu
 "$EDITOR" "$F"
-medewictl apply --out "$D" --json "$F"
+medewictl settings apply --out "$D" --json "$F"
 ```
 
 `settings` only reads: two dumps (`MCu`, `MCm`), as a backup takes,
@@ -482,7 +482,7 @@ applied and verified
 
 The display goes black while the image is sent (about 20 s). The whole
 run takes about two minutes. If medewictl stops (Ctrl-C, a lost
-network), the apply runs on in medewid; `medewictl apply --status`
+network), the apply runs on in medewid; `medewictl settings apply --status`
 shows it later.
 
 ### 3. What the end means
@@ -493,7 +493,7 @@ Exit code 0:
   menu shows the new values.
 - **`applied; the settings as the machine shows them were not checked`**:
   the image was read back right, but `MCu` failed twice. medewictl
-  warns on stderr. Look at the settings: `medewictl backup`, then
+  warns on stderr. Look at the settings: `medewictl settings backup`, then
   `levabak show`.
 
 Exit code 1:
@@ -537,12 +537,12 @@ Exit code 2 is wrong usage. Nothing was sent.
 An agent may make a plan and read the status freely. It never confirms
 by itself:
 
-1. It runs `medewictl apply --dry-run --set ...`. That makes the plan,
+1. It runs `medewictl settings apply --dry-run --set ...`. That makes the plan,
    prints the plan with its id and the cost, and stops. It saves the
    backup only with `--out DIR` or `MEDEWICTL_BACKUP_DIR`; otherwise it
    prints `pre-apply backup: kept in medewid; ...`.
 2. It shows the barista the changes and the cost, and asks.
-3. Only after her own yes for this plan: `medewictl apply --confirm ID
+3. Only after her own yes for this plan: `medewictl settings apply --confirm ID
    --yes`. It prints the plan and its cost first, then confirms. If
    the plan is gone (ran out, replaced) it says so and confirms nothing.
    Without `--yes`, `--confirm ID` asks at the terminal.
@@ -578,7 +578,7 @@ What you see:
 **Read the status.**
 
 ```sh
-medewictl apply --status
+medewictl settings apply --status
 ```
 
 ```
@@ -588,10 +588,10 @@ apply k3f9x2 (firmware 3.2): open, apply
 13:28:02 partly written: the transfer was cut after block 40 of 91
 The apply k3f9x2 is open. The machine may show wrong settings.
 Either way works here: --retry sends the new settings, --rollback the old ones.
-  medewictl apply --retry k3f9x2      send the new settings again
-  medewictl apply --rollback k3f9x2   send the old settings
-  medewictl apply --close             close it, after a repair by other means
-To see what the machine holds now: medewictl backup --out DIR, then levabak diff with the pre-apply backup.
+  medewictl settings apply --retry k3f9x2      send the new settings again
+  medewictl settings apply --rollback k3f9x2   send the old settings
+  medewictl settings apply --close             close it, after a repair by other means
+To see what the machine holds now: medewictl settings backup --out DIR, then levabak diff with the pre-apply backup.
 ```
 
 The first line has the id, the state and the action (`apply`, `retry`
@@ -601,7 +601,7 @@ dumps, if you have no copy yet. They are the pre-apply backup: the
 settings from before the apply, not a new read of the machine. The line
 reads `pre-apply backup (the settings from before the apply): ...`. To
 see what the machine holds now, take a new backup with `medewictl
-backup`.
+settings backup`.
 
 **Choose: retry or rollback.**
 
@@ -632,14 +632,14 @@ compare it with the pre-apply backup.
 ID=k3f9x2
 D=private/backups
 OLD=$(ls "$D"/*_pre-apply-"$ID".mcu.txt | tail -1); echo "$OLD"
-medewictl backup --out "$D" --note "after-$ID"
+medewictl settings backup --out "$D" --note "after-$ID"
 NEW=$(ls "$D"/*_after-"$ID".mcu.txt | tail -1); echo "$NEW"
 levabak diff "$OLD" "$NEW"
 ```
 
 - The diff shows exactly the plan's changes and nothing else (the
   settings checksum row belongs to them): the image landed whole.
-  `medewictl apply --close` is enough. `--close` also reads `MCm` and
+  `medewictl settings apply --close` is enough. `--close` also reads `MCm` and
   says what the machine holds (see "Close" below).
 - The diff shows anything else, or you are unsure: roll back.
 
@@ -652,7 +652,7 @@ and do not change settings by hand on the machine. Retry or roll back.
 
 ```sh
 ID=k3f9x2
-medewictl apply --rollback "$ID"     # or: medewictl apply --retry "$ID"
+medewictl settings apply --rollback "$ID"     # or: medewictl settings apply --retry "$ID"
 ```
 
 Each one is a new reset and asks for the word `apply` again. It sends
@@ -663,7 +663,7 @@ rollback does not read `MCu`). Anything else leaves the apply open
 again, with the same id. If a retry or rollback sends nothing (for
 example, the machine did not go idle), the apply stays open as it was:
 `retry not sent: ...; the apply is still open`. From then on
-`medewictl apply --status` adds the line `first open because: ...`:
+`medewictl settings apply --status` adds the line `first open because: ...`:
 the reason the apply was open in the first place (a cut transfer, a
 refused image, ...). Choose between retry and rollback by that reason,
 as above.
@@ -683,19 +683,19 @@ ID=k3f9x2
 D=private/backups
 MACHINE=machine.example:23
 SRC=$(ls "$D"/*_pre-apply-"$ID".mcm.hex | tail -1); echo "$SRC"
-medewictl release --until=+1h
+medewictl machine release --until=+1h
 levarestore --machine "$MACHINE" "$SRC"   # asks: Type "restore" to go on:
-medewictl reclaim
-medewictl apply --close
+medewictl machine reclaim
+medewictl settings apply --close
 ```
 
-If you have no `pre-apply` file, save it first with `medewictl apply
+If you have no `pre-apply` file, save it first with `medewictl settings apply
 --status --out "$D"`, or take the newest backup from before the apply
 that `levabak check` calls `ok`. The first part of this runbook explains
 each step of `levarestore`, and what to do when it fails. After the
 reclaim the apply is still open; `--close` ends it.
 
-**Close.** `medewictl apply --close` ends the open state without a
+**Close.** `medewictl settings apply --close` ends the open state without a
 restore. It asks nothing, because it resets nothing. Use it after a
 repair by other means. If medewid is connected, it reads `MCm` once and
 says what the machine holds:
@@ -704,21 +704,21 @@ says what the machine holds:
 - `the machine holds the new settings`
 - `the machine holds neither: N rows differ from the old image`: the
   repair did not bring back either image. Check the settings
-  (`medewictl backup`, `levabak diff` against the pre-apply backup).
+  (`medewictl settings backup`, `levabak diff` against the pre-apply backup).
 - `not read: ...` (released, not connected, a brew is open, a damaged
   dump): it closes anyway. Check the settings when medewid is back.
 
-The line stays in the record (`medewictl apply --status`).
+The line stays in the record (`medewictl settings apply --status`).
 
 ### The power switch after a restore
 
 After an apply, a retry or a rollback the controller has just
-restarted. medewid refuses a power switch (`medewictl power ...`) until
+restarted. medewid refuses a power switch (`medewictl machine power ...`) until
 two signs hold:
 
 - `medewictl status` shows `connected: true` and `power:` as `active`,
   `eco` or `standby` (not `unknown`).
-- No apply is open: `medewictl apply --status` shows `no apply` or a
+- No apply is open: `medewictl settings apply --status` shows `no apply` or a
   `closed` apply. An open apply refuses the power switch until it is
   closed, however long you wait.
 
@@ -737,7 +737,7 @@ the procedure of [decision 0008](../decisions/0008-manual-restore-probe.md)
 ### Safety rules (read first)
 
 1. **A person does this, by hand.** No agent types into the session.
-   Do not run `levarestore` or `medewictl apply` at the same time: they
+   Do not run `levarestore` or `medewictl settings apply` at the same time: they
    are the only medewi code that connects to port 2323
    ([decision 0009](../decisions/0009-bootloader-access.md)).
 2. **Three keys only: RETURN, lower-case `e`, lower-case `q`.** Check
@@ -758,7 +758,7 @@ the procedure of [decision 0008](../decisions/0008-manual-restore-probe.md)
    builds pressure in a way you do not like, switch it off at its power
    switch. That is always allowed and loses nothing: the image is on
    the laptop.
-5. **No connection to port 2323 before `medewictl release` has
+5. **No connection to port 2323 before `medewictl machine release` has
    succeeded.** The Wifi chip passes what medewid sends on port 23 on to
    the controller, and the bootloader reads it as menu keys: `MCr`
    typed an `r` (reset) in a session by accident. `MCb` and `MCf` hold
@@ -885,7 +885,7 @@ medewid still owns the machine for this step.
 
 ```sh
 D=private/backups
-medewictl backup --out "$D" --note pre-restore
+medewictl settings backup --out "$D" --note pre-restore
 levabak check "$D"/*_pre-restore.*
 ```
 
@@ -942,7 +942,7 @@ last line of `diff` is its summary, not a row.
 ### 3. Release the machine
 
 ```sh
-medewictl release --until=+1h
+medewictl machine release --until=+1h
 ```
 
 From here on medewid is off the machine. The ops panel shows the
@@ -1048,8 +1048,8 @@ on the network? Then hand it back to medewid and compare:
 
 ```sh
 D=private/backups
-medewictl reclaim
-medewictl backup --out "$D" --note post-restore
+medewictl machine reclaim
+medewictl settings backup --out "$D" --note post-restore
 levabak check "$D"/*_post-restore.*
 levabak diff "$D"/*_pre-restore.* "$D"/*_post-restore.*
 ```
@@ -1101,7 +1101,7 @@ The byte may not have arrived, or the menu may be slow. Do not press
 RETURN again and again. Wait a full minute, look at the machine. If the
 display is unchanged, quit picocom (`C-a C-q`), stop socat, and check
 the network (`ping`, then the banner on port 23 via `medewictl
-reclaim`). Start again at step 3 once the machine answers on port 23.
+machine reclaim`). Start again at step 3 once the machine answers on port 23.
 If the display shows the bootloader but the terminal shows nothing, type
 `q` once, quit, and note it: that is a finding too.
 
@@ -1240,7 +1240,7 @@ systemd tries again every few seconds.
    D=private/backups
    sudo systemctl start medewid
    medewictl status
-   medewictl backup --out "$D" --note post-repair
+   medewictl settings backup --out "$D" --note post-repair
    levabak check "$D"/*_post-repair.*
    ```
 

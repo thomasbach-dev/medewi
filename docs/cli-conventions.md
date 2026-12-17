@@ -52,7 +52,7 @@ hand-written format. The supported subset:
   Wall-clock times are local time unless followed by ` UTC`, as in
   journalctl.
 
-Examples: `medewictl release --until +1h30min`,
+Examples: `medewictl machine release --until +1h30min`,
 `levalog events --since=-10min`, `levalog events -s '2026-11-10 10:40 UTC'`.
 
 ## Output format
@@ -76,7 +76,7 @@ a terminal and `jq` does not mind. A command that has nothing to print as
 a record (`power`, `mark`, `note`, `release`, `reclaim`, `backup`, the
 confirm forms of `apply`) takes no `--format`.
 
-`medewictl settings` prints a document of its own and takes no
+`medewictl settings show` prints a document of its own and takes no
 `--format`: the file `apply --json` takes, one flat object of strings
 in the menu's order, indented by two spaces, as `levabak show --format
 apply` writes it from a backup.
@@ -84,7 +84,7 @@ apply` writes it from a backup.
 Rules for every tool and format:
 
 - Data goes to stdout only. Notes, warnings and progress go to stderr, in
-  every format (`medewictl apply --dry-run --format json` prints the plan
+  every format (`medewictl settings apply --dry-run --format json` prints the plan
   on stdout and the backup line on stderr).
 - An unknown format is a usage error: exit 2, nothing on stdout.
 - A failed command prints no partial document: stdout stays empty and the
@@ -102,7 +102,7 @@ an id: its document is the new version, with `seq` its number.
 
 ```sh
 ID=$(medewictl batch open 1 --format json | jq .id)
-PLAN=$(medewictl apply --dry-run --format json --set 'Eco/Eco=50' | jq -r .id)
+PLAN=$(medewictl settings apply --dry-run --format json --set 'Eco/Eco=50' | jq -r .id)
 ```
 
 Without `jq`, the text form keeps working: the **first `#N` on the first
@@ -113,8 +113,39 @@ first.
 
 ```sh
 ID=$(medewictl batch open 1 | sed -n '1s/^[^#]*#\([0-9]*\).*/\1/p')
-PLAN=$(medewictl apply --dry-run --set 'Eco/Eco=50' | sed -n '1s/^plan \([^ ]*\) .*/\1/p')
+PLAN=$(medewictl settings apply --dry-run --set 'Eco/Eco=50' | sed -n '1s/^plan \([^ ]*\) .*/\1/p')
 ```
+
+## Help pages
+
+`medewictl` is the model; the other commands follow it later (see the end
+of this section). The help has three levels, and all three come from one
+command table in `cmd/medewictl`, so they cannot drift apart.
+
+- **The bare page** (`medewictl --help`) lists the groups only, one line
+  each, in four sections: Overview, Inventory (in the order you set it
+  up), Brewing and Machine. Then the exit codes and the connection
+  options. It lists no commands.
+- **A group page** (`medewictl GROUP --help`) says what the group is for,
+  then Workflow (the steps and the rules a person needs), Commands (usage
+  line and one line each), Examples (full command lines, copy-pasteable)
+  and Output (what `--format json` gives for the group).
+- **A command page** (`medewictl GROUP CMD --help`) has a summary, the
+  usage line, Notes (the rules of this command), the options, a
+  `Touches:` line and Examples. `Touches:` says what the command changes:
+  `nothing`, `the store`, `reads the machine`, `power toggle`, `the raw
+  traffic log`, `release: ...` or `restore: ...` (the controller resets).
+- A removed name does not vanish silently: it prints
+  `medewictl: NAME moved to: NEW` on stderr and exits 2 (`brews` moved
+  to `brew list`, `apply` to `settings apply`, and so on).
+- Tab completion (`medewictl completion bash|zsh`) is generated from the
+  same table. The Nix package installs it.
+- Every time value in an example is checked by a test: it walks the
+  examples and parses each `--since` and `--until` value with
+  `systime`, so a help page cannot show a time the command refuses.
+
+`levabak`, `levalog`, `levarestore` and `levacap` follow this standard
+later; issue #122 stays open for them.
 
 ## Environment variables
 

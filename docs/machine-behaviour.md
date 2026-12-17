@@ -679,7 +679,7 @@ Tray 250 ml, Purge 2000 ml.
     flushes (duration above 0) come first, by time, then the others; the
     set points come first, by time. A flush entered as number 13 with
     the latest time showed up as number 9. `levabak write` and
-    `medewictl apply` refuse an edit that leaves either table in another
+    `medewictl settings apply` refuse an edit that leaves either table in another
     order (`backup.Layout.CheckOrder`); what the firmware does with an
     unsorted table is not known.
   - **Test tables:** 0x0F54 and 0x0F55 are the flags of the flow and
@@ -786,13 +786,13 @@ noted, so this run adds two findings and no numbers.
   90 s, and the `MCm` read-back was identical to the image sent, byte
   for byte.
 - **The stream check stops a restore while medewid holds the machine.**
-  A first try without `medewictl release` ended in `not started:
+  A first try without `medewictl machine release` ended in `not started:
   nothing was sent. Another client holds the machine`: the tool saw
   medewid's report stream where the idle banner should be, and sent
   nothing to the bootloader. After the release the same command ran
   through.
 
-The first apply by medewid (`medewictl apply`) on 2026-12-07, by the
+The first apply by medewid (`medewictl settings apply`) on 2026-12-07, by the
 operator at the terminal with the question (decision 0009): one
 setting, `PID 1/Eco`, with the machine in standby. No wire log was kept.
 

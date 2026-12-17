@@ -79,7 +79,7 @@ Not answered here, on purpose:
    pump (`PUMP PB`, `WARMUP`, `FLUSH`, `DOSE`, a dose name, `SKIP`),
    `MENU`, `COLD`, `PID1 ON`, `PID2 ON`, `MC2`, the PID constants
    (`MCp`, `MCi`, `MCd`, `MCw` and their capitals), `MCe`, `MCE` and `MCa`
-   (part 7 uses `medewictl power`), `MCr`, `MC ` and `MC@` (they would
+   (part 7 uses `medewictl machine power`), `MCr`, `MC ` and `MC@` (they would
    change medewid's stream: stream toggles are global), `MCu` and `MCm`
    (part 5 fetches `MCm` through medewid), and
    `MC` with a raw key byte.
@@ -117,7 +117,7 @@ Not answered here, on purpose:
 - medewid running and connected, not released, no apply open:
   `medewictl status` shows `connected: true` and `released_until` not
   in the future;
-  `medewictl apply --status` shows nothing open.
+  `medewictl settings apply --status` shows nothing open.
 - Status Monitor and phone apps closed. No `levacap` running.
 - A laptop near the machine, so that the barista can type and watch the
   display at the same time. In the repo's root, in `nix develop`, with
@@ -136,7 +136,7 @@ medewid reads the machine. Nothing is typed yet.
 
 ```sh
 D=$MEDEWICTL_BACKUP_DIR
-medewictl backup --note pre-probe
+medewictl settings backup --note pre-probe
 PRE=$(ls "$D"/*_pre-probe.mcu.txt | tail -1); echo "$PRE"
 levabak check "$PRE"
 levabak show "$PRE" | grep -E 'PID 1/(Setpoint|Eco|Reset|SP User 1)|PID 2/(Control|Setpoint|SP User 1)|Profiles/Use|Serial menu'
@@ -225,7 +225,7 @@ A third terminal, for whoever reads along (an agent may run these):
   number and the string:
 
   ```sh
-  medewictl mark "probe 3.1 MCcPROFILET"
+  medewictl machine mark "probe 3.1 MCcPROFILET"
   ```
 
 - **The setpoint and the power state now:** `medewictl status`
@@ -244,7 +244,7 @@ Write down for every probe: the time, the string, the reply (or "none"),
 ### 2.1 Does a reply reach every client?
 
 ```sh
-medewictl mark "probe 2.1 MC?"
+medewictl machine mark "probe 2.1 MC?"
 ```
 
 Type `MC?`.
@@ -269,7 +269,7 @@ Questions: the spelling of `PROFILE n`, what a write replies, whether
 the setpoint follows the profile. Undo: select `O` again, here or at the
 machine (Setup, Profiles, Use).
 
-**3.1** `medewictl mark "probe 3.1 MCcPROFILET"`, then type
+**3.1** `medewictl machine mark "probe 3.1 MCcPROFILET"`, then type
 `MCcPROFILET` (no space; `T` is the digit).
 
 Expected: within about 0.3 s the report's `selected_profile`, and soon
@@ -343,7 +343,7 @@ The dump comes through medewid, not from terminal 2. medewid's display
 sampling sends `MC@` and `MCr` every 5 s, and a command sent into a
 running dump restarted the controller once. medewid never sends into its
 own dumps. So `MCm` is not typed in this part; the barista fetches it in
-terminal 3 with the command below. `medewictl backup` would read `MCu`
+terminal 3 with the command below. `medewictl settings backup` would read `MCu`
 first, which takes too long here, so the command fetches medewid's `MCm`
 alone. (The `curl` is a stopgap: `medewictl` has no way to fetch one dump
 alone.) The image goes into `$W`, under `private/`: it holds the license
@@ -362,7 +362,7 @@ mcm() { curl -sS --fail --cert "$C/client.crt" --key "$C/client.key" \
 ```
 
 **5.1** In terminal 3, type `mcm 5.1` without Enter. Mark
-(`medewictl mark "probe 5.1 MC- then MCm"`). Then the barista types
+(`medewictl machine mark "probe 5.1 MC- then MCm"`). Then the barista types
 `MC-` and Enter in terminal 2, and right away presses Enter in terminal
 3, within a second or two. The output is the
 image's PID 1 setpoint. If `levabak` reports a damaged dump, repeat 5.1
@@ -457,21 +457,21 @@ eco, `MC-` lowered the **eco** setpoint by one step (seen at the next eco
 entry, and in the image), not the brew setpoint; `MCcPROFILEn` selected
 the profile.
 
-1. `medewictl power eco`. Expected: `power: eco`, `setpoint:` reads the
+1. `medewictl machine power eco`. Expected: `power: eco`, `setpoint:` reads the
    eco value.
 2. Mark, type `MC-`. Note `power:` and `setpoint:`. Then
-   `medewictl power eco` again: `setpoint:` shows whether the eco value
+   `medewictl machine power eco` again: `setpoint:` shows whether the eco value
    moved.
 3. Mark, type `MCcPROFILEO`. Note the display and `power:`. (`O` was
    the target on 2026-12-15, because `T` was in use; any slot other
    than the one in use shows whether the selection takes effect.)
-4. Undo: `medewictl power eco`, mark, `MC+` (puts the eco value back;
+4. Undo: `medewictl machine power eco`, mark, `MC+` (puts the eco value back;
    the machine wakes again). Check the eco value in an image (`mcm`, part
    5). Select `T` again if 3 changed the profile.
 
 ### 7.3 In standby
 
-As 7.2, with `medewictl power standby`. Nearly all report fields are
+As 7.2, with `medewictl machine power standby`. Nearly all report fields are
 masked in standby; the write wakes the machine, so the read-back comes
 from the reports after it. Keep the standby short (a few minutes): the
 boiler cools.
@@ -494,7 +494,7 @@ the profile.
 
    ```sh
    D=$MEDEWICTL_BACKUP_DIR
-   medewictl backup --note post-probe
+   medewictl settings backup --note post-probe
    PRE=$(ls "$D"/*_pre-probe.mcu.txt | tail -1)
    POST=$(ls "$D"/*_post-probe.mcu.txt | tail -1)
    levabak check "$POST"
@@ -530,7 +530,7 @@ terminal and the marks are as in step 2.
   shows `pressure_sp` for that shot. Be ready to lose the shot. #133
   will not select while the pump runs anyway; this probe shows what a
   race would do. Give the brew a note afterwards
-  (`medewictl note ID TEXT`) if it was no real coffee.
+  (`medewictl brew note ID TEXT`) if it was no real coffee.
 - **During a program.** While the warm-up program runs after a power-on
   (the setpoint ramps down from 110 °C), mark and type `MC-`, then `MC+`.
   Does the stream's setpoint move during the program, and is the setpoint

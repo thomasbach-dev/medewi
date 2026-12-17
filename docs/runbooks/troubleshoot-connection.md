@@ -42,7 +42,7 @@ The connection messages, in the order of a normal session:
 | `reports started` | the healthy state |
 | `report stream silent; reconnecting` | no report for 10 s on an open connection |
 | `connection lost` | the socket closed (the error says how) |
-| `machine released` / `machine reclaimed` / `machine release ended` | a deliberate `medewictl release`, not a fault |
+| `machine released` / `machine reclaimed` / `machine release ended` | a deliberate `medewictl machine release`, not a fault |
 
 Reconnects back off between attempts, from 1 s up to `--reconnect-max`
 (`MEDEWID_RECONNECT_MAX`, default 10 s), so a switched-off machine shows a
@@ -85,7 +85,7 @@ What to look for at the end of the last good session and in the next ones:
   machine changed state (heat-up done, eco, standby); not a connection fault
   by itself.
 - **`note` lines:** `dropped N lines` (traffic the allowlist did not keep)
-  and `mark: …` (a mark someone set with `medewictl mark`).
+  and `mark: …` (a mark someone set with `medewictl machine mark`).
 - **`partial` or `fragment` at the end of a file:** the connection ended in
   the middle of a line.
 - **Many short session files:** a reconnect loop; their start times line up

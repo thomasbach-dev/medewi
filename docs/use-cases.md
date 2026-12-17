@@ -68,7 +68,7 @@ Status: the store holds recipes per batch and drink, in versions, and
 the library (`--profile`). Loading a recipe onto the machine is still
 to come. The version journal has its
 shots now: each shot is linked to the version that was current when
-its pump started, and `medewictl brews` shows it with what the machine
+its pump started, and `medewictl brew list` shows it with what the machine
 reported. It marks where a shot ran with another profile or
 temperature than its recipe says
 ([decision 0010](decisions/0010-recipe-data-model.md)). On the panel the
@@ -110,7 +110,7 @@ out, the verdict, and with `--curve` the curve) and the profiles they
 refer to. It can be limited to a coffee, a batch, a recipe or a time
 range. The document explains itself, so an agent needs nothing else.
 The result comes back as a new version: `medewictl recipe set ID …
---note "why"`. A new profile reaches the machine with `medewictl apply`
+--note "why"`. A new profile reaches the machine with `medewictl settings apply`
 and the library with the next machine read.
 
 ## UC7: Monitoring
@@ -171,6 +171,15 @@ shot linked to a recipe of the batch counts one dose, if it started
 at or after the batch was portioned. The barista corrects the count with
 `batch correct`.
 
+A new coffee is dialed in on the open batch: a first-guess recipe
+(`recipe add --batch`), `recipe default`, trial shots, a new recipe
+version per change, then the portioning. Trial shots before the
+portioning do not use up doses. `medewictl check` lists what is not in
+order (a coffee without a batch, a batch not portioned or without a
+recipe, no doses left, shots without a recipe) and prints the command
+that fixes each; `medewictl status` shows how many there are. The steps:
+[inventory-workflow.md](inventory-workflow.md).
+
 ## UC11: Machine settings visibility
 
 Decode the firmware's settings backups (MCu/MCm) and list the machine's
@@ -188,9 +197,9 @@ EEPROM, so a diff of two backups shows how the pump curves changed.
 checksum. `levarestore` sends a stored image to the machine's
 bootloader and reads it back
 ([decision 0009](decisions/0009-bootloader-access.md)), and
-`medewictl apply` changes settings the same way: an edited image, a
+`medewictl settings apply` changes settings the same way: an edited image, a
 plan, the barista's yes and read-backs. Both have run on the machine
-([machine-behaviour.md](machine-behaviour.md)). `medewictl backup`
+([machine-behaviour.md](machine-behaviour.md)). `medewictl settings backup`
 still only fetches the files.
 
 ## UC12: Machine tuning

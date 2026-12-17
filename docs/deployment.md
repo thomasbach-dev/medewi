@@ -17,7 +17,7 @@ flags and environment variables are in the [README](../README.md#daemon).
   medewid retries every 30 s. That is normal, not a fault (see
   [Metrics](#metrics)).
 - **Port 2323 is the bootloader.** Only `levarestore` and medewid's
-  apply (`medewictl apply`) send bytes there, each after the barista's
+  apply (`medewictl settings apply`) send bytes there, each after the barista's
   yes ([decision 0009](decisions/0009-bootloader-access.md)); point
   nothing else at it. `MEDEWID_MACHINE_ADDR` is the text interface,
   normally port 23, and medewid refuses port 2323 there. medewid takes
@@ -467,12 +467,12 @@ time and the flash's length is not known
 ([runbooks/firmware-update.md](runbooks/firmware-update.md)).
 
 ```sh
-medewictl release              # default +1h; units h, min, s: --until=+90min
-medewictl reclaim              # early, when you are done
+medewictl machine release              # default +1h; units h, min, s: --until=+90min
+medewictl machine reclaim              # early, when you are done
 ```
 
-`medewictl release` returns only after medewid has closed its
-connection, so `medewictl release && levacap …` is safe. While released,
+`medewictl machine release` returns only after medewid has closed its
+connection, so `medewictl machine release && levacap …` is safe. While released,
 medewid sends nothing to the machine, not even at startup or shutdown,
 and refuses power, backup and mark requests with 409. The release is
 stored in the database, so it survives a restart of medewid and ends at
@@ -512,9 +512,9 @@ After the migration an older medewid refuses to start ("unsupported
 schema version 2"), so rolling back needs the database copy taken before
 the upgrade.
 
-### Upgrading to schema v3 (`medewictl apply`)
+### Upgrading to schema v3 (`medewictl settings apply`)
 
-The first start of the release with `medewictl apply` migrates the
+The first start of the release with `medewictl settings apply` migrates the
 database to schema v3. It adds the table `apply` for the apply record
 and changes no existing rows. An older medewid refuses a v3 database
 ("unsupported schema version 3"). So going back to an older medewid
@@ -546,7 +546,7 @@ Then move the file away and start medewid again: it creates a new, empty databas
 
 What to do:
 
-1. With the old medewid still running, run `medewictl apply --status`
+1. With the old medewid still running, run `medewictl settings apply --status`
    (it asks the running daemon). If an apply is open, retry, roll back
    or close it before you go on.
 2. Stop medewid.
@@ -556,7 +556,7 @@ What to do:
 
 If the upgrade happened first and medewid stops with the message above,
 go back to the previous version (NixOS: the previous generation), run
-`medewictl apply --status` against it, close any open apply, and then
+`medewictl settings apply --status` against it, close any open apply, and then
 move the file away and upgrade again as in steps 2 to 4.
 
 Going back to the old version needs the moved file. Before you go back
@@ -661,8 +661,8 @@ tasting. It is never required.
 
 ```sh
 medewictl status                            # last_brew: id=42 …
-medewictl note 42 a bit sour, grind finer
-medewictl note --clear 42
+medewictl brew note 42 a bit sour, grind finer
+medewictl brew note --clear 42
 ```
 
 | Endpoint | Body | Reply |
@@ -702,7 +702,7 @@ real directory; `/var/lib/medewid` is only a symlink) and snapshot
 `medewi.db` and `medewi.db-wal` together. The raw traffic log under
 `raw/` is a seven-day troubleshooting buffer and needs no backup.
 
-**Controller settings.** `medewictl backup [--out DIR] [--note TEXT]` (DIR defaults to `$MEDEWICTL_BACKUP_DIR`) dumps the machine's
+**Controller settings.** `medewictl settings backup [--out DIR] [--note TEXT]` (DIR defaults to `$MEDEWICTL_BACKUP_DIR`) dumps the machine's
 settings (license key inside; files `0600`). They change only when
 someone edits them on the machine, so run it after such changes and
 before every firmware flash. A schedule is optional; the daemon refuses
@@ -716,10 +716,10 @@ of a usable backup, `levabak check` is.
 
 ```sh
 DIR=~/backups/leva    # any directory, kept out of the repo
-medewictl backup --out "$DIR" --note pre-autotune
+medewictl settings backup --out "$DIR" --note pre-autotune
 levabak check "$DIR"             # laptop or brewhost; exit 1 = damaged
 # ... change something on the machine ...
-medewictl backup --out "$DIR" --note post-autotune
+medewictl settings backup --out "$DIR" --note post-autotune
 levabak diff "$DIR"/*_pre-autotune.* "$DIR"/*_post-autotune.*   # two pairs by stem, A = pre
 ```
 
@@ -748,15 +748,15 @@ controller resets and the machine comes back as after a power-on.
 MACHINE=machine.example:23
 DIR=~/backups/leva
 SRC=$(ls "$DIR"/*_pre-autotune.mcm.hex | tail -1)
-medewictl release --until=+1h
+medewictl machine release --until=+1h
 levarestore --machine "$MACHINE" "$SRC"   # asks: Type "restore" to go on:
-medewictl reclaim
+medewictl machine reclaim
 ```
 
 The whole procedure, and what to do when it fails:
 [runbooks/eeprom-restore.md](runbooks/eeprom-restore.md).
 
-## Changing settings with `medewictl apply`
+## Changing settings with `medewictl settings apply`
 
 medewid can change settings itself: it edits a fresh EEPROM image and
 sends it through the bootloader, then reads it back
@@ -765,7 +765,7 @@ sends it through the bootloader, then reads it back
 restore, an apply resets the controller, so each one needs the barista's
 yes. The command, the outcomes and what to do with an open apply:
 [runbooks/eeprom-restore.md](runbooks/eeprom-restore.md), "With
-`medewictl apply`".
+`medewictl settings apply`".
 
 What the deployment needs:
 
@@ -784,10 +784,10 @@ What the deployment needs:
   image.
 - **The network.** With `ipAddressAllow` set, the machine's address
   already covers port 2323.
-- **A place for the backups.** Before the question, `medewictl apply`
+- **A place for the backups.** Before the question, `medewictl settings apply`
   saves the plan's two dumps as an ordinary backup with the note
   `pre-apply-ID`. It writes them to `--out DIR`, or by default to
-  `$MEDEWICTL_BACKUP_DIR`. `medewictl backup` takes the same default.
+  `$MEDEWICTL_BACKUP_DIR`. `medewictl settings backup` takes the same default.
   Set it where `medewictl` runs:
 
   ```sh
@@ -795,7 +795,7 @@ What the deployment needs:
   ```
 
   Without either, the dumps stay only in medewid:
-  `medewictl apply --status --out DIR` saves them later.
+  `medewictl settings apply --status --out DIR` saves them later.
 - **The alert.** `medewi_apply_open` is 1 while an apply is open; add
   the alert `MedewidApplyOpen` from [Suggested alerts](#suggested-alerts).
   `medewi_applies_total{result}` counts the closed applies.
@@ -819,7 +819,7 @@ appears twice is not an error, the last one wins. A value that is not a
 string gets 400. A wrong id gets 404 and does not name the right one. A
 refused confirm, retry or rollback answers 409 with "the apply was not
 started: …; nothing was sent", or with the refusal ("an apply is open; see:
-medewictl apply --status", a brew is open, a program runs, the settings changed since the plan, no
+medewictl settings apply --status", a brew is open, a program runs, the settings changed since the plan, no
 bootloader address). `GET /api/status` carries the apply's id, state
 and one line; the ops panel shows that line while an apply runs or is
 open, on a coloured box: `Apply ID is open: LINE. See: medewictl apply
