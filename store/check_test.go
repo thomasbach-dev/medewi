@@ -109,6 +109,56 @@ func TestCheckBatchNoDosesLeft(t *testing.T) {
 	}
 }
 
+// A shot from before the batch was opened belongs to another coffee's
+// time: it is not offered for this batch (it falls to rule 5).
+func TestCheckNoDosesLeftBoundedByOpenedOn(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	cid := addTestCoffee(t, s, "medium roast A")
+	b := openBatchOn(t, s, cid, "2026-12-05")
+	r := choiceRecipe(t, s, b)
+	if err := s.SetDefault(ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	portionAt(t, s, b, 1, checkDay(10, 9))
+	before := shotAt(t, s, checkDay(3, 9)) // before OpenedOn
+	inside := shotAt(t, s, checkDay(6, 9))
+	used := shotAt(t, s, checkDay(11, 9))
+	link(t, s, used, "default")
+
+	got := runCheck(t, s)
+	wantKinds(t, got, "batch-no-doses", "shots-unlinked")
+	if !reflect.DeepEqual(got[0].ShotIDs, []int64{inside}) {
+		t.Errorf("ShotIDs = %v, want [%d]", got[0].ShotIDs, inside)
+	}
+	if !reflect.DeepEqual(got[1].ShotIDs, []int64{before}) {
+		t.Errorf("unlinked = %v, want [%d]", got[1].ShotIDs, before)
+	}
+}
+
+// With two recipes there is no obvious target: no per-shot fix list.
+func TestCheckNoDosesLeftTwoRecipesNamesNoShots(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	cid := addTestCoffee(t, s, "medium roast A")
+	b := openBatchOn(t, s, cid, "2026-12-01")
+	r := choiceRecipe(t, s, b)
+	choiceRecipe(t, s, b)
+	if err := s.SetDefault(ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	portionAt(t, s, b, 1, checkDay(10, 9))
+	shotAt(t, s, checkDay(5, 9))
+	used := shotAt(t, s, checkDay(11, 9))
+	link(t, s, used, "default")
+
+	got := runCheck(t, s)
+	wantKinds(t, got, "batch-no-doses", "shots-unlinked")
+	if got[0].RecipeID != nil || len(got[0].ShotIDs) != 0 {
+		t.Errorf("problem = %+v", got[0])
+	}
+}
+
 func TestCheckBatchUnportioned(t *testing.T) {
 	s, _ := openTemp(t)
 	cid := addTestCoffee(t, s, "medium roast A")

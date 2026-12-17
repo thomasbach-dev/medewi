@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/thomasbach-dev/medewi/apijson"
 )
@@ -58,7 +57,7 @@ func checkMain(cfg *config, args []string, e env) int {
 
 // fixPad is the width of the label column in a batch-no-doses problem: the
 // longest label plus one space.
-const fixPad = 37
+const fixPad = 18
 
 // renderProblem is a problem as a heading line, then indented fix lines.
 func renderProblem(p apijson.Problem) []string {
@@ -77,23 +76,21 @@ func renderProblem(p apijson.Problem) []string {
 		}
 	case "batch-no-doses":
 		b := id(p.BatchID)
-		recipe := "RECIPE"
-		if p.RecipeID != nil {
-			recipe = fmt.Sprint(*p.RecipeID)
+		heading := p.Reason
+		if heading == "" {
+			heading = "no doses left"
 		}
-		lines := []string{batch + ": 0 doses left"}
-		blank := "  " + strings.Repeat(" ", fixPad)
-		label := "  - shots ran before it was portioned? "
-		for _, s := range p.ShotIDs {
-			lines = append(lines, fmt.Sprintf("%sbrew move %d --to %s", label, s, recipe))
-			label = blank
-		}
-		if len(p.ShotIDs) > 0 {
-			if p.MoreShots > 0 {
-				lines = append(lines, fmt.Sprintf("%s... and %d more", blank, p.MoreShots))
+		lines := []string{batch + ": " + heading}
+		// The server names shots only when the batch has one recipe.
+		if len(p.ShotIDs) > 0 && p.RecipeID != nil {
+			lines = append(lines,
+				"  - shots from before the portioning have no recipe; linking",
+				"    them does not change the doses:")
+			for _, s := range p.ShotIDs {
+				lines = append(lines, fmt.Sprintf("      brew move %d --to %d", s, *p.RecipeID))
 			}
-			if p.RecipeID == nil {
-				lines = append(lines, blank+"(recipe list shows the ids)")
+			if p.MoreShots > 0 {
+				lines = append(lines, fmt.Sprintf("      ... and %d more", p.MoreShots))
 			}
 		}
 		return append(lines,
@@ -111,9 +108,10 @@ func renderProblem(p apijson.Problem) []string {
 			fmt.Sprintf("  - recipe add --batch %d --drink ID --temp C --grind TEXT --out G --profile ID", id(p.BatchID)),
 		}
 	case "shots-unlinked":
-		lines := []string{fmt.Sprintf("%d shots linked to no recipe", len(p.ShotIDs)+p.MoreShots)}
+		lines := []string{plural(len(p.ShotIDs)+p.MoreShots, "shot", "shots") + " linked to no recipe"}
+		// An unlinked shot has no suggestion, so --suggested cannot work.
 		for _, s := range p.ShotIDs {
-			lines = append(lines, fmt.Sprintf("  - brew move %d --suggested   (or --to RECIPE)", s))
+			lines = append(lines, fmt.Sprintf("  - brew move %d --to RECIPE   (recipe list shows the ids)", s))
 		}
 		if p.MoreShots > 0 {
 			lines = append(lines, fmt.Sprintf("  ... and %d more", p.MoreShots))

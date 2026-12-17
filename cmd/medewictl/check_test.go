@@ -27,27 +27,30 @@ func TestCheckKinds(t *testing.T) {
 				"  - you opened a package?  batch open 3\n",
 		},
 		{
-			"batch-no-doses with recipe", `{"kind":"batch-no-doses","coffee_id":1,"coffee_name":"Avenir","batch_id":2,"recipe_id":7,"shot_ids":[212],"reason":"x"}`,
+			"batch-no-doses with recipe", `{"kind":"batch-no-doses","coffee_id":1,"coffee_name":"Avenir","batch_id":2,"recipe_id":7,"shot_ids":[212],"reason":"0 doses left"}`,
 			"batch #2 (Avenir): 0 doses left\n" +
-				"  - shots ran before it was portioned? brew move 212 --to 7\n" +
-				"  - dose count off?                    batch correct 2 --by=N\n" +
-				"  - bag is empty?                      batch finish 2\n",
+				"  - shots from before the portioning have no recipe; linking\n" +
+				"    them does not change the doses:\n" +
+				"      brew move 212 --to 7\n" +
+				"  - dose count off? batch correct 2 --by=N\n" +
+				"  - bag is empty?   batch finish 2\n",
 		},
 		{
-			"batch-no-doses without recipe, more shots", `{"kind":"batch-no-doses","coffee_name":"Avenir","batch_id":2,"shot_ids":[5,4],"more_shots":3,"reason":"x"}`,
-			"batch #2 (Avenir): 0 doses left\n" +
-				"  - shots ran before it was portioned? brew move 5 --to RECIPE\n" +
-				"                                       brew move 4 --to RECIPE\n" +
-				"                                       ... and 3 more\n" +
-				"                                       (recipe list shows the ids)\n" +
-				"  - dose count off?                    batch correct 2 --by=N\n" +
-				"  - bag is empty?                      batch finish 2\n",
+			"batch-no-doses, more shots", `{"kind":"batch-no-doses","coffee_name":"Avenir","batch_id":2,"recipe_id":7,"shot_ids":[5,4],"more_shots":3,"reason":"-2 doses left"}`,
+			"batch #2 (Avenir): -2 doses left\n" +
+				"  - shots from before the portioning have no recipe; linking\n" +
+				"    them does not change the doses:\n" +
+				"      brew move 5 --to 7\n" +
+				"      brew move 4 --to 7\n" +
+				"      ... and 3 more\n" +
+				"  - dose count off? batch correct 2 --by=N\n" +
+				"  - bag is empty?   batch finish 2\n",
 		},
 		{
-			"batch-no-doses without shots", `{"kind":"batch-no-doses","coffee_name":"Avenir","batch_id":2,"reason":"x"}`,
+			"batch-no-doses without recipe: no shot list", `{"kind":"batch-no-doses","coffee_name":"Avenir","batch_id":2,"reason":"0 doses left"}`,
 			"batch #2 (Avenir): 0 doses left\n" +
-				"  - dose count off?                    batch correct 2 --by=N\n" +
-				"  - bag is empty?                      batch finish 2\n",
+				"  - dose count off? batch correct 2 --by=N\n" +
+				"  - bag is empty?   batch finish 2\n",
 		},
 		{
 			"batch-unportioned", `{"kind":"batch-unportioned","coffee_name":"Avenir","batch_id":5,"reason":"x"}`,
@@ -62,8 +65,8 @@ func TestCheckKinds(t *testing.T) {
 		{
 			"shots-unlinked", `{"kind":"shots-unlinked","shot_ids":[9,8],"more_shots":2,"reason":"x"}`,
 			"4 shots linked to no recipe\n" +
-				"  - brew move 9 --suggested   (or --to RECIPE)\n" +
-				"  - brew move 8 --suggested   (or --to RECIPE)\n" +
+				"  - brew move 9 --to RECIPE   (recipe list shows the ids)\n" +
+				"  - brew move 8 --to RECIPE   (recipe list shows the ids)\n" +
 				"  ... and 2 more\n",
 		},
 		{
@@ -86,6 +89,13 @@ func TestCheckKinds(t *testing.T) {
 				t.Errorf("exit %d, stderr %q, stdout:\n%s\nwant:\n%s", code, errs, out, tt.want)
 			}
 		})
+	}
+}
+
+func TestCheckOneShotUnlinked(t *testing.T) {
+	_, out, _, _ := runCheck(t, `{"kind":"shots-unlinked","shot_ids":[9],"reason":"x"}`)
+	if !strings.HasPrefix(out, "1 shot linked to no recipe\n") {
+		t.Errorf("stdout %q", out)
 	}
 }
 

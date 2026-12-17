@@ -26,7 +26,8 @@ const (
 
 // CheckInventory lists what is not in order in the inventory: coffees with
 // no batch ever, open batches (no doses left, unportioned for over 14
-// days, no recipe) and closed non-flush shots that started at or after
+// days, no recipe; a batch gets the first rule that applies, in that
+// order) and closed non-flush shots that started at or after
 // since and carry no recipe. Finished batches and older shots never
 // count; there is one Problem per batch or coffee, and no shot is named
 // twice. The list is never nil.
@@ -98,9 +99,16 @@ func (s *Store) CheckInventory(ctx context.Context, since, now time.Time) ([]Pro
 		case left != nil && *left <= 0:
 			p.Kind = "batch-no-doses"
 			p.Reason = fmt.Sprintf("%d doses left", *left)
+			// Linking a shot from before the portioning leaves the dose
+			// count as it is (only shots from the portioning on count).
+			// The shots are offered only when one recipe is the obvious
+			// target, and only those from the batch's own time (from
+			// the day it was opened).
 			var ids []int64
+			opened, perr := time.Parse(dateLayout, string(b.OpenedOn))
 			for _, u := range unlinked {
-				if !named[u.id] && b.PortionedAt != nil && u.at.Before(*b.PortionedAt) {
+				if len(recipes) == 1 && perr == nil && !named[u.id] && b.PortionedAt != nil &&
+					!u.at.Before(opened) && u.at.Before(*b.PortionedAt) {
 					ids = append(ids, u.id)
 					named[u.id] = true
 				}
