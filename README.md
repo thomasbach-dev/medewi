@@ -413,13 +413,13 @@ Terminal 2, the client:
 ```sh
 MEDEWI_BIN=$HOME/tmp/medewi-bin
 export MEDEWID_URL=http://127.0.0.1:8080
-"$MEDEWI_BIN/medewictl" --insecure status
-"$MEDEWI_BIN/medewictl" --insecure power eco        # active | eco | standby
+"$MEDEWI_BIN/medewictl" --insecure machine status
+"$MEDEWI_BIN/medewictl" --insecure machine power eco      # active | eco | standby
 mkdir -p private/backups
-"$MEDEWI_BIN/medewictl" --insecure backup --out private/backups
+"$MEDEWI_BIN/medewictl" --insecure settings backup --out private/backups
 ```
 
-Pull a flush and a shot: they appear in `medewictl status` (`last_brew`)
+Pull a flush and a shot: they appear in `medewictl machine status` (`last_brew`)
 and under `$MEDEWID_URL/api/brews`; counters are at `$MEDEWID_URL/metrics`.
 
 ## Build and test

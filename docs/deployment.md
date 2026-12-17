@@ -260,7 +260,7 @@ PKI=$HOME/medewid-pki
 curl -fsS http://127.0.0.1:9114/healthz     # on the brewhost
 MEDEWID_URL=$MEDEWID_URL MEDEWICTL_CA=$PKI/ca.crt \
   MEDEWICTL_CERT=$PKI/medewictl.crt MEDEWICTL_KEY=$PKI/medewictl.key \
-  medewictl status
+  medewictl machine status
 ```
 
 `connected: true` and `spec_ok: true` mean the daemon talks to the
@@ -660,7 +660,7 @@ A recorded brew can carry one short note, for example a verdict after
 tasting. It is never required.
 
 ```sh
-medewictl status                            # last_brew: id=42 …
+medewictl machine status                            # last_brew: id=42 …
 medewictl brew note 42 a bit sour, grind finer
 medewictl brew note --clear 42
 ```

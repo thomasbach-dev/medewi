@@ -1,7 +1,7 @@
 # Runbook: medewid lost the machine
 
 Use it when medewid reports the machine as disconnected
-(`medewi_machine_connected 0`, `"connected": false` in `medewictl status`)
+(`medewi_machine_connected 0`, `"connected": false` in `medewictl machine status`)
 or stopped recording brews, and you want to know why. You look at two
 things over the same time window: what medewid itself logged (journal) and
 what was on the wire (raw traffic log). Both run on brewhost and only read
@@ -10,7 +10,7 @@ files; nothing here talks to the machine.
 ## 1. Pick the window
 
 Find roughly when it happened: the metric
-`medewi_machine_connected`, the last brew in `medewictl status`, or the
+`medewi_machine_connected`, the last brew in `medewictl machine status`, or the
 time someone noticed. Take a few minutes on either side. Times are local
 time, as in `journalctl`; add ` UTC` for UTC.
 

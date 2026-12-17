@@ -133,7 +133,7 @@ release. If medewid takes the machine back during a restore, its
 commands reach the bootloader as menu keys. So before every run of
 `levarestore`, check that the release still holds for at least 15 more
 minutes; if not, run this step again. See it on the ops panel, or in
-the `released_until:` line of `medewictl status`. The tool asks for 15
+the `released_until:` line of `medewictl machine status`. The tool asks for 15
 minutes because a run takes about two minutes; the by-hand part asks
 for 30, because a session by hand takes much longer.
 
@@ -361,7 +361,7 @@ Some names appear in more than one menu; the unit tells them apart
 - Machine on, idle; nobody brewing, no program running. medewid refuses
   while a brew is open or the display names a program. It may miss a
   program that started in the last few seconds.
-- medewid connected and not released: `medewictl status` shows
+- medewid connected and not released: `medewictl machine status` shows
   `connected: true` and `released_until: none`.
 - No apply open: `medewictl settings apply --status` shows `no apply`, or an
   apply that is `closed`.
@@ -566,7 +566,7 @@ from it (`docs/machine-behaviour.md`, "Connection").
 What you see:
 
 - medewictl ends with `The apply ID is open.` and three commands.
-- `medewictl status` shows the apply's line. The ops panel shows it on
+- `medewictl machine status` shows the apply's line. The ops panel shows it on
   a red box: `Apply ID is open: ... See: medewictl settings apply --status`.
 - The metric `medewi_apply_open` is 1, and the alert
   `MedewidApplyOpen` goes off (if you set it up, `docs/deployment.md`).
@@ -716,7 +716,7 @@ After an apply, a retry or a rollback the controller has just
 restarted. medewid refuses a power switch (`medewictl machine power ...`) until
 two signs hold:
 
-- `medewictl status` shows `connected: true` and `power:` as `active`,
+- `medewictl machine status` shows `connected: true` and `power:` as `active`,
   `eco` or `standby` (not `unknown`).
 - No apply is open: `medewictl settings apply --status` shows `no apply` or a
   `closed` apply. An open apply refuses the power switch until it is
@@ -1239,7 +1239,7 @@ systemd tries again every few seconds.
    ```sh
    D=private/backups
    sudo systemctl start medewid
-   medewictl status
+   medewictl machine status
    medewictl settings backup --out "$D" --note post-repair
    levabak check "$D"/*_post-repair.*
    ```

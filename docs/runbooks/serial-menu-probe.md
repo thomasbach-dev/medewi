@@ -100,7 +100,7 @@ Not answered here, on purpose:
    time and what went out, and check the stream before you go on.
 7. **Stop at anything unexpected:** a beep series, the pump, a program
    on the display, a menu opening. Stop typing, note the time, read
-   `medewictl status` and the display, and go to "When something goes
+   `medewictl machine status` and the display, and go to "When something goes
    wrong".
 8. **Wear.** The firmware saves setpoint changes to the EEPROM. The
    session changes the setpoint about 25 times, which is nothing against
@@ -115,7 +115,7 @@ Not answered here, on purpose:
 - Machine on, warmed up, awake (not eco, not standby), idle, no
   program running.
 - medewid running and connected, not released, no apply open:
-  `medewictl status` shows `connected: true` and `released_until` not
+  `medewictl machine status` shows `connected: true` and `released_until` not
   in the future;
   `medewictl settings apply --status` shows nothing open.
 - Status Monitor and phone apps closed. No `levacap` running.
@@ -142,7 +142,7 @@ levabak check "$PRE"
 levabak show "$PRE" | grep -E 'PID 1/(Setpoint|Eco|Reset|SP User 1)|PID 2/(Control|Setpoint|SP User 1)|Profiles/Use|Serial menu'
 medewictl machine read
 medewictl machine show
-medewictl status
+medewictl machine status
 ```
 
 Go on only if `check` ends with `ok`. Then write down:
@@ -152,7 +152,7 @@ Go on only if `check` ends with `ok`. Then write down:
   [machine-behaviour.md](../machine-behaviour.md), "A profile's own
   setpoint"); then read it from the image:
   `levabak show --eeprom "${PRE%.mcu.txt}.mcm.hex" | grep 'PID 1 setpoint' | grep -v Profile`.
-- **The setpoint the stream shows** (`medewictl status`, `setpoint:`).
+- **The setpoint the stream shows** (`medewictl machine status`, `setpoint:`).
   Call it `SP`. It is `S0`, or the own setpoint of the profile in use.
 - `Eco`, `Reset` and `SP User 1` of PID 1, whether PID 2 is on
   (`PID 2/Control`), and PID 2's setpoint: `SP USER1` changes it (part
@@ -228,7 +228,7 @@ A third terminal, for whoever reads along (an agent may run these):
   medewictl machine mark "probe 3.1 MCcPROFILET"
   ```
 
-- **The setpoint and the power state now:** `medewictl status`
+- **The setpoint and the power state now:** `medewictl machine status`
   (`setpoint:`, `power:`).
 - **The selected profile now:** the display, first row of the main
   screen. The report's `selected_profile` field has it too (see below).
@@ -564,7 +564,7 @@ terminal and the marks are as in step 2.
 - **The setpoint leaves the clamp.** Set `PID 1/Setpoint` back to `S0`
   at the machine at once, then find the string that did it in
   `$W/wire.log`. Do not go on with the part.
-- **medewid's stream stops** (`medewictl status` shows
+- **medewid's stream stops** (`medewictl machine status` shows
   `connected: false`, or the reports stop in terminal 2). Something sent
   `MC ` or the controller restarted. Do not send `MCr` from the probe
   terminal: medewid restarts its own stream after its stall timeout.
@@ -581,4 +581,4 @@ terminal and the marks are as in step 2.
 - **A write had no effect and you do not know why.** Look in
   `$W/wire.log` at the bytes that went out: a typo (`MCs` for `MCc`) gets
   the same long beep as a refusal. Check the permission (part 7.1), and
-  check that no apply or release is in effect (`medewictl status`).
+  check that no apply or release is in effect (`medewictl machine status`).

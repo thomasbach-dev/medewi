@@ -103,7 +103,7 @@ comparison.
 ### 1.1 medewid's state
 
 ```sh
-medewictl status
+medewictl machine status
 medewictl settings apply --status
 ```
 
@@ -126,7 +126,7 @@ Its file names carry the old firmware version.
 ### 1.3 Note the firmware and the XML
 
 ```sh
-OLD_FW=$(medewictl status | sed -n 's/^firmware: //p'); echo "$OLD_FW"
+OLD_FW=$(medewictl machine status | sed -n 's/^firmware: //p'); echo "$OLD_FW"
 echo "$MEDEWI_XML_PATH"
 ```
 
@@ -348,7 +348,7 @@ medewid starts without touching the machine. Hand it back:
 
 ```sh
 medewictl machine reclaim
-medewictl status
+medewictl machine status
 ```
 
 After `machine reclaim` medewid dials at once. Expected after a few seconds: `connected: true`, `spec_ok: true`,
