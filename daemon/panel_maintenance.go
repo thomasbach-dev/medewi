@@ -3,10 +3,27 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/thomasbach-dev/medewi/maintenance"
 )
+
+func (a *api) panelMaintenanceRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /panel/maintenance", a.panelMaintenance)
+}
+
+// panelMaintenance is the maintenance part alone. It asks for itself once
+// a minute, not every 2 s: entries come from medewictl, and the day only
+// turns at midnight.
+func (a *api) panelMaintenance(w http.ResponseWriter, r *http.Request) {
+	m, err := a.maintenancePart(r.Context())
+	if err != nil {
+		panelFail(w, err)
+		return
+	}
+	a.render(w, "maintenance", m)
+}
 
 // maintenanceRow is one kind of maintenance on the barista's view: when
 // it was last done, as a day and how long ago; Day "" for never.
@@ -16,7 +33,8 @@ type maintenanceRow struct {
 
 // maintenanceData is the barista's maintenance part (#42): the last time
 // each kind was done, from the hand-kept log (medewictl maintenance). It
-// is read only; entries are made with medewictl.
+// is read only; entries are made with medewictl. It refreshes itself once
+// a minute (panelMaintenance).
 type maintenanceData struct {
 	Rows []maintenanceRow
 }

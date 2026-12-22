@@ -56,6 +56,7 @@ func (a *api) panelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /panel/static/{file}", a.panelFile)
 	mux.HandleFunc("GET /panel/top", a.panelTop)
 	a.panelMachineRoutes(mux)
+	a.panelMaintenanceRoutes(mux)
 	a.panelRegularRoutes(mux)
 	a.panelRecipeRoutes(mux)
 	a.panelShotRoutes(mux)

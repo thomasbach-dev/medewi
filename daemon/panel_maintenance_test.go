@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata" // the nix sandbox has no zoneinfo
 
 	"github.com/thomasbach-dev/medewi/maintenance"
 )
@@ -47,6 +48,22 @@ func TestPanelMaintenance(t *testing.T) {
 		t.Error("kinds out of their fixed order")
 	}
 	lacksHTML(t, panelGet(t, e.h, "/", "regular").Body.String(), `id="maintenance"`)
+
+	// The part asks for itself again, so a page left open all day follows
+	// new entries and the day turning.
+	wantHTML(t, body, `<section id="maintenance" hx-get="/panel/maintenance" hx-trigger="every 60s [panelIdle(this)]" hx-swap="outerHTML">`)
+	if _, err := e.st.AddMaintenance(ctx, maintenance.WaterFilter, dec(9, 7, 30), "", e.now); err != nil {
+		t.Fatal(err)
+	}
+	e.now = dec(10, 9, 0)
+	rec := panelGet(t, e.h, "/panel/maintenance", "barista")
+	if rec.Code != 200 {
+		t.Fatalf("part: %d %s", rec.Code, rec.Body)
+	}
+	part := rec.Body.String()
+	wantHTML(t, part, `<section id="maintenance"`, "water filter</td><td>2026-12-09</td><td>yesterday</td>",
+		"backflush with water</td><td>2026-12-09</td><td>yesterday</td>")
+	lacksHTML(t, part, "<html")
 }
 
 // TestPanelMaintenanceEmpty: with no entry at all, every kind is never.
@@ -62,7 +79,7 @@ func TestPanelMaintenanceEmpty(t *testing.T) {
 func TestDaysAgo(t *testing.T) {
 	berlin, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 9, 0, 30, 0, 0, berlin)
 	for _, c := range []struct {

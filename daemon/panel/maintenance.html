@@ -1,4 +1,4 @@
-{{define "maintenance"}}<section id="maintenance">
+{{define "maintenance"}}<section id="maintenance" hx-get="/panel/maintenance" hx-trigger="every 60s [panelIdle(this)]" hx-swap="outerHTML">
   <h2>Maintenance</h2>
   <table class="last">
   {{- range .Rows}}

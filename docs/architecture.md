@@ -441,7 +441,8 @@ medewid renders the panel itself
   drink, see the steps. A cookie (`medewi_view`) keeps the barista's
   view: the last shot, the recipes, today's shots, the machine controls,
   and the last time each kind of maintenance was done (read only, from
-  `medewictl maintenance`; it does not poll, a page load refreshes it).
+  `medewictl maintenance`; that part asks for itself once a minute, not
+  every 2 s).
   The cookie is no permission; both views are open to every client that
   reaches medewid.
 - **The shot chart** ([design](superpowers/specs/2026-12-15-shot-ui-design.md)).
