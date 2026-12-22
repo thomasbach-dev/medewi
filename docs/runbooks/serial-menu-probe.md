@@ -343,20 +343,16 @@ The dump comes through medewid, not from terminal 2. medewid's display
 sampling sends `MC@` and `MCr` every 5 s, and a command sent into a
 running dump restarted the controller once. medewid never sends into its
 own dumps. So `MCm` is not typed in this part; the barista fetches it in
-terminal 3 with the command below. `medewictl settings backup` would read `MCu`
-first, which takes too long here, so the command fetches medewid's `MCm`
-alone. (The `curl` is a stopgap: `medewictl` has no way to fetch one dump
-alone.) The image goes into `$W`, under `private/`: it holds the license
-key.
+terminal 3 with the command below. A whole `medewictl settings backup`
+would read `MCu` first, which takes too long here, so the command
+fetches `MCm` alone (`--only mcm`). The image goes into `$W`, under
+`private/`: it holds the license key.
 
 Prepare terminal 3 once:
 
 ```sh
 W=$(ls -d private/serial-probe/*/ | tail -1); W=${W%/}; echo "$W"
-C=${XDG_CONFIG_HOME:-$HOME/.config}/medewi
-mcm() { curl -sS --fail --cert "$C/client.crt" --key "$C/client.key" \
-  --cacert "$C/ca.crt" "$MEDEWID_URL/api/backup/mcm" -o "$W/$1.mcm.hex" &&
-  chmod 600 "$W/$1.mcm.hex" &&
+mcm() { (umask 077; medewictl settings backup --only mcm --out - >"$W/$1.mcm.hex") &&
   levabak --firmware 3.2 show --eeprom "$W/$1.mcm.hex" 2>/dev/null |
   grep 'PID 1 setpoint' | grep -v Profile; }
 ```

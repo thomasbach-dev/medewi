@@ -50,7 +50,7 @@ func TestArgCountShowsCommandUsage(t *testing.T) {
 		{[]string{"status", "x"}, "usage: medewictl status [--format json]\n"},
 		{[]string{"machine", "reclaim", "now"}, "usage: medewictl machine reclaim\n"},
 		{[]string{"machine", "release", "x"}, "usage: medewictl machine release [--until TIME]\n"},
-		{[]string{"settings", "backup", "--out", "d", "x"}, "usage: medewictl settings backup [--out DIR|-] [--note TEXT]\n"},
+		{[]string{"settings", "backup", "--out", "d", "x"}, "usage: medewictl settings backup [--out DIR|-] [--note TEXT] [--only mcu|mcm]\n"},
 	} {
 		var out, errb bytes.Buffer
 		code, stderr := run(tc.args, &out, &errb), errb.String()

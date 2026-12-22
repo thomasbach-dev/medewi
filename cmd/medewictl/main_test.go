@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -269,6 +270,68 @@ func TestBackupMCmFailureWritesNothing(t *testing.T) {
 		if !strings.HasSuffix(e.Name(), ".mcu.txt") {
 			t.Errorf("leftover %q", e.Name())
 		}
+	}
+}
+
+// countingBackupServer is backupServer that counts the requests per path.
+func countingBackupServer(t *testing.T) (*httptest.Server, map[string]int) {
+	t.Helper()
+	inner := backupServer(http.StatusOK)
+	t.Cleanup(inner.Close)
+	var mu sync.Mutex
+	hits := map[string]int{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.Path]++
+		mu.Unlock()
+		inner.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, hits
+}
+
+func TestBackupOnly(t *testing.T) {
+	for _, tc := range []struct{ only, path, ext, body string }{
+		{"mcm", "/api/backup/mcm", "mcm.hex", mcmBody},
+		{"mcu", "/api/backup/mcu", "mcu.txt", mcuBody},
+	} {
+		t.Run(tc.only, func(t *testing.T) {
+			srv, hits := countingBackupServer(t)
+			names := backupFiles(t, srv, "--only", tc.only, "--note", "probe")
+			re := regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{6}Z_3\.2_probe\.` + regexp.QuoteMeta(tc.ext) + `$`)
+			if len(names) != 1 || !re.MatchString(names[0]) {
+				t.Errorf("files %q, want one %s file", names, tc.ext)
+			}
+			if len(hits) != 1 || hits[tc.path] != 1 {
+				t.Errorf("requests %v, want one to %s", hits, tc.path)
+			}
+		})
+	}
+}
+
+// TestBackupOnlyStdout: one dump on stdout comes without the "==>" line,
+// so it can go straight to a file or a pipe.
+func TestBackupOnlyStdout(t *testing.T) {
+	srv, hits := countingBackupServer(t)
+	code, stdout, stderr := exec(t, srv, "settings", "backup", "--only", "mcm", "--out", "-")
+	if code != 0 || stdout != mcmBody {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if hits["/api/backup/mcu"] != 0 {
+		t.Errorf("requests %v: MCu fetched", hits)
+	}
+}
+
+func TestBackupOnlyUsage(t *testing.T) {
+	srv, hits := countingBackupServer(t)
+	for _, v := range []string{"MCm", "both", ""} {
+		code, _, stderr := exec(t, srv, "settings", "backup", "--out", t.TempDir(), "--only", v)
+		if code != 2 || !strings.Contains(stderr, "--only: want mcu or mcm") {
+			t.Errorf("--only %q: exit %d, stderr %q", v, code, stderr)
+		}
+	}
+	if len(hits) != 0 {
+		t.Errorf("requests %v, want none", hits)
 	}
 }
 

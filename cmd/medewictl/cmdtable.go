@@ -375,8 +375,8 @@ var groups = []groupSpec{
 				Examples: []string{"medewictl settings show > settings.json", "medewictl settings show --path 'PID 1/'"},
 			},
 			{
-				Name: "backup", Usage: "settings backup [--out DIR|-] [--note TEXT]", Summary: "save MCu and MCm; --out defaults to $MEDEWICTL_BACKUP_DIR", Touches: touchRead,
-				Examples: []string{"medewictl settings backup --out ~/backups --note before-descale"},
+				Name: "backup", Usage: "settings backup [--out DIR|-] [--note TEXT] [--only mcu|mcm]", Summary: "save MCu and MCm, or with --only one of them; --out defaults to $MEDEWICTL_BACKUP_DIR", Touches: touchRead,
+				Examples: []string{"medewictl settings backup --out ~/backups --note before-descale", "medewictl settings backup --only mcm --out ~/backups --note after-step"},
 			},
 			{
 				Name: "apply", Usage: "settings apply (--set 'PATH=VALUE' ... | --json FILE | --confirm ID | --retry ID | --rollback ID | --close | --status) [--dry-run] [--out DIR] [--yes]",
