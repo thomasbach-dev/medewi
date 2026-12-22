@@ -707,7 +707,7 @@ func TestStatsKeysBeforeFiles(t *testing.T) {
 	}{
 		{[]string{"runs", "--stats", "bogus,temperature_pid1"}, "--stats: unknown report fields bogus"},
 		{[]string{"runs", "--stats", "wall"}, "--stats: unknown report fields wall"},
-		{[]string{"events", "--every", "1s", "--fields", "t"}, "--fields: unknown report fields t"},
+		{[]string{"events", "--every", "1s", "--fields", "src"}, "--fields: unknown report fields src"},
 		{[]string{"events", "--every", "1s", "--fields", "bogus"}, "--fields: unknown report fields bogus"},
 	} {
 		code, _, errs := runCmd(t, append(append([]string{"--xml", synth}, c.args...), missing)...)
@@ -735,8 +735,8 @@ func TestEventsTextLeadColumns(t *testing.T) {
 	dir := rawDir(t)
 	files, _ := filepath.Glob(filepath.Join(dir, "*.jsonl.gz"))
 	for _, c := range []struct{ fields, want string }{
-		{"run_t,temperature_pid1", " 0.000 temperature_pid1=93.5\n"},
-		{"temperature_pid1,t", "    10.000 temperature_pid1=93.5\n"},
+		{"run_t,temperature_pid1", "0.000 temperature_pid1=93.5\n"},
+		{"temperature_pid1,t", "10.000 temperature_pid1=93.5\n"},
 		{"event,run,heat_pid", "report   1   heat_pid=50\n"},
 		{"dir,pump", "rx   pump=*\n"},
 	} {
@@ -1223,7 +1223,7 @@ func TestEventsEveryUsage(t *testing.T) {
 		{[]string{"--every", "1s", "--changes"}, "--changes"},
 		{[]string{"--agg", "max"}, "--every"},
 		{[]string{"--every", "0"}, "--every"},
-		{[]string{"--every", "1s", "--fields", "t"}, "t"},
+		{[]string{"--every", "1s", "--fields", "src"}, "src"}, // t, wall, run, run_t lead the table
 		{[]string{"--every", "1s", "--agg", "avg"}, "tmax"},
 		{[]string{"--every", "1s", "--show-dumps"}, "--show-dumps"},
 	} {

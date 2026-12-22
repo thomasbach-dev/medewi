@@ -52,7 +52,7 @@ func TestWriteBucket(t *testing.T) {
 		}},
 	} {
 		var b bytes.Buffer
-		w := NewBucketWriter(&b, tc.f, cols, true, time.UTC, false)
+		w := NewBucketWriter(&b, tc.f, cols, true, time.UTC, false, nil)
 		for _, r := range []BucketRow{capture, raw, raw} {
 			if err := w.Write(r); err != nil {
 				t.Fatal(err)
@@ -81,7 +81,7 @@ func TestWriteBucketNoRunCols(t *testing.T) {
 		FormatJSONL: "",
 	} {
 		var b bytes.Buffer
-		w := NewBucketWriter(&b, f, cols, false, time.UTC, false)
+		w := NewBucketWriter(&b, f, cols, false, time.UTC, false, nil)
 		if err := w.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func TestTextNotesMultiline(t *testing.T) {
 	}
 
 	b.Reset()
-	bw := NewBucketWriter(&b, FormatText, []BucketCol{{Key: "pressure", Agg: Agg{Name: "max"}}}, false, time.UTC, false)
+	bw := NewBucketWriter(&b, FormatText, []BucketCol{{Key: "pressure", Agg: Agg{Name: "max"}}}, false, time.UTC, false, nil)
 	if err := bw.Write(BucketRow{Source: src, Values: []AggValue{{}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestTextNoHeader(t *testing.T) {
 	}
 
 	b.Reset()
-	bw := NewBucketWriter(&b, FormatText, []BucketCol{{Key: "pressure", Agg: Agg{Name: "max"}}}, false, time.UTC, true)
+	bw := NewBucketWriter(&b, FormatText, []BucketCol{{Key: "pressure", Agg: Agg{Name: "max"}}}, false, time.UTC, true, nil)
 	for range 2 {
 		if err := bw.Write(BucketRow{Source: src, XML: "x1", Values: []AggValue{{}}}); err != nil {
 			t.Fatal(err)

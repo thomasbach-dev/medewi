@@ -159,6 +159,12 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 			}
 		}
 	}
+	// With --every, t wall run run_t in --fields lead the text table; the
+	// rest are the report fields it aggregates.
+	var lead []string
+	if every {
+		lead, keys = splitBucketLead(keys)
+	}
 	if code := checkKeysEarly("--fields", keys, xmlPath, every, stderr); code != 0 {
 		return code
 	}
@@ -169,6 +175,11 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 		sel.Events = []logview.Kind{logview.KindReport}
 	}
 	byRun := len(runSel) > 0 || len(sel.RunKinds) > 0 || o.runAt != ""
+	for _, k := range lead {
+		if (k == "run" || k == "run_t") && !byRun {
+			return fail(stderr, 2, "--fields: %s needs a run selection with --every (--run, --run-kind, --program or --run-at)", k)
+		}
+	}
 	if fs.Changed("margin") && !byRun && !in.window() {
 		return fail(stderr, 2, "--margin needs a window (-s/-u), --run, --run-kind or --program")
 	}
@@ -261,7 +272,7 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 		if code != 0 {
 			return code
 		}
-		return eventsEvery(paths, in.stdinData, cat, sc, sel, o, cols, byRun, in.f, in.noHeader, append(in.notes, textNotes...), noRun, stdout, stderr)
+		return eventsEvery(paths, in.stdinData, cat, sc, sel, o, cols, lead, byRun, in.f, in.noHeader, append(in.notes, textNotes...), noRun, stdout, stderr)
 	}
 
 	out := bufio.NewWriter(stdout)
@@ -391,11 +402,25 @@ func unknownKeys(keys []string, specs map[*leva.RecordSpec]bool, cat *logview.Ca
 	return bad
 }
 
+// splitBucketLead splits keys into the leading columns of the --every
+// table (logview.BucketLeadKeys) and the rest, each in keys' order.
+func splitBucketLead(keys []string) (lead, rest []string) {
+	for _, k := range keys {
+		if slices.Contains(logview.BucketLeadKeys, k) {
+			lead = append(lead, k)
+		} else {
+			rest = append(rest, k)
+		}
+	}
+	return lead, rest
+}
+
 // checkKeysEarly reports the keys of flag that cannot be valid, before
 // the input is read: a usage error comes before a file error
 // (docs/cli-conventions.md). A key in none of the specs the XML at
 // xmlPath can give is refused; with stats (runs --stats, events --every
-// --fields: report fields only), so is a medewi column other than pump,
+// --fields: report fields only, after the table's leading columns are
+// split off), so is a medewi column other than pump,
 // which needs no XML. The wording is the later check's (checkStats,
 // unknownKeys). A key some XML knows is checked against the input's specs
 // after the scan; an XML that does not load is left to loadCatalog.
@@ -501,10 +526,10 @@ func bucketCols(keys []string, aggs []logview.Agg, aggGiven bool, sc scanned, ca
 
 // eventsEvery streams the input into buckets and writes them.
 func eventsEvery(paths []string, stdin []byte, cat *logview.Catalog, sc scanned, sel logview.Selection, o eventsOpts,
-	cols []logview.BucketCol, byRun bool, f logview.Format, noHeader bool, notes, noRun []string, stdout, stderr io.Writer,
+	cols []logview.BucketCol, lead []string, byRun bool, f logview.Format, noHeader bool, notes, noRun []string, stdout, stderr io.Writer,
 ) int {
 	out := bufio.NewWriter(stdout)
-	w := logview.NewBucketWriter(out, f, cols, byRun, time.Local, noHeader)
+	w := logview.NewBucketWriter(out, f, cols, byRun, time.Local, noHeader, lead)
 	b := logview.NewBucketer(o.every, cols, byRun)
 	n := 0
 	write := func(rows []logview.BucketRow) error {

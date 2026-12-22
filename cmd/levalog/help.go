@@ -246,11 +246,14 @@ captures from t 0; for raw logs at multiples of SPAN since the Unix epoch,
 so on UTC: --every 1d starts at 00:00 UTC, and a file's first bucket can
 start before the file, at a negative t. Empty buckets are left out. Without
 --fields: pump and every report field (with --agg, text fields only as
-key_last).
+key_last). In text, --fields may name t, wall, run, run_t: then only those
+lead the table, in --fields' order, and reports is left out (run and run_t
+need a run selection here).
 
 events text: T WALL DIR EVENT, then RUN RUN_T with --run/--run-kind; when
 --fields names any of t, wall, dir, event, run, run_t, only those lead,
-in --fields' order (run and run_t then also without a run selection). Then
+in --fields' order, without padding before the first (run and run_t then
+also without a run selection; finding runs needs the XML). Then
 src=, src_end=, xml= when --fields names them, then report fields as
 key=value (pump and mode first) or the line's text. Comment lines: "# PATH"
 when the source changes, followed by "# notes: ..." for a capture with
@@ -288,7 +291,7 @@ text); masked is ? in text, null in jsonl, empty in csv.`,
 			"  levalog events --run 2 --margin 5s --event report --fields pressure  # the reports 5 s around shot 2",
 			"  levalog events --run-at '2026-11-10 10:00:10 UTC' --every 0.5s --fields pressure  # the curve of the shot at 10:00:10",
 			"  levalog events --run 2 --every 0.5s --fields pressure --no-header  # the same, rows only, no # lines",
-			"  levalog events --run 2 --event report --fields run_t,pressure --no-header  # shot 2: seconds into the shot and pressure, nothing else",
+			"  levalog events --run 2 --every 0.5s --fields run_t,pressure --no-header  # the same: seconds into the shot and pressure, nothing else",
 			"  levalog events --run 2 --format csv --fields pressure | awk -F, 'NR>1 && $6>=8.5{print $5; exit}'  # time to 8.5 bar",
 		},
 	},

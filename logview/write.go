@@ -74,7 +74,7 @@ func NewWriter(w io.Writer, f Format, opt WriterOptions) Writer {
 	case FormatCSV:
 		return &csvWriter{base: b, cw: csv.NewWriter(w)}
 	}
-	return &textWriter{base: b, w: w}
+	return &textWriter{base: b, w: w, lead: leadFields(opt.Fields)}
 }
 
 // specCols are the XML keys of one spec.

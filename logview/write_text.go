@@ -130,6 +130,7 @@ type textWriter struct {
 	path    string
 	xml     string
 	src     SourceInfo // the source announced last
+	lead    []string   // the leading columns Fields names (leadFields)
 }
 
 func (t *textWriter) Source(s SourceInfo) { t.src = s }
@@ -155,14 +156,13 @@ func (t *textWriter) Write(r Row) error {
 	t.started = true
 
 	var parts []string
-	if lead := leadFields(t.opt.Fields); len(lead) > 0 {
-		for _, k := range lead {
-			parts = append(parts, leadCol(k, e, &r, t.opt.Loc))
-		}
-	} else {
+	for _, k := range t.lead {
+		parts = append(parts, leadCol(k, e, &r, t.opt.Loc))
+	}
+	if len(t.lead) == 0 {
 		parts = append(parts, linePrefix(e, t.opt.Loc))
 	}
-	if t.opt.RunCols && len(leadFields(t.opt.Fields)) == 0 {
+	if t.opt.RunCols && len(t.lead) == 0 {
 		parts = append(parts, leadCol("run", e, &r, t.opt.Loc), leadCol("run_t", e, &r, t.opt.Loc))
 	}
 	for _, k := range t.opt.Fields {
@@ -188,7 +188,11 @@ func (t *textWriter) Write(r Row) error {
 	} else {
 		parts = append(parts, entryText(e))
 	}
-	b.WriteString(strings.TrimRight(strings.Join(parts, " "), " "))
+	line := strings.TrimRight(strings.Join(parts, " "), " ")
+	if len(t.lead) > 0 { // named columns: no padding before the first
+		line = strings.TrimLeft(line, " ")
+	}
+	b.WriteString(line)
 	b.WriteByte('\n')
 	_, err := io.WriteString(t.w, b.String())
 	return err
