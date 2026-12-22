@@ -214,11 +214,12 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 		}
 		return runSel.has(r.N) || slices.Contains(sel.RunKinds, r.Kind)
 	}
-	// Text shows run and run_t only with a run selection; jsonl and csv
-	// always carry them. Pass 1 finds the runs (and the specs --fields is
+	// Text shows run and run_t only with a run selection, or when --fields
+	// names them; jsonl and csv always carry them. Pass 1 finds the runs (and the specs --fields is
 	// checked against); pass 2 decodes again and writes. Without either,
 	// one pass streams.
-	detect := cat != nil && (byRun || in.f != logview.FormatText)
+	runCols := slices.Contains(keys, "run") || slices.Contains(keys, "run_t")
+	detect := cat != nil && (byRun || in.f != logview.FormatText || runCols)
 	var sc scanned
 	var pf *logview.ProgramFinder
 	what := "run"

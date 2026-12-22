@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -723,6 +724,36 @@ func TestStatsKeysBeforeFiles(t *testing.T) {
 		if code != 1 || !strings.Contains(errs, "missing.jsonl") {
 			t.Errorf("%q: exit %d, stderr %q", args, code, errs)
 		}
+	}
+}
+
+// TestEventsTextLeadColumns: in text, --fields may name the leading
+// columns t wall dir event run run_t; then only the named ones lead, in
+// the given order (#130). Without them the fixed prefix stays.
+func TestEventsTextLeadColumns(t *testing.T) {
+	noEnv(t)
+	dir := rawDir(t)
+	files, _ := filepath.Glob(filepath.Join(dir, "*.jsonl.gz"))
+	for _, c := range []struct{ fields, want string }{
+		{"run_t,temperature_pid1", " 0.000 temperature_pid1=93.5\n"},
+		{"temperature_pid1,t", "    10.000 temperature_pid1=93.5\n"},
+		{"event,run,heat_pid", "report   1   heat_pid=50\n"},
+		{"dir,pump", "rx   pump=*\n"},
+	} {
+		code, out, errs := runCmd(t, "--xml", synth, "events", "--no-header", "--event", "report", "--fields", c.fields, files[0])
+		if code != 0 || out != c.want {
+			t.Errorf("--fields %s: exit %d\n got %q\nwant %q\nstderr %q", c.fields, code, out, c.want, errs)
+		}
+	}
+	// Without a leading column the prefix is as before.
+	_, out, _ := runCmd(t, "--xml", synth, "events", "--no-header", "--event", "report", "--fields", "heat_pid", files[0])
+	if !strings.HasPrefix(out, "    10.000 2026-11-10 ") || !strings.HasSuffix(out, ":00:10.000 rx   report   heat_pid=50\n") {
+		t.Errorf("no lead column: %q", out)
+	}
+	// wall alone: the wall time, no offset.
+	_, out, _ = runCmd(t, "--xml", synth, "events", "--no-header", "--event", "report", "--fields", "wall,heat_pid", files[0])
+	if !regexp.MustCompile(`^2026-11-10 \d\d:00:10\.000 heat_pid=50\n$`).MatchString(out) {
+		t.Errorf("wall: %q", out)
 	}
 }
 
