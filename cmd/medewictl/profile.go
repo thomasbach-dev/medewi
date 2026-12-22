@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -126,7 +130,7 @@ func (p profileRec) detail() string {
 
 func profileMain(cfg *config, args []string, e env) int {
 	return recordMain("profile", cfg, args, e, map[string]func(*config, []string, env) int{
-		"": profileList, "list": profileList, "show": profileShow, "set": profileSet,
+		"": profileList, "list": profileList, "show": profileShow, "set": profileSet, "import": profileImport,
 		"archive":   func(cfg *config, args []string, e env) int { return profileArchive(cfg, args, e, "archive") },
 		"unarchive": func(cfg *config, args []string, e env) int { return profileArchive(cfg, args, e, "unarchive") },
 	})
@@ -162,7 +166,7 @@ func profileList(cfg *config, args []string, e env) int {
 	for i, p := range out.Profiles {
 		lines[i] = p.line()
 	}
-	return printList(e, `no profiles; run "medewictl machine read" to read them from the machine`, lines)
+	return printList(e, `no profiles; run "medewictl machine read" to read them from the machine, or "medewictl profile import FILE"`, lines)
 }
 
 func profileShow(cfg *config, args []string, e env) int {
@@ -258,5 +262,104 @@ func profileArchive(cfg *config, args []string, e env, action string) int {
 		return c.emit(p)
 	}
 	_, _ = fmt.Fprintln(e.stdout, p.line())
+	return 0
+}
+
+// profileImportBody is what POST /api/profiles takes.
+type profileImportBody struct {
+	Fields json.RawMessage `json:"fields"`
+	Label  string          `json:"label"`
+	Name   *string         `json:"name,omitempty"`
+}
+
+// readProfileFile reads an import's file: a profile's fields, or an
+// object with them under "fields" and maybe a label and a name, as
+// profile show --format json prints it. Its other keys (id, lineage, ...)
+// belong to the library it came from and are left out.
+func readProfileFile(name string, stdin io.Reader) (profileImportBody, error) {
+	var b []byte
+	var err error
+	if name == "-" {
+		b, err = io.ReadAll(stdin)
+	} else {
+		b, err = os.ReadFile(name)
+	}
+	if err != nil {
+		return profileImportBody{}, err
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil || top == nil {
+		return profileImportBody{}, errUsage{errors.New("want one JSON object: a profile's fields, or profile show --format json")}
+	}
+	raw, ok := top["fields"]
+	if !ok {
+		return profileImportBody{Fields: b}, nil
+	}
+	var body profileImportBody
+	if len(raw) == 0 || raw[0] != '{' {
+		return body, errUsage{errors.New(`"fields": want a JSON object`)}
+	}
+	body.Fields = raw
+	if l, ok := top["label"]; ok {
+		if err := json.Unmarshal(l, &body.Label); err != nil {
+			return body, errUsage{errors.New(`"label": want a string`)}
+		}
+	}
+	if n, ok := top["name"]; ok {
+		var s string
+		if err := json.Unmarshal(n, &s); err != nil {
+			return body, errUsage{errors.New(`"name": want a string`)}
+		}
+		body.Name = &s
+	}
+	return body, nil
+}
+
+// errUsage marks a file whose content is wrong: exit 2, not 1.
+type errUsage struct{ error }
+
+func profileImport(cfg *config, args []string, e env) int {
+	c := newAction(cfg, e, "profile", "import", "profile import FILE|- [--label TEXT] [--name TEXT]")
+	c.formatFlag()
+	label := c.fs.String("label", "", "the slot label it carries (at most 9 characters); default: the file's")
+	name := c.fs.String("name", "", "the library name; default: the file's, else the label")
+	if code, done := c.parse(args, 1); done {
+		return code
+	}
+	body, err := readProfileFile(c.args[0], e.stdin)
+	var ue errUsage
+	switch {
+	case errors.As(err, &ue):
+		return usageErr(e, "%s: %v", c.args[0], ue.error)
+	case err != nil:
+		return runErr(e, "%v", err)
+	}
+	if c.fs.Changed("label") {
+		body.Label = *label
+	}
+	if c.fs.Changed("name") {
+		body.Name = name
+	}
+	if code, ok := c.connect(); !ok {
+		return code
+	}
+	var p struct {
+		profileRec
+		Created bool `json:"created"`
+	}
+	if code := apiCall(e, c.client, http.MethodPost, c.base+"/api/profiles", body, &p); code != 0 {
+		return code
+	}
+	if c.asJSON() {
+		return c.emit(p)
+	}
+	if !p.Created {
+		_, _ = fmt.Fprintln(e.stdout, "already in the library: "+p.line())
+		if body.Name != nil && *body.Name != p.Name {
+			_, _ = fmt.Fprintf(e.stderr, "medewictl: the library keeps its name; rename it with: medewictl profile set %d --name ...\n", p.ID)
+		}
+		return 0
+	}
+	_, _ = fmt.Fprintln(e.stdout, "imported: "+p.line())
 	return 0
 }

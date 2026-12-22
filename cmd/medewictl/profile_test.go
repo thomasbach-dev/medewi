@@ -1,8 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -43,7 +48,7 @@ func TestProfileList(t *testing.T) {
 		t.Errorf("no parent: %q, want %q", out, want)
 	}
 	srv = newInvServer(t, map[string]string{"/api/profiles": `{"profiles":[]}`})
-	if _, out, _ := execAt(t, srv, "profile", "list"); out != "no profiles; run \"medewictl machine read\" to read them from the machine\n" {
+	if _, out, _ := execAt(t, srv, "profile", "list"); out != "no profiles; run \"medewictl machine read\" to read them from the machine, or \"medewictl profile import FILE\"\n" {
 		t.Errorf("empty: %q", out)
 	}
 	noLabel := strings.Replace(profileTwo, `"label":"TEST B"`, `"label":""`, 1)
@@ -136,5 +141,111 @@ func TestProfileArchive(t *testing.T) {
 	code, _, errs := execAt(t, srv, "profile", "archive", "2")
 	if code != 1 || errs != "medewictl: in slot 2 of the last machine read\n" {
 		t.Errorf("409: exit %d, stderr %q", code, errs)
+	}
+}
+
+// profileImported is the daemon's answer to an import.
+var profileImported = strings.TrimSuffix(profileTwoShow, "}") + `,"created":true}`
+
+func writeTemp(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "profile.json")
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestProfileImport: the file is either a profile's fields or what
+// profile show --format json prints; --label and --name win over the
+// file's.
+func TestProfileImport(t *testing.T) {
+	fields := `{"shot":[{"time_s":1,"bar":9}],"end":"stop"}`
+	for _, c := range []struct {
+		name, file string
+		args       []string
+		want       string
+	}{
+		{"bare fields", fields, nil, `{"fields":` + fields + `,"label":""}`},
+		{"bare fields, flags", fields, []string{"--label", "LEVER", "--name", "Lever 9"}, `{"fields":` + fields + `,"label":"LEVER","name":"Lever 9"}`},
+		{"show output", profileTwoShow, nil, `{"fields":` + profileTwoFields(t) + `,"label":"TEST B","name":"soak, 2 s shorter"}`},
+		{"show output, flags", profileTwoShow, []string{"--name", "N"}, `{"fields":` + profileTwoFields(t) + `,"label":"TEST B","name":"N"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := newInvServer(t, nil)
+			srv.reply = profileImported
+			code, out, errs := execAt(t, srv, append([]string{"profile", "import", writeTemp(t, c.file)}, c.args...)...)
+			if code != 0 {
+				t.Fatalf("exit %d, %s", code, errs)
+			}
+			r := srv.seen()
+			if len(r) != 1 || r[0].method != "POST" || r[0].path != "/api/profiles" || strings.TrimSpace(r[0].body) != c.want {
+				t.Errorf("requests %+v\nwant body %s", r, c.want)
+			}
+			if !strings.HasPrefix(out, "imported: #2  soak, 2 s shorter") {
+				t.Errorf("stdout %q", out)
+			}
+		})
+	}
+}
+
+// profileTwoFields is the fields object of profileTwo, as sent on.
+func profileTwoFields(t *testing.T) string {
+	t.Helper()
+	var p struct {
+		Fields json.RawMessage `json:"fields"`
+	}
+	if err := json.Unmarshal([]byte(profileTwo), &p); err != nil {
+		t.Fatal(err)
+	}
+	return string(p.Fields)
+}
+
+func TestProfileImportKnown(t *testing.T) {
+	srv := newInvServer(t, nil)
+	srv.reply = strings.TrimSuffix(profileTwoShow, "}") + `,"created":false}`
+	code, out, _ := execAt(t, srv, "profile", "import", writeTemp(t, `{"shot":[{"time_s":1,"bar":9}],"end":"stop"}`))
+	if code != 0 || !strings.HasPrefix(out, "already in the library: #2  soak, 2 s shorter") {
+		t.Errorf("exit %d, stdout %q", code, out)
+	}
+}
+
+func TestProfileImportStdin(t *testing.T) {
+	srv := newInvServer(t, nil)
+	srv.reply = profileImported
+	clearEnv(t)
+	var out, errb bytes.Buffer
+	e := env{stdout: &out, stderr: &errb, stdin: strings.NewReader(`{"shot":[{"time_s":1,"bar":9}],"end":"stop"}`), now: time.Now}
+	if code := runEnv(append(tlsArgs(t, srv.Server), "profile", "import", "-"), e); code != 0 {
+		t.Fatalf("exit %d, %s", code, errb.String())
+	}
+	if r := srv.seen(); len(r) != 1 || !strings.Contains(r[0].body, `"fields":{"shot"`) {
+		t.Errorf("requests %+v", r)
+	}
+}
+
+func TestProfileImportBadFile(t *testing.T) {
+	srv := newInvServer(t, nil)
+	for _, c := range []struct {
+		file string
+		code int
+		want string
+	}{
+		{"", 1, "no such file"},
+		{"[1]", 2, "want one JSON object"},
+		{"{", 2, "want one JSON object"},
+		{`{"fields":3}`, 2, `"fields": want a JSON object`},
+	} {
+		path := filepath.Join(t.TempDir(), "missing.json")
+		if c.file != "" {
+			path = writeTemp(t, c.file)
+		}
+		code, _, errs := execAt(t, srv, "profile", "import", path)
+		if code != c.code || !strings.Contains(errs, c.want) {
+			t.Errorf("%q: exit %d, stderr %q", c.file, code, errs)
+		}
+	}
+	if n := len(srv.seen()); n != 0 {
+		t.Errorf("%d requests, want none", n)
 	}
 }

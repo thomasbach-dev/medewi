@@ -394,6 +394,13 @@ More routes under `/api`:
 - `GET /api/profiles`, `GET /api/profiles/{id}`, `PUT /api/profiles/{id}`
   (name and "made from"), `POST /api/profiles/{id}/archive` and
   `/unarchive`
+- `POST /api/profiles` imports a profile into the library (nothing goes
+  to the machine): `{"fields": {...}, "label": "...", "name": "..."}`.
+  The fields are checked against the slot's encoding and brought into
+  the form a machine read gives (`backup.ParseProfile`), the label
+  against the slot's label field. Fields the library holds find that
+  profile, unchanged. The answer is the profile with `"created"`; origin
+  `import`.
 - `POST /api/recipes` and `/api/recipes/{id}/versions` take `profile_id`;
   a version without a profile is a 400, an unknown profile a 404, an
   archived one a 409.
@@ -404,10 +411,12 @@ no slot's label of the last read) is not stored. It is cleared on a
 disconnect and while the machine is in standby (the stream names no
 profile then), so `machine show` with the machine off shows no STALE.
 `medewictl machine read|show|history` and `medewictl profile
-list|show|set|archive|unarchive` use these routes, and `recipe add` and
+list|show|import|set|archive|unarchive` use these routes, and `recipe add` and
 `recipe set` take `--profile`.
-The library holds what the machine held; nothing is written to the
-machine.
+The library holds what the machine held, and what `profile import` added
+from a file (a profile's fields, or `profile show --format json`); nothing
+is written to the machine. An import is how a stack on levasim, whose
+fixtures answer no `MCu`/`MCm`, gets a profile for its recipes.
 
 ## The panel
 
