@@ -49,7 +49,11 @@ func TestHelpExamplesParse(t *testing.T) {
 	noEnv(t)
 	t.Chdir(t.TempDir())
 	missing := filepath.Join(t.TempDir(), "missing")
-	for _, h := range subHelps {
+	all := append([]subHelp{}, subHelps...)
+	for _, ex := range bareExamples { // levalog --help's, under their subcommand
+		all = append(all, subHelp{name: exampleArgs(ex)[0], examples: []string{ex}})
+	}
+	for _, h := range all {
 		for _, ex := range h.examples {
 			args := exampleArgs(ex)
 			i := 0

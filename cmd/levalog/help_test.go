@@ -66,38 +66,57 @@ func TestHelpPerSubcommand(t *testing.T) {
 	}
 }
 
-// TestHelpFull: levalog --help is the whole text: the shared rules, every
-// subcommand's paragraphs and every example.
-func TestHelpFull(t *testing.T) {
+// TestHelpBare: levalog --help is short: the subcommands, what levalog
+// touches, the shared rules and a few examples, none of the subcommands'
+// own paragraphs (#122).
+func TestHelpBare(t *testing.T) {
 	noEnv(t)
 	code, _, errs := runCmd(t, "--help")
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	for _, w := range []string{sharedMarker, "levalog SUBCOMMAND --help", "Exit codes: 0 ok, 1 read error, 2 usage error."} {
+	for _, w := range []string{sharedMarker, "levalog SUBCOMMAND --help", "Exit codes: 0 ok, 1 read error, 2 usage error.", "\nTouches: "} {
 		if !strings.Contains(errs, w) {
 			t.Errorf("--help lacks %q", w)
 		}
 	}
 	for sub, m := range subMarkers {
-		if !strings.Contains(errs, m) || !strings.Contains(errs, "usage: levalog "+sub+" ") {
-			t.Errorf("--help lacks the %s synopsis or paragraph %q", sub, m)
+		if !strings.Contains(errs, "\n  "+sub+" ") {
+			t.Errorf("--help does not list %s", sub)
 		}
-		_, _, sub1 := runCmd(t, sub, "--help")
-		_, ex, _ := strings.Cut(sub1, "\nExamples:\n")
-		ex, _, _ = strings.Cut(ex, "\n\n")
-		for _, l := range strings.Split(ex, "\n") {
-			if !strings.Contains(errs, l+"\n") {
-				t.Errorf("--help lacks %s's example %q", sub, l)
-			}
+		if strings.Contains(errs, m) || strings.Contains(errs, "usage: levalog "+sub+" ") {
+			t.Errorf("--help holds the %s page (%q)", sub, m)
 		}
 	}
+	if n := strings.Count(errs, "\n"); n > 60 {
+		t.Errorf("--help has %d lines, want at most 60", n)
+	}
+	_, ex, ok := strings.Cut(errs, "\nExamples:\n")
+	if !ok {
+		t.Fatal("--help has no examples")
+	}
+	ex, _, _ = strings.Cut(ex, "\n\n")
+	if n := len(strings.Split(strings.TrimRight(ex, "\n"), "\n")); n < 1 || n > 3 {
+		t.Errorf("--help: %d examples, want 1 to 3", n)
+	}
+}
+
+// allHelp is levalog --help and every SUBCOMMAND --help: everything the
+// help says.
+func allHelp(t *testing.T) string {
+	t.Helper()
+	_, _, all := runCmd(t, "--help")
+	for _, h := range subHelps {
+		_, _, errs := runCmd(t, h.name, "--help")
+		all += errs
+	}
+	return all
 }
 
 // TestHelpNeutralTimes: the examples use neutral times, not a real window.
 func TestHelpNeutralTimes(t *testing.T) {
 	noEnv(t)
-	_, _, errs := runCmd(t, "--help")
+	errs := allHelp(t)
 	if !strings.Contains(errs, "-s 09:00 -u 09:05") || strings.Contains(errs, "08:58:30") || strings.Contains(errs, "09:07") {
 		t.Errorf("want the neutral -s 09:00 -u 09:05 in the examples, not the backflush window:\n%s", errs)
 	}
