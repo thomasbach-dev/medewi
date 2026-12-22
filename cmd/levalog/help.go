@@ -248,7 +248,7 @@ start before the file, at a negative t. Empty buckets are left out. Without
 --fields: pump and every report field (with --agg, text fields only as
 key_last). In text, --fields may name t, wall, run, run_t: then only those
 lead the table, in --fields' order, and reports is left out (run and run_t
-need a run selection here).
+need a run selection here); naming no report field still shows them all.
 
 events text: T WALL DIR EVENT, then RUN RUN_T with --run/--run-kind; when
 --fields names any of t, wall, dir, event, run, run_t, only those lead,
