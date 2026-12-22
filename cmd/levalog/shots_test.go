@@ -312,6 +312,13 @@ func TestShotsUsage(t *testing.T) {
 	if err := os.WriteFile(mcu, []byte(strings.Join(backuptest.ValidMCu(), "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A damaged sibling: an .mcm.hex file that holds MCu text.
+	bad := filepath.Join(t.TempDir(), "2026-11-10T090000Z_3.2_y.mcu.txt")
+	for _, p := range []string{bad, strings.TrimSuffix(bad, ".mcu.txt") + ".mcm.hex"} {
+		if err := os.WriteFile(p, []byte(strings.Join(backuptest.ValidMCu(), "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, tc := range []struct {
 		args []string
 		code int
@@ -319,8 +326,9 @@ func TestShotsUsage(t *testing.T) {
 	}{
 		{[]string{"--run", "1", "--run-at", "10:00"}, 2, "--run-at does not combine with --run"},
 		{[]string{"--settings", filepath.Join(dir, "missing")}, 1, "--settings"},
-		{[]string{"--settings", mcu}, 2, "no MCm dump"},
+		{[]string{"--settings", mcu}, 2, "no MCm dump next to it: the profiles are read from the EEPROM image; give the backup's .mcm.hex file"},
 		{[]string{"--run", "x"}, 2, "--run"},
+		{[]string{"--settings", bad}, 2, "damaged backup, line 1"}, // its sibling is taken, then refused
 	} {
 		code, out, errs := runCmd(t, append([]string{"--xml", xml, "shots", "--dir", dir}, tc.args...)...)
 		if code != tc.code || out != "" || !strings.Contains(errs, tc.want) {

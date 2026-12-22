@@ -179,10 +179,11 @@ flushes and draws are left out): pre-infusion up to the first report of the
 profile's shot segment, then the main phase. Run numbers, --run and
 --run-at are those of runs and events --run-at. It needs the XML.
 
-The boundary comes from the profile: --settings BACKUP (an MCm dump, or a
-pair) must hold the settings the shot ran with; levalog does not check the
-backup's date. The profile's clock starts at the first report with
-Pressure SP set (the flood pressure reached) and pre-infusion ends when it
+The boundary comes from the profile: --settings BACKUP (an MCm dump, a
+pair, or an MCu file with its MCm file next to it) must hold the settings
+the shot ran with; levalog does not check the backup's date. The profile's
+clock starts at the first report with Pressure SP set (the flood pressure
+reached) and pre-infusion ends when it
 reaches the last pre-infusion point's time; a [NEXT] moves the clock to the
 next point. Where the clock cannot place a report (line timing, the
 unseen start), its Pressure SP decides: the pre-infusion points' value

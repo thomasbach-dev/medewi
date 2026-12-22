@@ -113,6 +113,9 @@ func setpointRowNote(a, b *backup.Backup, firmware string) string {
 	case !setpointBlank(a):
 		return ""
 	}
+	if setpointNote(hid, firmware) == "" { // unexplained, as on stderr
+		return ""
+	}
 	note := side + " hides it"
 	v, ok := storedSetpoint(hid, firmware)
 	if !ok {

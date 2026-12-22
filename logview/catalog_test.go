@@ -35,7 +35,7 @@ func TestCatalogFile(t *testing.T) {
 		}
 	}
 	spec, problem := c.Lookup("other")
-	if spec != nil || problem != "log names other, --xml is "+syntheticPath+" (name the file other.xml, or give --xml a directory of NAME.xml files)" {
+	if spec != nil || problem != "log names other, --xml is "+syntheticPath+" (if it is that XML, name it other.xml, or give --xml a directory of NAME.xml files)" {
 		t.Errorf("Lookup(other) = %v, %q", spec, problem)
 	}
 }

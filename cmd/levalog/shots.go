@@ -17,7 +17,7 @@ func shotsCmd(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.
 	var settings, run, runAtS string
 	fs := subFlags("shots", stderr)
 	in.register(fs)
-	fs.StringVar(&settings, "settings", "", "the settings backup the shots ran with (MCm dump, or a pair; see levabak): its profile in use gives the phases")
+	fs.StringVar(&settings, "settings", "", "the settings backup the shots ran with (its MCm dump, a pair, or its MCu file with the MCm file next to it; see levabak): its profile in use gives the phases")
 	fs.StringVar(&run, "run", "", "only these runs, by number as runs numbers them: 12, 3,5 or 7-9")
 	fs.StringVar(&runAtS, "run-at", "", "only the shot that holds this time, or starts at most 1 s after it (60 s for a time to the minute), as events --run-at")
 	if code, done := parse(fs, args, stderr); done {
