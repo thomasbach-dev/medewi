@@ -34,12 +34,15 @@ directory (read through its subdirectories). A file's kind comes from its
 content (an MCm line starts with ":"), not only its name. Files pair into
 one backup: the same name stem TIMESTAMP_FIRMWARE[_NOTE] (TIMESTAMP like
 2026-11-10T094200Z, UTC), or for older backups an MCu file and the MCm
-file up to 5 minutes after it (same firmware). A file named alone takes
-its other half from next to it; an unpaired file is a backup of one kind
-(a warning on stderr). A directory's backups come in the order of the
-times in their file names (undated ones last), so "diff DIR" takes the
-older as A. Every row carries src (the MCu file's path, else the MCm
-file's; text shortens it, jsonl and csv keep it) and _NOTE as note.
+file up to 5 minutes after it (same firmware). Files named as arguments
+pair the same way ("x.mcu.txt x.mcm.hex" is one backup); a file named
+alone takes its other half from next to it; an unpaired file is a backup
+of one kind (a warning on stderr). A directory's backups come in the
+order of the times in their file names (undated ones last), so "diff DIR"
+takes the older as A. Every row carries src (the MCu file's path, else
+the MCm file's) and _NOTE as note. Text and stderr shorten src: relative
+to the current directory, or the file name alone where that would start
+with ".."; jsonl and csv keep the full path.
 
 --format (after the subcommand) is text (default: aligned columns with a
 header), jsonl or csv (the same keys; in jsonl numbers are JSON numbers
