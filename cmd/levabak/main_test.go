@@ -84,17 +84,62 @@ func keys(t *testing.T, s string) string {
 	return strings.Join(order, " ")
 }
 
-func TestHelp(t *testing.T) {
+// allHelp is levabak --help and every SUBCOMMAND --help.
+func allHelp(t *testing.T) string {
+	t.Helper()
+	_, _, all := run0(t, "--help")
+	for _, h := range subHelps {
+		_, _, errs := run0(t, h.name, "--help")
+		all += errs
+	}
+	return all
+}
+
+// TestHelpBare: levabak --help is short: the subcommands, what levabak
+// touches, the rules all of them share and a few examples; --newest,
+// --path and each subcommand's part are on the pages that take them (#122).
+func TestHelpBare(t *testing.T) {
 	code, _, errs := run0(t, "--help")
 	if code != 0 {
 		t.Fatalf("code %d", code)
 	}
+	for _, w := range []string{"BACKUP, for all subcommands", "Exit codes", "\nTouches: ", "levabak SUBCOMMAND --help", "license key"} {
+		if !strings.Contains(errs, w) {
+			t.Errorf("--help lacks %q", w)
+		}
+	}
+	for _, h := range subHelps {
+		if !strings.Contains(errs, "\n  "+h.name+" ") || strings.Contains(errs, "usage: levabak [--firmware V] "+h.name) {
+			t.Errorf("--help: %s not listed, or its page is in it", h.name)
+		}
+	}
+	for _, w := range []string{"take --newest", "take --path PREFIX"} {
+		if strings.Contains(errs, w) {
+			t.Errorf("--help holds %q", w)
+		}
+	}
+	if n := strings.Count(errs, "\n"); n > 80 {
+		t.Errorf("--help has %d lines, want at most 80", n)
+	}
+	for sub, w := range map[string]string{"check": "--newest", "show": "--path PREFIX", "diff": "--path PREFIX", "write": "--newest"} {
+		_, _, page := run0(t, sub, "--help")
+		if w == "--newest" && !strings.Contains(page, `"Newest" is the time in the file names`) {
+			t.Errorf("%s --help lacks the --newest rules", sub)
+		}
+		if w == "--path PREFIX" && !strings.Contains(page, "a plain case-sensitive string prefix") {
+			t.Errorf("%s --help lacks the --path rules", sub)
+		}
+	}
+}
+
+func TestHelp(t *testing.T) {
+	errs := allHelp(t)
 	for _, w := range []string{"check", "show", "diff", "layout", "license key", "Exit codes", "problems are rows on stdout", "no header", "past the end of the image", "uses A's", "--path", "·", "pid1.csv", "damaged region", "section only in", "silences", "write", "--set PATH=VALUE", "mode 0600", "no byte goes to the machine", "To send an image to the machine, see levarestore --help."} {
 		if !strings.Contains(errs, w) {
 			t.Errorf("help lacks %q", w)
 		}
 	}
-	code, _, errs = run0(t, "check", "--help")
+	code, _, errs := run0(t, "check", "--help")
 	if code != 0 || !strings.Contains(errs, "usage: levabak") || !strings.Contains(errs, "--format") ||
 		!strings.Contains(errs, "levabak --help") {
 		t.Errorf("check --help: %d\n%s", code, errs)
@@ -391,6 +436,27 @@ func TestHelpTouches(t *testing.T) {
 		}
 		if !strings.Contains(errs, want) {
 			t.Errorf("%s --help lacks %q", sub, want)
+		}
+	}
+}
+
+// TestHelpExamplesParse: every example's flags parse. The input is
+// missing, so a usage error (exit 2) is the only way an example fails;
+// examples with shell variables or pipes are left out.
+func TestHelpExamplesParse(t *testing.T) {
+	t.Chdir(t.TempDir())
+	all := append([]string{}, bareExamples...)
+	for _, h := range subHelps {
+		all = append(all, h.examples...)
+	}
+	for _, ex := range all {
+		cmd, _, _ := strings.Cut(ex, "#")
+		if strings.ContainsAny(cmd, "$|>") {
+			continue
+		}
+		args := strings.Fields(strings.ReplaceAll(cmd, "'", ""))[1:]
+		if code, _, errs := run0(t, args...); code == 2 {
+			t.Errorf("%q: usage error: %s", ex, errs)
 		}
 	}
 }

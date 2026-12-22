@@ -25,8 +25,8 @@ MCm file from one, with edited entries. It never talks to the machine.
 
 To send an image to the machine, see levarestore --help.
 
-levabak SUBCOMMAND --help prints that subcommand's part of this text and
-its flags.`
+levabak SUBCOMMAND --help prints what that subcommand does, its columns,
+its flags and its examples.`
 
 // helpShared is what every subcommand shares.
 const helpShared = `BACKUP, for all subcommands, is a *.mcu.txt or *.mcm.hex file, or a
@@ -65,23 +65,6 @@ no header at all: use jsonl or csv for exact values. Offsets print as
 0x0173. All output is UTF-8 (the dumps are Latin-1; the degree sign
 arrives as °).
 
-check, show and write take --newest: of all the backups the BACKUPs
-resolve to, only the newest complete one (an MCu and an MCm file) is
-used, so "show --newest DIR" reads the last backup of DIR with no ls.
-"Newest" is the time in the file names, not the modification time, so
-a copy or a touch cannot change it; of equal times the later one. Files
-without a time in their name and backups of one kind are never picked,
-which leaves an edited image out. stderr names the pick: levabak: newest
-backup: PATH. A directory with no complete backup is an error (exit 1).
-Without --newest a directory means every backup in it, as above.
-
-show and diff take --path PREFIX: keep only rows whose path (diff: setting
-key) starts with PREFIX, a plain case-sensitive string prefix. A trailing
-"/" selects a whole menu: --path 'PID 1/'. With --eeprom (and in diff's
-eeprom rows) the path is the one of the entry's layout MCuPath; unknown
-byte runs have none and are dropped. If nothing matches, stdout stays
-empty and stderr says: levabak: no rows match --path "PREFIX".
-
 Firmware comes from the file name. --firmware V, given BEFORE the
 subcommand, overrides it for every backup. The EEPROM layout is known per
 firmware (see layout). For a firmware without one, a subcommand that needs
@@ -100,12 +83,33 @@ Exit codes: 0 ok, 1 read error (and check finding a problem, write
 refusing an edit or a file), 2 usage error (also diff with nothing to
 compare). diff exits 0 whether or not the backups differ.`
 
+// helpNewest is on the pages of the subcommands that take --newest.
+const helpNewest = `check, show and write take --newest: of all the backups the BACKUPs
+resolve to, only the newest complete one (an MCu and an MCm file) is
+used, so "show --newest DIR" reads the last backup of DIR with no ls.
+"Newest" is the time in the file names, not the modification time, so
+a copy or a touch cannot change it; of equal times the later one. Files
+without a time in their name and backups of one kind are never picked,
+which leaves an edited image out. stderr names the pick: levabak: newest
+backup: PATH. A directory with no complete backup is an error (exit 1).
+Without --newest a directory means every backup in it, as above.`
+
+// helpPath is on the pages of the subcommands that take --path.
+const helpPath = `show and diff take --path PREFIX: keep only rows whose path (diff: setting
+key) starts with PREFIX, a plain case-sensitive string prefix. A trailing
+"/" selects a whole menu: --path 'PID 1/'. With --eeprom (and in diff's
+eeprom rows) the path is the one of the entry's layout MCuPath; unknown
+byte runs have none and are dropped. If nothing matches, stdout stays
+empty and stderr says: levabak: no rows match --path "PREFIX".`
+
 // subHelp is one subcommand's part of the help.
 type subHelp struct {
 	name     string
 	text     string
 	examples []string
 	touches  string // the Touches: line; empty: reads files only
+	newest   bool   // takes --newest: its page has helpNewest
+	path     bool   // takes --path: its page has helpPath
 }
 
 // touchesLine is h's Touches: line (docs/cli-conventions.md).
@@ -125,7 +129,8 @@ subcommand), the sensitive-data note and exit codes: levabak --help`
 
 var subHelps = []subHelp{
 	{
-		name: "check",
+		name:   "check",
+		newest: true,
 		text: `usage: levabak [--firmware V] check [--format F] [--newest] BACKUP ...
 
 check asks of each backup: is it whole? It prints one row per problem:
@@ -175,7 +180,9 @@ one.)`,
 		},
 	},
 	{
-		name: "show",
+		name:   "show",
+		newest: true,
+		path:   true,
 		text: `usage: levabak [--firmware V] show [--format F] [--newest] [--path PREFIX]
              [--hide-unset] [--fields LIST] [--eeprom] BACKUP ...
 
@@ -265,6 +272,7 @@ dump or a firmware without a layout is an error (exit 1), as for write.`,
 	},
 	{
 		name: "diff",
+		path: true,
 		text: `usage: levabak [--firmware V] diff [--format F] [--path PREFIX]
              [--section S] [--limit N] A B
 
@@ -350,6 +358,7 @@ first; the block moves, so their offset counts from its start
 	},
 	{
 		name:    "write",
+		newest:  true,
 		touches: "writes the MCm file --out names, none with --check (nothing on\n         the machine)",
 		text: `usage: levabak [--firmware V] write (--out FILE | --check)
              [--newest] [--set PATH=VALUE ...] [--allow-out-of-range]
@@ -427,17 +436,19 @@ diff read it.`,
 	},
 }
 
-// usage prints the whole help.
+// bareExamples are levabak --help's examples; each subcommand's own are
+// on its page.
+var bareExamples = []string{
+	"  levabak check private/backups/                    # is every backup whole?",
+	"  levabak show --newest --path 'PID 1/' private/backups/  # one menu of the newest backup",
+	"  levabak diff \"$D\"/*_pre-x.* \"$D\"/*_post-x.*      # what changed between two backups",
+}
+
+// usage prints levabak --help: the synopsis and the subcommands, what
+// levabak touches, the rules all of them share and a few examples. Each
+// subcommand's part is on its own page (SUBCOMMAND --help).
 func usage(w io.Writer) {
-	var b strings.Builder
-	b.WriteString(helpHead + "\n\n" + helpTouches + "\n\n" + helpShared + "\n")
-	var ex []string
-	for _, h := range subHelps {
-		b.WriteString("\n" + h.text + "\n")
-		ex = append(ex, h.examples...)
-	}
-	b.WriteString("\nExamples:\n" + strings.Join(ex, "\n") + "\n")
-	_, _ = io.WriteString(w, b.String())
+	_, _ = io.WriteString(w, helpHead+"\n\n"+helpTouches+"\n\n"+helpShared+"\n\nExamples:\n"+strings.Join(bareExamples, "\n")+"\n")
 }
 
 // subUsage prints the help of subcommand name: its part, its examples, its
@@ -447,7 +458,14 @@ func subUsage(w io.Writer, name string, fs *pflag.FlagSet) {
 		if h.name != name {
 			continue
 		}
-		_, _ = fmt.Fprintf(w, "%s\n\nExamples:\n%s\n\n%s flags:\n", h.text, strings.Join(h.examples, "\n"), name)
+		text := h.text
+		if h.newest {
+			text += "\n\n" + helpNewest
+		}
+		if h.path {
+			text += "\n\n" + helpPath
+		}
+		_, _ = fmt.Fprintf(w, "%s\n\nExamples:\n%s\n\n%s flags:\n", text, strings.Join(h.examples, "\n"), name)
 		fs.PrintDefaults()
 		_, _ = fmt.Fprintf(w, "\n%s\n\n%s\n", h.touchesLine(), pointer)
 		return

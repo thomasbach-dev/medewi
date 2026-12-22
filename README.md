@@ -210,7 +210,8 @@ For statistics, `levalog summary` says what each log or capture holds
 (firmware, XML, modes, READY, runs, masked fields, gaps), `runs --stats
 KEYS --agg LIST` adds per-run aggregates such as `pressure_max`, and
 `events --every SPAN` resamples the reports into one row per bucket;
-`levalog --help` has examples.
+`levalog SUBCOMMAND --help` has examples (`levalog --help` lists the
+subcommands).
 
 Inside `nix develop`, `levalog` is already on PATH: a wrapper that builds
 the working tree's `./cmd/levalog` (cached per repo path; run it inside
@@ -221,7 +222,8 @@ is base64, so `grep` on a `log.jsonl` finds no machine text; use
 
 `--xml` also takes a directory of `NAME.xml` files; each session uses the
 XML it names, so logs from before a firmware update still decode.
-`levalog --help` has the full column list.
+`levalog events --help` and `levalog runs --help` have the full column
+lists.
 
 **Display, machine READY and marks.** Every `--display-every` medewid
 switches the machine to its LCD mirror for `--display-for`, then back to
@@ -332,7 +334,7 @@ works); the release survives a daemon restart and ends by itself, or with
 `<ts>_<fw>[_<note>].mcu.txt` and `.mcm.hex` (one timestamp for both), where
 `<ts>` looks like `2026-11-03T041500Z` and `<fw>` is the firmware version;
 `--note` adds `<note>`. A damaged MCu dump is refused. Read the files with
-`levabak check|show|diff DIR` (offline; `levabak --help`; `--newest` takes
+`levabak check|show|diff DIR` (offline; `levabak SUBCOMMAND --help`; `--newest` takes
 the newest backup of `DIR`; `levabak write` makes an edited image file, or
 with `--check` only checks the edit). The files contain
 the license key: they are written `0600` and must never be committed. If the

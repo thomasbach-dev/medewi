@@ -812,14 +812,19 @@ func TestHelpExplainsColumns(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"--help"}, all},
+		{nil, all}, // all pages together
 		{[]string{"events", "--help"}, []string{"src", "run_t", "medewi adds", "UTC", "T WALL DIR EVENT", "# xml: NAME", "the -s/-u window instead", "--every 1d starts at 00:00 UTC", "negative t"}},
 		{[]string{"runs", "--help"}, []string{"PEAK_BAR", "run_t", "src", "events --run N"}},
 		{[]string{"fields", "--help"}, []string{"fields", "key, name, unit"}},
 	} {
-		code, _, errs := runCmd(t, c.args...)
-		if code != 0 {
-			t.Errorf("%q: exit %d", c.args, code)
+		var errs string
+		if c.args == nil {
+			errs = allHelp(t)
+		} else {
+			var code int
+			if code, _, errs = runCmd(t, c.args...); code != 0 {
+				t.Errorf("%q: exit %d", c.args, code)
+			}
 		}
 		for _, w := range c.want {
 			if !strings.Contains(errs, w) {
@@ -1612,19 +1617,17 @@ func TestRunsEmptyReason(t *testing.T) {
 
 func TestUsageExamples(t *testing.T) {
 	noEnv(t)
-	code, _, errs := runCmd(t, "--help")
-	if code != 0 {
-		t.Fatalf("exit %d", code)
+	var exs []string
+	for _, h := range subHelps {
+		exs = append(exs, h.examples...)
 	}
+	errs := allHelp(t)
 	for _, w := range []string{"Examples:", "summary captures/", "--event notice", "--stats pressure", "--every 0.5s"} {
 		if !strings.Contains(errs, w) {
 			t.Errorf("help does not mention %q", w)
 		}
 	}
-	_, ex, ok := strings.Cut(errs, "Examples:\n")
-	if !ok {
-		t.Fatal("no Examples: section")
-	}
+	ex := strings.Join(exs, "\n") // every subcommand's examples
 	allowed := map[string]bool{}
 	for _, k := range strings.Fields("pressure temperature_pid1 setpoint_pid heat_pid heat_pid_average pressure_sp pressure_band_min pressure_band_max mode pump t wall src src_end run run_t xml dir event") {
 		allowed[k] = true

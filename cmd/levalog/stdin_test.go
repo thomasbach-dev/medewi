@@ -171,7 +171,7 @@ func TestStdinRoundTrip(t *testing.T) {
 
 func TestHelpStdin(t *testing.T) {
 	noEnv(t)
-	_, _, errs := runCmd(t, "--help")
+	errs := allHelp(t)
 	for _, w := range []string{"base64", "jq -r '.data | @base64d'", "--out - | levalog events --event frame -", "from stdin"} {
 		if !strings.Contains(errs, w) {
 			t.Errorf("help does not mention %q", w)

@@ -156,11 +156,14 @@ The other commands follow the same rules, each in its own shape:
   flags, `Touches:`, examples, and the rule of one client with the
   exit codes and environment variables. Its bare page lists each
   subcommand's summary and what it touches.
-- `levalog --help` and `levabak --help` print the whole text: the
-  shared rules and every subcommand's part with every example, so one
-  read gives an agent everything. `SUBCOMMAND --help` prints that part,
-  its examples, its flags, its `Touches:` line and, last, a pointer
-  naming the shared rules in the bare page.
+- `levalog --help` and `levabak --help` are short: the subcommands one
+  line each, `Touches:`, the rules every subcommand shares (input, the
+  time forms, formats, the XML or the firmware, exit codes and
+  environment variables) and up to three examples. `SUBCOMMAND --help`
+  has the rest: that subcommand's part (with the rules only some
+  subcommands share, such as levabak's `--newest` and `--path`), its
+  examples, its flags, its `Touches:` line and, last, a pointer naming
+  the shared rules in the bare page.
 - A page never shows the value of an environment variable (it may be a
   private host name), only its name: `(env NAME)` in the flag's text, and
   an `Environment:` line where a page sums them up.
