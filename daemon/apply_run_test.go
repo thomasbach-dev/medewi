@@ -885,11 +885,12 @@ func setpointLines(img []byte, blank bool, own *string) ([]string, error) {
 	}, nil
 }
 
-// TestMCuFindingsHiddenSetpoint: the menu shows PID 1/Setpoint without
-// a number while the profile in use has its own PID 1 setpoint that
-// differs from it (docs/machine-behaviour.md, "A profile's own
-// setpoint"). Where the new image predicts that, the blank and the
-// number coming back are no findings; anything else still is.
+// TestMCuFindingsHiddenSetpoint: the menu can show PID 1/Setpoint without
+// a number while the profile in use has its own PID 1 setpoint, equal to
+// the machine-wide one or not (docs/machine-behaviour.md, "A profile's
+// own setpoint"; #177). While the new image has such a profile in use,
+// the blank and the image's number are no findings; the blank without
+// one, or another number, still are.
 func TestMCuFindingsHiddenSetpoint(t *testing.T) {
 	t.Parallel()
 	l, _ := backup.LayoutFor("3.2")
@@ -909,10 +910,23 @@ func TestMCuFindingsHiddenSetpoint(t *testing.T) {
 			blankAfter: true,
 		},
 		{
-			name:       "the profile in use gets the same setpoint, blank after",
+			name:       "the profile in use gets the same setpoint, blank after (#177)",
 			set:        ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "93"},
 			blankAfter: true,
-			findings:   []string{"PID 1/Setpoint: asked no change (93.0°), shown °"},
+		},
+		{
+			name: "the profile in use gets the same setpoint, the number stays",
+			set:  ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "93"},
+		},
+		{
+			name: "the profile in use gets a lower setpoint, the number stays",
+			set:  ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "91"},
+		},
+		{
+			name:          "the profile in use gets a setpoint, another number after",
+			set:           ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "91"},
+			setpointAfter: &n92,
+			findings:      []string{"PID 1/Setpoint: asked no change (93.0°), shown 92.0°"},
 		},
 		{
 			name:       "a profile not in use gets a setpoint, blank after",

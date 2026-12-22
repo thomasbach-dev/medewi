@@ -648,12 +648,12 @@ func mcuFindings(l backup.Layout, changes []ApplyChange, before, after *backup.M
 }
 
 // setpointExpected reports whether c, a change of PID 1/Setpoint the plan
-// did not ask for, is what img predicts: the menu shows the setpoint
-// without a number ("°") while the profile in use has its own PID 1
-// setpoint that differs from it (docs/machine-behaviour.md, "A profile's
-// own setpoint"). A blank after is expected when img predicts it; a
-// blank before and img's number after when img does not. PID 2 was not
-// seen doing the same.
+// did not ask for, fits img: the menu can show the setpoint without a
+// number ("°") while the profile in use has its own PID 1 setpoint,
+// whether or not it equals the machine-wide one, and shows the number
+// otherwise (docs/machine-behaviour.md, "A profile's own setpoint";
+// #177). A blank after fits when img may hide it; a blank before and
+// img's number after always fits. PID 2 was not seen doing the same.
 func setpointExpected(l backup.Layout, img []byte, c backup.Change) bool {
 	if c.Key != "PID 1/Setpoint" {
 		return false
@@ -662,8 +662,8 @@ func setpointExpected(l backup.Layout, img []byte, c backup.Change) bool {
 	if err != nil || m.SetpointC == nil {
 		return false
 	}
-	if m.SetpointHidden() {
-		return backup.SetpointBlank(c.B)
+	if backup.SetpointBlank(c.B) {
+		return m.SetpointMayHide()
 	}
 	n, _, ok := backup.SplitNumber(strings.TrimSpace(c.B))
 	if !backup.SetpointBlank(c.A) || !ok {

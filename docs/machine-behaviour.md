@@ -82,8 +82,9 @@ machine-wide one.
   The menu hides the value that the profile overrides. A later backup
   with the profile's setpoint equal to the machine-wide one showed the
   number again (#138), but later ones with the same values did not (see
-  the last point). An apply's `MCu` check expects the blank (and the
-  number back) from the new image, and reports neither as a finding.
+  the last point). An apply's `MCu` check accepts the blank while the
+  new image has a profile with its own setpoint in use, and the image's
+  number always; it reports neither as a finding (#177).
 - **No `[READY]` since then.** The raw logs hold 124 `[READY]` notices
   from 2026-11-01 up to the last one, an hour before the apply: two to
   four a day in the two weeks before. From the apply until 2026-12-09

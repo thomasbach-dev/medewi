@@ -85,9 +85,16 @@ func TestShowOutOfRangeFlag(t *testing.T) {
 // setpoint of 90.0 and the machine-wide 93.0 (stored, unchanged).
 func setpointBackup(t *testing.T, dir, ts string, image, blank bool) {
 	t.Helper()
+	setpointBackupOwn(t, dir, ts, image, blank, 900)
+}
+
+// setpointBackupOwn is setpointBackup with the profile's own setpoint in
+// tenths of a degree.
+func setpointBackupOwn(t *testing.T, dir, ts string, image, blank bool, own int) {
+	t.Helper()
 	if image {
 		img := backuptest.Image32()
-		backuptest.SetSlot32(img, 2, "LEVER", map[int]byte{slotPID1C: 0x84, slotPID1C + 1: 0x03}) // 900
+		backuptest.SetSlot32(img, 2, "LEVER", map[int]byte{slotPID1C: byte(own), slotPID1C + 1: byte(own >> 8)})
 		img[0x04F9] = 2
 		writeImage(t, dir, ts+"_3.2.mcm.hex", img)
 	}
@@ -128,6 +135,16 @@ func TestShowSetpointNote(t *testing.T) {
 	d2 := t.TempDir()
 	setpointBackup(t, d2, "2026-11-10T094200Z", true, false)
 	if _, _, errs = run0(t, "show", d2); strings.Contains(errs, "PID 1/Setpoint") {
+		t.Errorf("err %q", errs)
+	}
+}
+
+// TestShowSetpointNoteEqual: the menu also blanks the cell while the
+// profile's own setpoint equals the machine-wide one (#177).
+func TestShowSetpointNoteEqual(t *testing.T) {
+	d := t.TempDir()
+	setpointBackupOwn(t, d, "2026-11-10T094200Z", true, true, 930)
+	if _, _, errs := run0(t, "show", d); !strings.Contains(errs, hiddenNote) {
 		t.Errorf("err %q", errs)
 	}
 }
