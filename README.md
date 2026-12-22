@@ -337,6 +337,9 @@ the newest backup of `DIR`; `levabak write` makes an edited image file, or
 with `--check` only checks the edit). The files contain
 the license key: they are written `0600` and must never be committed. If the
 `mcm` dump fails, the `mcu` file already written stays in `DIR`.
+`--only mcu|mcm` fetches one dump alone, as one file; with `--out -` it
+prints the dump without the `==>` line (redirect it into a file under a
+`umask 077`).
 
 `levarestore BACKUP` puts a backup's EEPROM image back on the machine:
 it checks the file as `levabak check` does (given the `.mcm.hex` file,

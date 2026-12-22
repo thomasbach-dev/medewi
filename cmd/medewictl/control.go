@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -231,19 +232,33 @@ func reclaimMain(cfg *config, args []string, e env) int {
 	return 0
 }
 
+// backupKind is one dump: its --only name, its endpoint and its file
+// name's extension.
+type backupKind struct{ name, endpoint, ext string }
+
 // backupKinds lists the dumps in fetch order.
-var backupKinds = []struct{ name, endpoint, ext string }{
+var backupKinds = []backupKind{
 	{"mcu", "/api/backup/mcu", "mcu.txt"},
 	{"mcm", "/api/backup/mcm", "mcm.hex"},
 }
 
-// backupMain saves MCu and MCm, as files in a directory or to stdout.
+// backupMain saves MCu and MCm, or one of them, as files in a directory
+// or to stdout.
 func backupMain(cfg *config, args []string, e env) int {
-	c := newAction(cfg, e, "settings", "backup", "settings backup [--out DIR|-] [--note TEXT]")
+	c := newAction(cfg, e, "settings", "backup", "settings backup [--out DIR|-] [--note TEXT] [--only mcu|mcm]")
 	outDir := c.fs.String("out", "", "output directory, or - for stdout (env "+envBackupDir+")")
 	note := c.fs.String("note", "", "text appended to the file names (unsafe characters become _)")
+	only := c.fs.String("only", "", "fetch this dump alone: mcu or mcm; with --out -, the bare dump (no ==> line, so no --note)")
 	if code, done := c.parse(args, 0); done {
 		return code
+	}
+	kinds := backupKinds
+	if c.fs.Changed("only") {
+		i := slices.IndexFunc(backupKinds, func(k backupKind) bool { return k.name == *only })
+		if i < 0 {
+			return usageErr(e, "--only: want mcu or mcm, not %q", *only)
+		}
+		kinds = backupKinds[i : i+1]
 	}
 	if *outDir == "" {
 		*outDir = os.Getenv(envBackupDir)
@@ -254,11 +269,14 @@ func backupMain(cfg *config, args []string, e env) int {
 	if *note != "" && strings.Trim(safeName(*note, '_'), "._") == "" {
 		return usageErr(e, "--note: nothing usable left")
 	}
+	if *note != "" && *outDir == "-" && len(kinds) == 1 {
+		return usageErr(e, "--note: names files; --only with --out - writes none")
+	}
 	if code, ok := c.connect(); !ok {
 		return code
 	}
-	now := time.Now() // one timestamp: both files of a run share it
-	for _, k := range backupKinds {
+	now := time.Now() // one timestamp: the files of a run share it
+	for _, k := range kinds {
 		resp, body, err := get(c.client, c.base+k.endpoint)
 		if err != nil {
 			return runErr(e, "%s: %v", k.name, err)
@@ -269,7 +287,11 @@ func backupMain(cfg *config, args []string, e env) int {
 		lines := resp.Header.Get("X-Medewi-Lines")
 		name := backupName(now, resp.Header.Get("X-Medewi-Firmware"), *note, k.ext)
 		if *outDir == "-" {
-			if _, err := fmt.Fprintf(e.stdout, "==> %s <==\n%s", name, body); err != nil {
+			head := fmt.Sprintf("==> %s <==\n", name)
+			if len(kinds) == 1 {
+				head = ""
+			}
+			if _, err := fmt.Fprintf(e.stdout, "%s%s", head, body); err != nil {
 				return runErr(e, "%v", err)
 			}
 			continue
