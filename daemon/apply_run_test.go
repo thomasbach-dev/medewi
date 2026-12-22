@@ -915,12 +915,16 @@ func TestMCuFindingsHiddenSetpoint(t *testing.T) {
 			blankAfter: true,
 		},
 		{
-			name: "the profile in use gets the same setpoint, the number stays",
-			set:  ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "93"},
+			name:        "the profile in use keeps the same setpoint, the number is back",
+			before:      930,
+			set:         ApplySet{Path: "Profiles/Edit/2/PID 1", Value: "91"},
+			blankBefore: true,
 		},
 		{
-			name: "the profile in use gets a lower setpoint, the number stays",
-			set:  ApplySet{Path: "Profiles/Edit/1/PID 1", Value: "91"},
+			name:       "the profile in use keeps the same setpoint, number before, blank after (#177)",
+			before:     930,
+			set:        ApplySet{Path: "Profiles/Edit/2/PID 1", Value: "91"},
+			blankAfter: true,
 		},
 		{
 			name:          "the profile in use gets a setpoint, another number after",
@@ -991,9 +995,10 @@ func TestMCuFindingsHiddenSetpoint(t *testing.T) {
 	}
 }
 
-// hidesSetpoint is the test's model of the menu: PID 1/Setpoint shows
-// "°" alone while the profile in use has its own PID 1 setpoint that
-// differs from the machine-wide one.
+// hidesSetpoint is one model of the menu: PID 1/Setpoint shows "°" alone
+// while the profile in use has its own PID 1 setpoint that differs from
+// the machine-wide one. The menu was seen doing that, and also blanking
+// it with both equal (hidesOwnSetpoint, #177).
 func hidesSetpoint(img []byte) bool {
 	l, _ := backup.LayoutFor("3.2")
 	m, err := l.Machine(img)
@@ -1002,6 +1007,14 @@ func hidesSetpoint(img []byte) bool {
 	}
 	own := m.Slots[m.InUse-1].Profile.PID1C
 	return own != nil && math.Abs(*own-*m.SetpointC) > 0.05
+}
+
+// hidesOwnSetpoint is the other model of the menu: "°" alone whenever the
+// profile in use has its own PID 1 setpoint, equal or not (#177).
+func hidesOwnSetpoint(img []byte) bool {
+	l, _ := backup.LayoutFor("3.2")
+	m, err := l.Machine(img)
+	return err == nil && m.SetpointMayHide()
 }
 
 // TestApplyHiddenSetpoint runs applies around a hidden PID 1/Setpoint on
@@ -1018,7 +1031,8 @@ func TestApplyHiddenSetpoint(t *testing.T) {
 		name   string
 		before int // slot 1's PID 1 before, in tenths; 0: none
 		sets   []ApplySet
-		refuse string // the plan's error; "": the apply runs
+		refuse string            // the plan's error; "": the apply runs
+		hides  func([]byte) bool // the sim's menu model; nil: hidesSetpoint
 	}{
 		{
 			name:   "the setpoint, hidden before",
@@ -1044,11 +1058,20 @@ func TestApplyHiddenSetpoint(t *testing.T) {
 			name: "the profile in use gets a lower setpoint (#149)",
 			sets: []ApplySet{{Path: "Profiles/Edit/1/PID 1", Value: "91"}},
 		},
+		{
+			name:  "the profile in use gets the same setpoint, the menu blanks it (#177)",
+			sets:  []ApplySet{{Path: "Profiles/Edit/1/PID 1", Value: "93"}},
+			hides: hidesOwnSetpoint,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			hides := tc.hides
+			if hides == nil {
+				hides = hidesSetpoint
+			}
 			s := applySim(t, sim.Config{MCuLines: func(img []byte) []string {
-				lines, _ := setpointLines(img, hidesSetpoint(img), nil)
+				lines, _ := setpointLines(img, hides(img), nil)
 				return lines
 			}})
 			s.SetImage(setpointImage(tc.before))
@@ -1067,7 +1090,7 @@ func TestApplyHiddenSetpoint(t *testing.T) {
 			if got.State != ApplyClosed || got.Result != ResultApplied || len(got.Findings) > 0 {
 				t.Errorf("state %q, result %q, findings %q; want closed, applied, none", got.State, got.Result, got.Findings)
 			}
-			if !hidesSetpoint(s.Image()) {
+			if !hides(s.Image()) {
 				t.Error("the new image does not hide the setpoint")
 			}
 		})
