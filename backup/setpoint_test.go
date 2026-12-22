@@ -6,7 +6,7 @@ import (
 	"github.com/thomasbach-dev/medewi/backup/backuptest"
 )
 
-func TestSetpointHidden(t *testing.T) {
+func TestSetpointMayHide(t *testing.T) {
 	l, _ := LayoutFor("3.2")
 	own := func(raw int) []byte { // slot 2 in use, own setpoint raw/10
 		img := backuptest.Image32()
@@ -20,7 +20,7 @@ func TestSetpointHidden(t *testing.T) {
 		want bool
 	}{
 		{"own differs", own(900), true},
-		{"own equals", own(930), false},
+		{"own equals", own(930), true}, // blank seen, and the number (#177)
 		{"no own", func() []byte { i := own(0); return i }(), false},
 		{"slot 1, none own", backuptest.Image32(), false},
 	} {
@@ -28,11 +28,11 @@ func TestSetpointHidden(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if got := m.SetpointHidden(); got != c.want {
+		if got := m.SetpointMayHide(); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
-	if (Machine{}).SetpointHidden() {
+	if (Machine{}).SetpointMayHide() {
 		t.Error("zero machine")
 	}
 	if !SetpointBlank(" °  ") || SetpointBlank("93.0°") || SetpointBlank("") {

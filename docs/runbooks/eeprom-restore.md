@@ -507,9 +507,10 @@ Exit code 1:
   Keep the lines and tell the operator. To go back, restore the pre-apply backup
   with `levarestore` (the first part).
   `PID 1/Setpoint` shown as `°` alone is no finding when the profile in
-  use has its own PID 1 setpoint, another than the machine-wide one;
-  nor is its number coming back when the new image no longer has that
-  (`docs/machine-behaviour.md`, "A profile's own setpoint").
+  use has its own PID 1 setpoint, equal to the machine-wide one or not;
+  nor is the image's number coming back. The menu does not always blank
+  the cell then (`docs/machine-behaviour.md`, "A profile's own
+  setpoint"; #177).
 - For a setting that the menu shows as a word (not a number), medewid
   sees only that the word changed, not that it changed to the right
   word. After such an apply, check that setting on the machine, also

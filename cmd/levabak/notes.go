@@ -41,7 +41,8 @@ func setpointBlank(b *backup.Backup) bool {
 }
 
 // setpointNote explains a blank PID 1/Setpoint in b's MCu: the menu
-// hides it while the profile in use has its own. With an image and a
+// can hide it while the profile in use has its own, equal to the
+// machine-wide one or not (#177). With an image and a
 // layout it names the profile and the stored value; without, it says
 // the value is in the MCm image. "" when b's MCu shows a number, or when
 // the image says the profile in use has no own setpoint (the blank is
@@ -54,7 +55,7 @@ func setpointNote(b *backup.Backup, firmware string) string {
 	if b.MCm != nil && len(b.MCm.Problems) == 0 {
 		if l, ok := backup.LayoutFor(fwOf(b, firmware)); ok {
 			if m, err := l.Machine(b.MCm.Image); err == nil {
-				if !m.SetpointHidden() {
+				if !m.SetpointMayHide() {
 					return ""
 				}
 				p := fmt.Sprintf("profile %d", m.InUse)
