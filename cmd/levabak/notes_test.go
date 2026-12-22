@@ -180,3 +180,39 @@ func TestDiffSetpointNote(t *testing.T) {
 		}
 	}
 }
+
+// TestDiffSetpointRowNote: the PID 1/Setpoint row says in its note which
+// side hides the number and what is stored there, so a hidden but equal
+// value does not read as a change (#122 usability run).
+func TestDiffSetpointRowNote(t *testing.T) {
+	note := func(d string) string {
+		t.Helper()
+		_, out, _ := run0(t, "diff", "--format", "jsonl", "--section", "setting", d)
+		for _, r := range jsonRows(t, out) {
+			if r["key"] == "PID 1/Setpoint" {
+				s, _ := r["note"].(string)
+				return s
+			}
+		}
+		t.Fatalf("no PID 1/Setpoint row: %q", out)
+		return ""
+	}
+	d := t.TempDir()
+	setpointBackup(t, d, "2026-11-10T094200Z", true, false)
+	setpointBackup(t, d, "2026-11-11T094200Z", true, true)
+	if got, want := note(d), "b hides it; stored 93.0°: unchanged"; got != want {
+		t.Errorf("note %q, want %q", got, want)
+	}
+	d = t.TempDir() // the other way round
+	setpointBackup(t, d, "2026-11-10T094200Z", true, true)
+	setpointBackup(t, d, "2026-11-11T094200Z", true, false)
+	if got, want := note(d), "a hides it; stored 93.0°: unchanged"; got != want {
+		t.Errorf("note %q, want %q", got, want)
+	}
+	d = t.TempDir() // no image on the hiding side: nothing to compare
+	setpointBackup(t, d, "2026-11-10T094200Z", true, false)
+	setpointBackup(t, d, "2026-11-11T094200Z", false, true)
+	if got, want := note(d), "b hides it"; got != want {
+		t.Errorf("note %q, want %q", got, want)
+	}
+}

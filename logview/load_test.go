@@ -212,8 +212,8 @@ func TestStreamProblemOncePerName(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		p1 + ": log names a, --xml is " + xml + " (also in 2 more files)",
-		p4 + ": log names c, --xml is " + xml,
+		p1 + ": log names a, --xml is " + xml + " (name the file a.xml, or give --xml a directory of NAME.xml files) (also in 2 more files)",
+		p4 + ": log names c, --xml is " + xml + " (name the file c.xml, or give --xml a directory of NAME.xml files)",
 	}
 	if strings.Join(l.Problems, "\n") != strings.Join(want, "\n") {
 		t.Errorf("problems =\n%s\nwant\n%s", strings.Join(l.Problems, "\n"), strings.Join(want, "\n"))

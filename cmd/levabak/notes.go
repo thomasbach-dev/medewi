@@ -3,6 +3,9 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
+	"strconv"
+	"strings"
 
 	"github.com/thomasbach-dev/medewi/backup"
 )
@@ -67,6 +70,63 @@ func setpointNote(b *backup.Backup, firmware string) string {
 		}
 	}
 	return head + "the profile in use has its own PID 1 setpoint; the stored value is unchanged (it is in the MCm image, which is not shown here)"
+}
+
+// storedSetpoint is the machine-wide PID 1 setpoint in b's image, when
+// b has a whole image with a known layout.
+func storedSetpoint(b *backup.Backup, firmware string) (float64, bool) {
+	if b.MCm == nil || len(b.MCm.Problems) > 0 {
+		return 0, false
+	}
+	l, ok := backup.LayoutFor(fwOf(b, firmware))
+	if !ok {
+		return 0, false
+	}
+	m, err := l.Machine(b.MCm.Image)
+	if err != nil || m.SetpointC == nil {
+		return 0, false
+	}
+	return *m.SetpointC, true
+}
+
+// shownSetpoint is the number b's MCu shows for PID 1/Setpoint.
+func shownSetpoint(b *backup.Backup) (float64, bool) {
+	if b.MCu == nil {
+		return 0, false
+	}
+	s, ok := b.MCu.Lookup(setpointPath)
+	if !ok {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s.Value), "°")), 64)
+	return v, err == nil
+}
+
+// setpointRowNote is the note of diff's PID 1/Setpoint row: which side
+// hides the number, what that side stores, and "unchanged" when it equals
+// the other side's. "" when neither side hides it.
+func setpointRowNote(a, b *backup.Backup, firmware string) string {
+	side, hid, other := "a", a, b
+	switch {
+	case setpointBlank(b) && !setpointBlank(a):
+		side, hid, other = "b", b, a
+	case !setpointBlank(a):
+		return ""
+	}
+	note := side + " hides it"
+	v, ok := storedSetpoint(hid, firmware)
+	if !ok {
+		return note
+	}
+	note += fmt.Sprintf("; stored %.1f°", v)
+	o, ok := shownSetpoint(other)
+	if !ok {
+		o, ok = storedSetpoint(other, firmware)
+	}
+	if ok && math.Abs(o-v) < 0.05 {
+		note += ": unchanged"
+	}
+	return note
 }
 
 // noteSetpoint prints setpointNote of b on stderr, if there is one.

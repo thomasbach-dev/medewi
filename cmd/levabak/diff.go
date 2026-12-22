@@ -106,7 +106,11 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		if *section != "" && c.Section != *section || !keepChange(c, *prefix, entries) {
 			continue
 		}
-		t.rows = append(t.rows, []string{c.Section, c.Key, c.A, c.B, c.Note})
+		note := c.Note
+		if c.Section == secSetting && c.Key == setpointPath && note == "" {
+			note = setpointRowNote(a, b, firmware)
+		}
+		t.rows = append(t.rows, []string{c.Section, c.Key, c.A, c.B, note})
 	}
 	if len(t.rows) == 0 && *prefix != "" {
 		noMatch(stderr, *prefix)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"slices"
 	"time"
@@ -177,11 +178,21 @@ func loadMachine(path string, stderr io.Writer) (*backup.Machine, int) {
 		return nil, fail(stderr, 2, "--settings: want one backup, %s holds %d", path, len(bks))
 	}
 	b := bks[0]
+	if b.MCmPath == "" { // an MCu file named alone: its MCm file from next to it, as levabak takes it
+		pb, sib, ok, err := backup.PairSibling(b)
+		if err != nil {
+			return nil, fail(stderr, 1, "--settings: %v", err)
+		}
+		if ok {
+			b = pb
+			_, _ = fmt.Fprintf(stderr, "levalog: --settings: the EEPROM image is %s\n", sib)
+		}
+	}
 	if err := b.Load(); err != nil {
 		return nil, fail(stderr, 1, "--settings: %v", err)
 	}
 	if b.MCm == nil {
-		return nil, fail(stderr, 2, "--settings: %s has no MCm dump: the profiles are read from the EEPROM image", path)
+		return nil, fail(stderr, 2, "--settings: %s has no MCm dump next to it: the profiles are read from the EEPROM image; give the backup's .mcm.hex file", path)
 	}
 	if len(b.MCm.Problems) > 0 {
 		p := b.MCm.Problems[0]

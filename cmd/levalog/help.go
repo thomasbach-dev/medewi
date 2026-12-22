@@ -305,7 +305,6 @@ text); masked is ? in text, null in jsonl, empty in csv.`,
 			"  levalog events --run-at '2026-11-10 10:00:10 UTC' --every 0.5s --fields pressure  # the curve of the shot at 10:00:10",
 			"  levalog events --run 2 --every 0.5s --fields pressure --no-header  # the same, rows only, no # lines",
 			"  levalog events --run 2 --every 0.5s --fields run_t,pressure --no-header  # the same: seconds into the shot and pressure, nothing else",
-			"  levalog events --run 2 --format csv --fields pressure | awk -F, 'NR>1 && $6>=8.5{print $5; exit}'  # time to 8.5 bar",
 		},
 	},
 	{

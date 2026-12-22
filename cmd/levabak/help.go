@@ -290,7 +290,9 @@ note instead of being reported as added or removed; with any damage a
 path on one side only is "damaged; only in A" or "damaged; only in B".
 Damaged input still diffs, with a warning. A blank PID 1/Setpoint ("°")
 in either backup's MCu gets the note show gives (on stderr, once per
-backup); its row stays, since the shown value did change.
+backup); its row stays, since the shown value did change, and its note
+says which side hides it and what that side stores ("b hides it; stored
+91.0°: unchanged").
 
 A summary line says per section what was compared, after the rows in
 text and on stderr in jsonl and csv:

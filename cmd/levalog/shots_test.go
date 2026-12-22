@@ -331,3 +331,23 @@ func TestShotsUsage(t *testing.T) {
 		t.Errorf("no XML: exit %d, %q", code, errs)
 	}
 }
+
+// TestShotsSettingsSibling: --settings with the MCu file of a backup takes
+// its MCm file from next to it, as levabak does (#122 usability run).
+func TestShotsSettingsSibling(t *testing.T) {
+	noEnv(t)
+	inCET(t)
+	xml, dir, bk := shotsXML(t), shotsDir(t), testBackup(t, "TEST A")
+	mcu := strings.TrimSuffix(bk, ".mcm.hex") + ".mcu.txt"
+	if err := os.WriteFile(mcu, []byte(strings.Join(backuptest.ValidMCu(), "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, want, _ := runCmd(t, "--xml", xml, "shots", "--dir", dir, "--settings", bk, "--format", "jsonl")
+	code, out, errs := runCmd(t, "--xml", xml, "shots", "--dir", dir, "--settings", mcu, "--format", "jsonl")
+	if code != 0 || out != want {
+		t.Errorf("--settings MCU: exit %d, stderr %q\n got %s\nwant %s", code, errs, out, want)
+	}
+	if !strings.Contains(errs, "levalog: --settings: the EEPROM image is "+bk) {
+		t.Errorf("stderr does not name the MCm file it took: %q", errs)
+	}
+}
