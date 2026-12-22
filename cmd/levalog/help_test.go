@@ -159,3 +159,23 @@ func TestHelpExtractMargin(t *testing.T) {
 		}
 	}
 }
+
+// TestHelpTouches: levalog --help and each SUBCOMMAND --help say what
+// they touch: nothing on the machine; extract writes a capture (#122).
+func TestHelpTouches(t *testing.T) {
+	noEnv(t)
+	_, _, errs := runCmd(t, "--help")
+	if !strings.Contains(errs, "\nTouches: nothing on the machine:") {
+		t.Errorf("--help lacks its Touches: line")
+	}
+	for sub := range subMarkers {
+		_, _, errs := runCmd(t, sub, "--help")
+		want := "\nTouches: nothing: reads files only\n"
+		if sub == "extract" {
+			want = "\nTouches: writes the capture in --out (nothing on the machine)\n"
+		}
+		if !strings.Contains(errs, want) {
+			t.Errorf("%s --help lacks %q", sub, want)
+		}
+	}
+}

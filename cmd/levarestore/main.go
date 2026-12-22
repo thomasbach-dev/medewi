@@ -159,7 +159,7 @@ func parseArgs(args []string, e env) (o opts, code int, done bool) {
 	fs.SetOutput(e.stderr)
 	timeout := "90s"
 	// No default from the environment here: the help would show its value.
-	fs.StringVar(&o.machine, "machine", "", "the machine's port-23 address `HOST:PORT`, for the read-back (default: the env var "+envMachine+")")
+	fs.StringVar(&o.machine, "machine", "", "the machine's port-23 address `HOST:PORT`, for the read-back (env "+envMachine+")")
 	fs.StringVar(&o.bootloader, "bootloader", "", "the bootloader's address `HOST:PORT` (default: the host of --machine, port "+strconv.Itoa(bootloaderPort)+")")
 	fs.StringVar(&timeout, "timeout", timeout, "how long the firmware may take to come back and answer MCm, a systemd.time `SPAN`")
 	fs.StringVar(&o.wireLog, "wire-log", "", "write every chunk of the bootloader session to `FILE` (must not exist; mode 0600; holds the license key)")

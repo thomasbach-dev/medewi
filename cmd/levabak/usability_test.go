@@ -188,13 +188,13 @@ func TestHelpLineLength(t *testing.T) {
 	var b strings.Builder
 	usage(&b)
 	texts := []string{b.String()}
-	for _, sub := range []string{"check", "show", "diff", "layout"} {
+	for _, sub := range []string{"check", "show", "diff", "layout", "write"} {
 		_, _, errs := run0(t, sub, "--help")
 		texts = append(texts, errs)
 	}
 	for _, text := range texts {
 		for _, l := range strings.Split(text, "\n") {
-			if strings.HasPrefix(l, "  levabak ") { // example lines carry comments
+			if strings.HasPrefix(l, "  levabak ") || strings.HasPrefix(l, "      --") { // examples carry comments; pflag sets flag lines
 				continue
 			}
 			if n := len([]rune(l)); n > 80 {

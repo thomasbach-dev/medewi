@@ -624,6 +624,7 @@ func TestHelp(t *testing.T) {
 		"You can run this again (it asks for the yes again).",
 		"Run the same command again now (it asks for the yes again). Do not reclaim, and do not change settings by hand.",
 		"the tool saw a report stream or display frames", "connecting alone changes nothing",
+		"Examples (D=private/backups", "levarestore \"$D\"", "Environment: MEDEWI_MACHINE_ADDR",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help lacks %q", s)
@@ -631,6 +632,11 @@ func TestHelp(t *testing.T) {
 	}
 	if h.stderr.Len() != 0 {
 		t.Errorf("stderr %q", h.stderr.String())
+	}
+	// A restore says what it touches at the top, before anything else.
+	first, _, _ := strings.Cut(h.stdout.String(), "\n\n")
+	if _, after, _ := strings.Cut(h.stdout.String(), first+"\n\n"); !strings.HasPrefix(after, "Touches: restore: the controller resets") {
+		t.Errorf("no Touches: line right after the usage lines:\n%s", h.stdout.String())
 	}
 }
 

@@ -11,6 +11,9 @@ const helpHead = `usage: levarestore [--machine HOST:PORT] [--bootloader HOST:PO
                    [--timeout SPAN] [--wire-log FILE] [--firmware V]
                    [--yes] BACKUP
 
+Touches: restore: the controller resets; the machine is away for about a
+minute and comes back as after a power-on. Every run needs a yes.
+
 levarestore sends the EEPROM image of a stored backup to the machine's
 bootloader and then reads it back with MCm to prove that it arrived. It
 refuses a backup that levabak check finds damaged, and it sends nothing
@@ -85,6 +88,15 @@ Flags:
 `
 
 const helpTail = `
+Examples (D=private/backups, where medewictl settings backup wrote):
+  levarestore "$D"/2026-11-10T094200Z_3.2.mcm.hex   # asks, then restores
+  levarestore --machine HOST:23 --yes "$D"/2026-11-10T094200Z_3.2.mcm.hex
+                                     # the yes came before (an agent asks first)
+  levarestore --wire-log private/restore.wire "$D"  # D's backup, session kept
+
+Environment: MEDEWI_MACHINE_ADDR is the default of --machine, not taken
+with --yes.
+
 Exit codes: 0 restored and read back identical; 1 anything failed or was
 refused (the message says whether the controller was touched); 2 wrong
 usage, also no terminal without --yes, and --yes without --machine.

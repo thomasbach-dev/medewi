@@ -21,6 +21,9 @@ const helpHead = `usage: levalog [--xml F] SUBCOMMAND [OPTIONS] [FILE|DIR ...]
 
 levalog SUBCOMMAND --help prints that subcommand's part of this text and its flags.`
 
+// helpTouches is what levalog touches (docs/cli-conventions.md).
+const helpTouches = "Touches: nothing on the machine: levalog reads raw logs and captures;\nextract writes a capture directory."
+
 // helpShared is what every subcommand shares: the input, the time forms,
 // the formats, --xml and --dir, problems and exit codes.
 const helpShared = `Input, for all subcommands: FILE|DIR ... are raw logs (*.jsonl.gz) or captures
@@ -55,6 +58,15 @@ type subHelp struct {
 	text     string   // synopsis and paragraphs
 	examples []string // "  levalog ...  # what" lines
 	rawOnly  bool     // reads raw logs only: no captures, no -, no --format
+	touches  string   // the Touches: line; empty: reads files only
+}
+
+// touchesLine is h's Touches: line (docs/cli-conventions.md).
+func (h subHelp) touchesLine() string {
+	if h.touches == "" {
+		return "Touches: nothing: reads files only"
+	}
+	return "Touches: " + h.touches
 }
 
 // pointer is the line ending h's SUBCOMMAND --help: the shared rules it
@@ -317,6 +329,7 @@ unknown.`,
 	},
 	{
 		name:    "extract",
+		touches: "writes the capture in --out (nothing on the machine)",
 		rawOnly: true,
 		text: `usage: levalog extract (-s T [-u T] | -u T | --run N | --run-at TIME) [--margin SPAN] --out DIR|-
        [--scenario NAME] [--notes TEXT] [--split-sessions] [FILE|DIR ...]
@@ -354,7 +367,7 @@ them back from stdin: extract ... --out - | levalog events --event frame -`,
 // subcommand's part and every example.
 func usage(w io.Writer) {
 	var b strings.Builder
-	b.WriteString(helpHead + "\n\n" + helpShared + "\n")
+	b.WriteString(helpHead + "\n\n" + helpTouches + "\n\n" + helpShared + "\n")
 	var ex []string
 	for _, h := range subHelps {
 		b.WriteString("\n" + h.text + "\n")
@@ -373,7 +386,7 @@ func subUsage(w io.Writer, name string, fs *pflag.FlagSet) {
 		}
 		_, _ = fmt.Fprintf(w, "%s\n\nExamples:\n%s\n\n%s flags:\n", h.text, strings.Join(h.examples, "\n"), name)
 		fs.PrintDefaults()
-		_, _ = fmt.Fprintf(w, "\n%s\n", h.pointer())
+		_, _ = fmt.Fprintf(w, "\n%s\n\n%s\n", h.touchesLine(), h.pointer())
 		return
 	}
 }
