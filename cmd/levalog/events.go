@@ -159,7 +159,7 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 			}
 		}
 	}
-	if code := checkKeysEarly(keys, xmlPath, stderr); code != 0 {
+	if code := checkKeysEarly("--fields", keys, xmlPath, every, stderr); code != 0 {
 		return code
 	}
 	sel.Match = o.match
@@ -390,28 +390,40 @@ func unknownKeys(keys []string, specs map[*leva.RecordSpec]bool, cat *logview.Ca
 	return bad
 }
 
-// checkKeysEarly reports the keys of --fields that are in none of the
-// specs the XML at xmlPath can give, before the input is read: a usage
-// error comes before a file error (docs/cli-conventions.md). A key some
-// XML knows is checked against the input's specs after the scan. An XML
-// that does not load is left to loadCatalog, after the input's paths.
-func checkKeysEarly(keys []string, xmlPath string, stderr io.Writer) int {
-	if len(keys) == 0 || xmlPath == "" {
-		return 0
+// checkKeysEarly reports the keys of flag that cannot be valid, before
+// the input is read: a usage error comes before a file error
+// (docs/cli-conventions.md). A key in none of the specs the XML at
+// xmlPath can give is refused; with stats (runs --stats, events --every
+// --fields: report fields only), so is a medewi column other than pump,
+// which needs no XML. The wording is the later check's (checkStats,
+// unknownKeys). A key some XML knows is checked against the input's specs
+// after the scan; an XML that does not load is left to loadCatalog.
+func checkKeysEarly(flag string, keys []string, xmlPath string, stats bool, stderr io.Writer) int {
+	what := "unknown keys"
+	if stats {
+		what = "unknown report fields"
 	}
-	cat, err := logview.LoadCatalog(xmlPath)
-	if err != nil {
-		return 0
+	var bad []string
+	if stats {
+		for _, k := range keys {
+			if k != "pump" && isMedewiKey(k) {
+				bad = append(bad, k)
+			}
+		}
 	}
-	specs := map[*leva.RecordSpec]bool{}
-	for _, s := range cat.Specs() {
-		specs[s] = true
+	if len(keys) > 0 && xmlPath != "" {
+		if cat, err := logview.LoadCatalog(xmlPath); err == nil {
+			specs := map[*leva.RecordSpec]bool{}
+			for _, s := range cat.Specs() {
+				specs[s] = true
+			}
+			if len(specs) > 0 { // no XML loads: loadCatalog and the scan say so
+				bad = append(bad, unknownKeys(keys, specs, nil)...)
+			}
+		}
 	}
-	if len(specs) == 0 { // no XML loads: loadCatalog and the scan say so
-		return 0
-	}
-	if bad := unknownKeys(keys, specs, nil); len(bad) > 0 {
-		return fail(stderr, 2, "--fields: unknown keys %s (see levalog fields)", strings.Join(bad, ", "))
+	if len(bad) > 0 {
+		return fail(stderr, 2, "%s: %s %s (see levalog fields)", flag, what, strings.Join(bad, ", "))
 	}
 	return 0
 }

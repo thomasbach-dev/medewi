@@ -55,6 +55,9 @@ func runsCmd(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.W
 	if xmlPath == "" {
 		return needXML(stderr, "runs")
 	}
+	if code := checkKeysEarly("--stats", statKeys, xmlPath, true, stderr); code != 0 {
+		return code
+	}
 	paths, code := in.paths(in.since.T, in.until.T, stderr)
 	if code != 0 || len(paths) == 0 {
 		return code

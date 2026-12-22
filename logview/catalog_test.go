@@ -103,3 +103,36 @@ func TestCatalogErrors(t *testing.T) {
 		t.Errorf("Lookup(bad) = %v, %q", spec, problem)
 	}
 }
+
+// TestCatalogSpecs: a file catalog gives its file; a directory gives each
+// NAME.xml that parses and leaves the others out.
+func TestCatalogSpecs(t *testing.T) {
+	b, err := os.ReadFile(syntheticPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, content := range map[string][]byte{"good.xml": b, "bad.xml": []byte("<bad"), "notes.txt": b} {
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := LoadCatalog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, _ := c.Lookup("good")
+	if got := c.Specs(); len(got) != 1 || got[0] != good {
+		t.Errorf("dir: %d specs, want good.xml's alone", len(got))
+	}
+	f, err := LoadCatalog(syntheticPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Specs(); len(got) != 1 || got[0] == nil {
+		t.Errorf("file: %v", got)
+	}
+	if (*Catalog)(nil).Specs() != nil {
+		t.Error("nil catalog")
+	}
+}
