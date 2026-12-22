@@ -31,7 +31,7 @@ shots are linked to recipes (the default or the next one;
 and profiles as one JSON document; the panel (`daemon/panel*.go`,
 `daemon/panel/`: Go templates, htmx and uPlot) has a regular's view (pick a
 drink, see the steps) and a barista's view (last shot, recipes, an
-"adjust" form, the machine controls); the barista's view draws a shot's
+"adjust" form, the machine controls, the last maintenance per kind); the barista's view draws a shot's
 curves (`chart.js`: live while the pump runs, on each finished shot, with
 the previous shot of the coffee pale behind) and lists the shots of one
 coffee; it sets no temperature and sends
