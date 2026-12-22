@@ -269,12 +269,21 @@ What the lines mean:
 
 `conform` reads the help text but does not print it, and its `help`
 check only looks for `MCu` and `MCr` in it. So at this point nobody has
-read what the new firmware says about the other commands. The next
-command sends all of them once: `MCh`, `MC?`, then the dumps `MCu` and
-`MCm`, then `MCb` and `MCf`. Before you run it, read the new release's
-notes and manual for changes to these commands. If they say nothing, or
-you are not sure, the barista decides whether to go on; medewi has no
-way yet to fetch the help text alone.
+read what the new firmware says about the other commands. Read it now,
+before anything else is sent:
+
+```sh
+go run ./cmd/levacap help-text | less
+```
+
+It waits for the banner, sends `MCh` alone and prints the reply. The
+text is the vendor's: read it on screen, do not save it under a
+committed path. Are `MCu`, `MCm`, `MCb`, `MCf`, `MCr`, `MC `, `MC?` and
+`MC@` still there, with the same meaning? If not, stop as for a failed
+`help` above. The next command sends all of them once: `MCh`, `MC?`,
+then the dumps `MCu` and `MCm`, then `MCb` and `MCf`. If the help text
+leaves a doubt about any of them, read the new release's notes and
+manual first; the barista decides whether to go on.
 
 Then record what the new firmware says, as in step 1.4:
 
@@ -290,9 +299,8 @@ levalog events --event banner,reply "private/postflash-$NEW_FW"
 differs, run the capture again into the right directory name. `events`
 prints the banner and the help text of `MCh` (the dumps are replaced by
 `dump redacted`). Compare the help text with the same output for
-`private/preflash-$OLD_FW`, by eye: are `MCu`, `MCm`, `MCb`, `MCf`,
-`MCr`, `MC `, `MC?` and `MC@` still there, with the same meaning? If not,
-stop as for a failed `help` above: medewid sends these commands too.
+`private/preflash-$OLD_FW`, by eye, for changes beyond the commands
+checked above.
 
 **The firmware version did not change.** If the new banner shows the
 same version as before, medewi's tools cannot tell the two firmwares

@@ -17,6 +17,13 @@ import (
 // banner wait went unanswered.
 func swallowingMachine(t *testing.T) string {
 	t.Helper()
+	return swallower(t, "MC?", "XML=synthetic")
+}
+
+// swallower sends idle banners and answers cmd with reply only from the
+// second try on.
+func swallower(t *testing.T, cmd, reply string) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -50,9 +57,9 @@ func swallowingMachine(t *testing.T) string {
 				if !ok {
 					return
 				}
-				if l == "MC?" {
+				if l == cmd {
 					if tries++; tries > 1 {
-						_, _ = c.Write([]byte("XML=synthetic\r\n"))
+						_, _ = c.Write([]byte(reply + "\r\n"))
 					}
 				}
 			}

@@ -82,6 +82,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runCapture(args[1:], stdin, stdout, stderr)
 	case "session-reset":
 		return runSessionReset(args[1:], stdout, stderr)
+	case "help-text":
+		return runHelpText(args[1:], stdout, stderr)
 	case "-h", "-help", "--help", "help":
 		usage(stdout)
 		return 0
@@ -100,6 +102,8 @@ func usage(w io.Writer) {
   capture --commands --out DIR [--addr host:port]
                                      each whitelist command once (license key inside: private)
   session-reset [--addr host:port]   stop a stream another client left on
+  help-text [--addr host:port]       send MCh alone and print the help text
+                                     (vendor text: stdout only, never commit it)
 
 Target defaults to $MEDEWI_MACHINE_ADDR; decode spec from $MEDEWI_XML_PATH.`)
 }
