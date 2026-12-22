@@ -236,3 +236,55 @@ func TestAPIProfileArchiveOlderVersionOrFinishedBatch(t *testing.T) {
 	e.recipeWith(t, 1, true)
 	wantCode(t, invDo(t, e.h, "POST", "/api/profiles/1/archive", ""), 200, "")
 }
+
+// TestAPIProfileImport: POST /api/profiles stores new fields as a
+// profile with origin "import"; fields the library holds find that
+// profile, unchanged.
+func TestAPIProfileImport(t *testing.T) {
+	t.Parallel()
+	e := newProfileEnv(t)
+	body := `{"fields":{"shot":[{"time_s":10,"bar":9},{"time_s":null,"bar":null}],"end":"stop"},"label":" LEVER ","name":"Lever 9"}`
+	rec := invDo(t, e.h, "POST", "/api/profiles", body)
+	wantCode(t, rec, 200, "")
+	p := decode[map[string]any](t, rec)
+	if p["id"] != float64(4) || p["created"] != true || p["label"] != "LEVER" || p["name"] != "Lever 9" || p["origin"] != "import" {
+		t.Fatalf("profile = %v", p)
+	}
+	if f, _ := p["fields"].(map[string]any); len(f["shot"].([]any)) != 1 {
+		t.Errorf("fields = %v; want the trailing unset point cut", p["fields"])
+	}
+	// The same fields as slot 2 of the read: profile 2, unchanged.
+	rec = invDo(t, e.h, "POST", "/api/profiles", `{"fields":{"shot":[{"time_s":10,"bar":7}],"end":"stop"},"label":"X","name":"Y"}`)
+	wantCode(t, rec, 200, "")
+	if p := decode[map[string]any](t, rec); p["id"] != float64(2) || p["created"] != false || p["name"] != "TEST B" {
+		t.Fatalf("known = %v", p)
+	}
+	// Without a name, the label names it.
+	p = decode[map[string]any](t, invDo(t, e.h, "POST", "/api/profiles", `{"fields":{"shot":[{"time_s":10,"bar":5}],"end":"stop"},"label":"SOFT"}`))
+	if p["name"] != "SOFT" {
+		t.Errorf("no name: %v", p)
+	}
+	for _, c := range []struct{ body, want string }{
+		{`{"label":"A"}`, "fields"},
+		{`{"fields":{"end":"stop"}}`, "fields: profile fields: empty"},
+		{`{"fields":{"shot":[{"time_s":10,"bar":9}],"end":"stop","x":1}}`, `unknown field \"x\"`},
+		{`{"fields":{"shot":[{"time_s":10,"bar":9}],"end":"stop"},"label":"1234567890"}`, "label"},
+		{`{"fields":{"shot":[{"time_s":10,"bar":9}],"end":"stop"},"name":"` + strings.Repeat("x", 101) + `"}`, "name"},
+	} {
+		wantCode(t, invDo(t, e.h, "POST", "/api/profiles", c.body), 400, c.want)
+	}
+}
+
+// TestAPIProfileImportArchived: the fields of an archived profile find
+// it, still archived; the import does not unarchive it.
+func TestAPIProfileImportArchived(t *testing.T) {
+	t.Parallel()
+	e := newProfileEnv(t)
+	e.replaceRead(t) // profile 3 leaves the slots
+	wantCode(t, invDo(t, e.h, "POST", "/api/profiles/3/archive", ""), 200, "")
+	rec := invDo(t, e.h, "POST", "/api/profiles", `{"fields":{"shot":[{"time_s":10,"bar":8}],"end":"stop"}}`)
+	wantCode(t, rec, 200, "")
+	if p := decode[map[string]any](t, rec); p["id"] != float64(3) || p["created"] != false || p["archived_at"] == nil {
+		t.Fatalf("profile = %v", p)
+	}
+}

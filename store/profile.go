@@ -67,6 +67,30 @@ func ensureProfile(tx *sql.Tx, fields, label, origin string, now time.Time) (id 
 	return id, err == nil, err
 }
 
+// importOrigin is the origin of profiles stored by ImportProfile.
+const importOrigin = "import"
+
+// ImportProfile stores a profile from outside a machine read: fields as
+// backup.Profile.Fields gives them, the slot label it would carry, and its
+// library name ("": the label, as a read names it). Fields already in the
+// library find that profile, unchanged; created reports which.
+func (s *Store) ImportProfile(fields, label, name string, now time.Time) (id int64, created bool, err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if id, created, err = ensureProfile(tx, fields, label, importOrigin, now); err != nil {
+		return 0, false, err
+	}
+	if created && name != "" {
+		if _, err := tx.Exec(`UPDATE profiles SET name = ? WHERE id = ?`, name, id); err != nil {
+			return 0, false, err
+		}
+	}
+	return id, created, tx.Commit()
+}
+
 // Profile returns the profile id, or ErrNotFound.
 func (s *Store) Profile(id int64) (Profile, error) {
 	p, err := scanProfile(s.db.QueryRow(profileSelect+` WHERE id = ?`, id))

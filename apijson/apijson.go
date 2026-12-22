@@ -241,6 +241,13 @@ type ProfileDetail struct {
 	InSlots []int     `json:"in_slots"`
 }
 
+// ProfileImport is the answer to POST /api/profiles: the profile, and
+// whether the import stored it (false: the library held its fields).
+type ProfileImport struct {
+	ProfileDetail
+	Created bool `json:"created"`
+}
+
 // ReadSlot is one profile slot of a machine read.
 type ReadSlot struct {
 	Slot        int    `json:"slot"`

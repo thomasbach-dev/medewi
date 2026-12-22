@@ -7,11 +7,13 @@ import (
 	"strings"
 
 	"github.com/thomasbach-dev/medewi/apijson"
+	"github.com/thomasbach-dev/medewi/backup"
 	"github.com/thomasbach-dev/medewi/store"
 )
 
 func (a *api) profileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/profiles", serve(a.listProfiles))
+	mux.HandleFunc("POST /api/profiles", serve(a.importProfile))
 	mux.HandleFunc("GET /api/profiles/{id}", serve(a.getProfile))
 	mux.HandleFunc("PUT /api/profiles/{id}", serve(a.putProfile))
 	mux.HandleFunc("POST /api/profiles/{id}/archive", serve(a.archiveProfile))
@@ -38,19 +40,19 @@ func (a *api) listProfiles(_ http.ResponseWriter, r *http.Request) (any, error) 
 }
 
 // profile is the profile id in full.
-func (a *api) profile(id int64) (any, error) {
+func (a *api) profile(id int64) (apijson.ProfileDetail, error) {
 	st := a.d.Store()
 	p, err := st.Profile(id)
 	if err != nil {
-		return nil, storeError("profile", "", err)
+		return apijson.ProfileDetail{}, storeError("profile", "", err)
 	}
 	chain, err := st.ProfileLineage(id)
 	if err != nil {
-		return nil, storeError("profile", "", err)
+		return apijson.ProfileDetail{}, storeError("profile", "", err)
 	}
 	_, slots, err := st.ProfileInUse(id)
 	if err != nil {
-		return nil, storeError("profile", "", err)
+		return apijson.ProfileDetail{}, storeError("profile", "", err)
 	}
 	out := apijson.ProfileDetail{
 		Profile: toProfileJSON(p), Lineage: make([]apijson.Lineage, 0, len(chain)),
@@ -60,6 +62,46 @@ func (a *api) profile(id int64) (any, error) {
 		out.Lineage = append(out.Lineage, apijson.Lineage{ID: c.ID, Name: c.Name, Label: c.Label, CreatedAt: c.CreatedAt})
 	}
 	return out, nil
+}
+
+// importProfile stores a profile from its fields (#180): the library
+// only, nothing goes to the machine. Fields the library holds find that
+// profile, unchanged (decision 0010); created says which.
+func (a *api) importProfile(w http.ResponseWriter, r *http.Request) (any, error) {
+	var body struct {
+		Fields json.RawMessage `json:"fields"`
+		Label  string          `json:"label"`
+		Name   *string         `json:"name"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		return nil, err
+	}
+	if len(body.Fields) == 0 || string(body.Fields) == "null" {
+		return nil, fieldError("fields", "required: the profile's fields, as profile show gives them")
+	}
+	p, err := backup.ParseProfile(body.Fields)
+	if err != nil {
+		return nil, fieldError("fields", err.Error())
+	}
+	label, err := backup.CheckLabel(body.Label)
+	if err != nil {
+		return nil, fieldError("label", err.Error())
+	}
+	name := ""
+	if body.Name != nil && strings.TrimSpace(*body.Name) != "" { // blank: the label names it
+		if name, err = nameField(*body.Name); err != nil {
+			return nil, err
+		}
+	}
+	id, created, err := a.d.Store().ImportProfile(p.Fields(), label, name, a.d.tn.now())
+	if err != nil {
+		return nil, storeError("profile", "", err)
+	}
+	out, err := a.profile(id)
+	if err != nil {
+		return nil, err
+	}
+	return apijson.ProfileImport{ProfileDetail: out, Created: created}, nil
 }
 
 func (a *api) getProfile(_ http.ResponseWriter, r *http.Request) (any, error) {

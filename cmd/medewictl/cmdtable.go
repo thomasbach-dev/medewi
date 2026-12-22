@@ -202,7 +202,8 @@ var groups = []groupSpec{
 		Output: append(append([]string{}, jsonGeneral...), "profile list is the array of profiles."),
 		Hint:   "the pressure profiles you use",
 		Workflow: []string{
-			"The library holds what the machine held; nothing is written to the machine.",
+			"The library holds what the machine held, and what you import; nothing is",
+			"written to the machine.",
 			"A profile is never changed or deleted: only its name, its \"made from\"",
 			"and its archive mark are.",
 		},
@@ -214,6 +215,10 @@ var groups = []groupSpec{
 			{
 				Name: "show", Usage: "profile show ID", Summary: "the points, the lineage, the slots that hold it", Touches: touchNothing,
 				Examples: []string{"medewictl profile show 4"},
+			},
+			{
+				Name: "import", Usage: "profile import FILE|- [--label TEXT] [--name TEXT]", Summary: "add a profile to the library from a file of its fields (or profile show --format json); a known one is found again", Touches: touchStore,
+				Examples: []string{"medewictl profile show 4 --format json > lever.json", "medewictl profile import lever.json --name 'Lever, from the old machine'"},
 			},
 			{
 				Name: "set", Usage: "profile set ID [--name TEXT] [--made-from ID|none]", Summary: "change the name or the \"made from\" of a profile", Touches: touchStore,

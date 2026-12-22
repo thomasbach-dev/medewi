@@ -232,3 +232,31 @@ func TestProfileInUse(t *testing.T) {
 		t.Fatalf("finished batch: recipe = %d, %v", r, err)
 	}
 }
+
+// TestImportProfile: an import stores new fields with origin "import"
+// and the name given (else the label); fields already stored find that
+// profile, unchanged.
+func TestImportProfile(t *testing.T) {
+	s, _ := openTemp(t)
+	read, _ := ensure(t, s, profileFields, "TEST A", profileAt)
+	other := `{"pi":[],"shot":[{"time_s":1,"bar":9}],"end":"stop"}`
+	id, created, err := s.ImportProfile(other, "LEVER", "Lever 9 bar", profileAt.Add(time.Hour))
+	if err != nil || !created || id == read {
+		t.Fatalf("new: id %d, created %v, %v", id, created, err)
+	}
+	p, err := s.Profile(id)
+	if err != nil || p.Label != "LEVER" || p.Name != "Lever 9 bar" || p.Origin != "import" || !p.CreatedAt.Equal(profileAt.Add(time.Hour)) {
+		t.Errorf("new: %+v, %v", p, err)
+	}
+	id2, created, err := s.ImportProfile(profileFields, "OTHER", "Other", profileAt.Add(2*time.Hour))
+	if err != nil || created || id2 != read {
+		t.Fatalf("known: id %d, created %v, %v; want %d", id2, created, err, read)
+	}
+	if p, _ := s.Profile(read); p.Name != "TEST A" || p.Label != "TEST A" || p.Origin != "machine read" {
+		t.Errorf("known profile changed: %+v", p)
+	}
+	id3, _, err := s.ImportProfile(`{"pi":[],"shot":[{"time_s":2,"bar":9}],"end":"stop"}`, "", "", profileAt)
+	if p, _ := s.Profile(id3); err != nil || p.Name != "unnamed" {
+		t.Errorf("no name, no label: %+v, %v", p, err)
+	}
+}

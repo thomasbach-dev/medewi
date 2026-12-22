@@ -24,7 +24,8 @@ and the NixOS module `nix/module.nix`; the store holds the inventory
 (roasters, coffees, batches, drinks) and recipes in versions, with
 `medewictl` commands for them (decision 0010); profiles and machine
 reads (`medewictl machine`, `profile`: the library holds what the machine
-held, nothing is written to it) and a profile on each recipe version;
+held and what `profile import` added from a file, nothing is written to
+the machine) and a profile on each recipe version;
 shots are linked to recipes (the default or the next one;
 `medewictl brew list`; a shot's curve: `medewictl brew points`); `medewictl export` writes recipes, versions, shots
 and profiles as one JSON document; the panel (`daemon/panel*.go`,
