@@ -248,7 +248,7 @@ func backupMain(cfg *config, args []string, e env) int {
 	c := newAction(cfg, e, "settings", "backup", "settings backup [--out DIR|-] [--note TEXT] [--only mcu|mcm]")
 	outDir := c.fs.String("out", "", "output directory, or - for stdout (env "+envBackupDir+")")
 	note := c.fs.String("note", "", "text appended to the file names (unsafe characters become _)")
-	only := c.fs.String("only", "", "fetch this dump alone: mcu or mcm; with --out -, without the ==> line")
+	only := c.fs.String("only", "", "fetch this dump alone: mcu or mcm; with --out -, the bare dump (no ==> line, so no --note)")
 	if code, done := c.parse(args, 0); done {
 		return code
 	}
@@ -269,10 +269,13 @@ func backupMain(cfg *config, args []string, e env) int {
 	if *note != "" && strings.Trim(safeName(*note, '_'), "._") == "" {
 		return usageErr(e, "--note: nothing usable left")
 	}
+	if *note != "" && *outDir == "-" && len(kinds) == 1 {
+		return usageErr(e, "--note: names files; --only with --out - writes none")
+	}
 	if code, ok := c.connect(); !ok {
 		return code
 	}
-	now := time.Now() // one timestamp: both files of a run share it
+	now := time.Now() // one timestamp: the files of a run share it
 	for _, k := range kinds {
 		resp, body, err := get(c.client, c.base+k.endpoint)
 		if err != nil {

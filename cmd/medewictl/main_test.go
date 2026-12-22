@@ -335,6 +335,27 @@ func TestBackupOnlyUsage(t *testing.T) {
 	}
 }
 
+// TestBackupOnlyUsageMore: --only still needs --out, and a --note that
+// would name nothing (one dump on stdout prints no name) is refused.
+func TestBackupOnlyUsageMore(t *testing.T) {
+	srv, hits := countingBackupServer(t)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--only", "mcm"}, "needs --out DIR"},
+		{[]string{"--only", "mcm", "--out", "-", "--note", "x"}, "--note: names files; --only with --out - writes none"},
+	} {
+		code, _, stderr := exec(t, srv, append([]string{"settings", "backup"}, c.args...)...)
+		if code != 2 || !strings.Contains(stderr, c.want) {
+			t.Errorf("%q: exit %d, stderr %q", c.args, code, stderr)
+		}
+	}
+	if len(hits) != 0 {
+		t.Errorf("requests %v, want none", hits)
+	}
+}
+
 func TestPowerFailureExit1(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {

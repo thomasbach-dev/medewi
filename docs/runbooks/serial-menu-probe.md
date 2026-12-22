@@ -352,7 +352,8 @@ Prepare terminal 3 once:
 
 ```sh
 W=$(ls -d private/serial-probe/*/ | tail -1); W=${W%/}; echo "$W"
-mcm() { (umask 077; medewictl settings backup --only mcm --out - >"$W/$1.mcm.hex") &&
+mcm() { (umask 077; medewictl settings backup --only mcm --out - >"$W/$1.mcm.hex") ||
+  { rm -f "$W/$1.mcm.hex"; return 1; }
   levabak --firmware 3.2 show --eeprom "$W/$1.mcm.hex" 2>/dev/null |
   grep 'PID 1 setpoint' | grep -v Profile; }
 ```
