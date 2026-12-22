@@ -30,58 +30,37 @@ its flags and its examples.`
 
 // helpShared is what every subcommand shares.
 const helpShared = `BACKUP, for all subcommands, is a *.mcu.txt or *.mcm.hex file, or a
-directory. The kind of a file comes from its content (an MCm line starts
-with ":"), not only its name. A directory's files are paired into one backup
-per pair: files with the same name stem TIMESTAMP_FIRMWARE[_NOTE] first;
-for older backups without a shared stem, an MCu file and the MCm file
-closest after it in time (by the file-name timestamp, same firmware, within
-5 minutes). An unpaired file is a backup of one kind (a warning on
-stderr). Files named as arguments are paired the same way, among
-themselves and within one directory: "x.mcu.txt x.mcm.hex" is one backup,
-not two. A file named alone also takes its other half from next to it:
-for x.mcm.hex the file x.mcu.txt in the same directory, and the other way
-round, when it is there and pairs. So "diff a.mcu.txt b.mcu.txt"
-compares the EEPROM too when a.mcm.hex and b.mcm.hex are there, and
-says so in one line on stderr; use diff --section setting for the
-settings alone.
-A directory is also read through its subdirectories, always. The
-backups from one directory argument come ordered by the time in their file
-names (stable; undated ones last), so "diff DIR" takes the older as A.
-File names are
-TIMESTAMP_FIRMWARE[_NOTE].mcu.txt or .mcm.hex, TIMESTAMP like
-2026-11-10T094200Z (UTC); the optional _NOTE is its own output column.
-Every row carries src, the MCu file's path (else the MCm file's), so show
-over many backups is the long-term view of a setting. In text format (and
-in every stderr warning) src is shortened: relative to the current
-directory, or just the file name when that path would start with "..".
-jsonl and csv keep the full path.
+directory (read through its subdirectories). A file's kind comes from its
+content (an MCm line starts with ":"), not only its name. Files pair into
+one backup: the same name stem TIMESTAMP_FIRMWARE[_NOTE] (TIMESTAMP like
+2026-11-10T094200Z, UTC), or for older backups an MCu file and the MCm
+file up to 5 minutes after it (same firmware). A file named alone takes
+its other half from next to it; an unpaired file is a backup of one kind
+(a warning on stderr). A directory's backups come in the order of the
+times in their file names (undated ones last), so "diff DIR" takes the
+older as A. Every row carries src (the MCu file's path, else the MCm
+file's; text shortens it, jsonl and csv keep it) and _NOTE as note.
 
 --format (after the subcommand) is text (default: aligned columns with a
-header), jsonl (one object per row; numbers are JSON numbers, an empty
-cell is null) or csv (header and rows); show also takes apply (see
-show). The jsonl keys equal the csv headers. Text prints an empty cell
-as "·" (a middle dot; a real value can be "-") and, with no rows,
-no header at all: use jsonl or csv for exact values. Offsets print as
-0x0173. All output is UTF-8 (the dumps are Latin-1; the degree sign
-arrives as °).
+header), jsonl or csv (the same keys; in jsonl numbers are JSON numbers
+and an empty cell is null); show also takes apply. Text prints an empty
+cell as "·" (a real value can be "-") and, with no rows, no header at
+all: use jsonl or csv for exact values. Offsets print as 0x0173. Output
+is UTF-8 (the dumps are Latin-1).
 
-Firmware comes from the file name. --firmware V, given BEFORE the
+Firmware comes from the file name; --firmware V, given BEFORE the
 subcommand, overrides it for every backup. The EEPROM layout is known per
-firmware (see layout). For a firmware without one, a subcommand that needs
-the layout warns once on stderr and says what it could not do: check
-does not check the settings against the EEPROM, show --eeprom shows no
-entries, and diff shows changed EEPROM bytes raw. Subcommands that do
-not need it stay silent.
+firmware (see layout); for a firmware without one, a subcommand that
+needs it warns once on stderr and says what it could not do.
 
-Sensitive data: output is local, like the dumps it reads, and is NOT
-redacted. A dump may hold the license key. Keep dumps and output out of the
-repo and out of pasted text.
+Sensitive data: output is NOT redacted; a dump may hold the license key.
+Keep dumps and output out of the repo and out of pasted text.
 
 Warnings and errors go to stderr as "levabak: ..." lines; check's
-problems are rows on stdout.
-Exit codes: 0 ok, 1 read error (and check finding a problem, write
+problems are rows on stdout. Exit codes: 0 ok (diff also when the
+backups differ), 1 read error (also check finding a problem, write
 refusing an edit or a file), 2 usage error (also diff with nothing to
-compare). diff exits 0 whether or not the backups differ.`
+compare).`
 
 // helpNewest is on the pages of the subcommands that take --newest.
 const helpNewest = `check, show and write take --newest: of all the backups the BACKUPs
@@ -92,7 +71,7 @@ a copy or a touch cannot change it; of equal times the later one. Files
 without a time in their name and backups of one kind are never picked,
 which leaves an edited image out. stderr names the pick: levabak: newest
 backup: PATH. A directory with no complete backup is an error (exit 1).
-Without --newest a directory means every backup in it, as above.`
+Without --newest a directory means every backup in it.`
 
 // helpPath is on the pages of the subcommands that take --path.
 const helpPath = `show and diff take --path PREFIX: keep only rows whose path (diff: setting
@@ -110,6 +89,7 @@ type subHelp struct {
 	touches  string // the Touches: line; empty: reads files only
 	newest   bool   // takes --newest: its page has helpNewest
 	path     bool   // takes --path: its page has helpPath
+	more     string // a paragraph after the text: rules from the shared part that are this subcommand's
 }
 
 // touchesLine is h's Touches: line (docs/cli-conventions.md).
@@ -130,6 +110,7 @@ subcommand), the sensitive-data note and exit codes: levabak --help`
 var subHelps = []subHelp{
 	{
 		name:   "check",
+		more:   "Without a known EEPROM layout for the firmware, check does not check the\nsettings against the EEPROM.",
 		newest: true,
 		text: `usage: levabak [--firmware V] check [--format F] [--newest] BACKUP ...
 
@@ -181,6 +162,7 @@ one.)`,
 	},
 	{
 		name:   "show",
+		more:   "Over many backups, show is the long-term view of a setting. Without a\nknown EEPROM layout for the firmware, show --eeprom shows no entries.",
 		newest: true,
 		path:   true,
 		text: `usage: levabak [--firmware V] show [--format F] [--newest] [--path PREFIX]
@@ -272,6 +254,7 @@ dump or a firmware without a layout is an error (exit 1), as for write.`,
 	},
 	{
 		name: "diff",
+		more: "A file named alone takes its other half from next to it, so \"diff\na.mcu.txt b.mcu.txt\" compares the EEPROM too when a.mcm.hex and b.mcm.hex\nare there, and says so in one line on stderr; use diff --section setting\nfor the settings alone. Without a known EEPROM layout for the firmware,\ndiff shows changed EEPROM bytes raw.",
 		path: true,
 		text: `usage: levabak [--firmware V] diff [--format F] [--path PREFIX]
              [--section S] [--limit N] A B
@@ -439,9 +422,9 @@ diff read it.`,
 // bareExamples are levabak --help's examples; each subcommand's own are
 // on its page.
 var bareExamples = []string{
-	"  levabak check private/backups/                    # is every backup whole?",
-	"  levabak show --newest --path 'PID 1/' private/backups/  # one menu of the newest backup",
-	"  levabak diff \"$D\"/*_pre-x.* \"$D\"/*_post-x.*      # what changed between two backups",
+	"  levabak check private/backups/           # is every backup whole?",
+	"  levabak show --newest --path 'PID 1/' DIR  # one menu, newest backup",
+	"  levabak diff \"$D\"/*_pre-x.* \"$D\"/*_post-x.*  # what changed",
 }
 
 // usage prints levabak --help: the synopsis and the subcommands, what
@@ -459,6 +442,9 @@ func subUsage(w io.Writer, name string, fs *pflag.FlagSet) {
 			continue
 		}
 		text := h.text
+		if h.more != "" {
+			text += "\n\n" + h.more
+		}
 		if h.newest {
 			text += "\n\n" + helpNewest
 		}

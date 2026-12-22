@@ -16,8 +16,8 @@ const helpHead = `usage: levalog [--xml F] SUBCOMMAND [OPTIONS] [FILE|DIR ...]
   programs list program runs (warm-up, backflush, descale, ...), numbered
   shots    sum up each shot by phase: pre-infusion, main phase, skips, READY
   events   print events, with selection, projection and formats
-  summary  what each source holds: sessions, firmware, XML, events, modes, READY, runs, masked fields, gaps
-  extract  cut a window of the raw logs out as a capture (log.jsonl + manifest.json)
+  summary  what each source holds: sessions, firmware, XML, modes, READY, gaps
+  extract  cut a window of the raw logs out as a capture directory
 
 levalog SUBCOMMAND --help prints what that subcommand does, its columns, its
 flags and its examples.`
@@ -367,9 +367,9 @@ them back from stdin: extract ... --out - | levalog events --event frame -`,
 // bareExamples are levalog --help's examples; each subcommand's own are
 // on its page.
 var bareExamples = []string{
-	"  levalog summary captures/                      # what each capture holds",
-	"  levalog runs -s today                          # today's shots, flushes and draws",
-	"  levalog events --run 2 --every 0.5s --fields run_t,pressure  # the curve of shot 2",
+	"  levalog summary captures/         # what each capture holds",
+	"  levalog runs -s today             # today's shots, flushes and draws",
+	"  levalog events --run 2 --every 0.5s --fields run_t,pressure  # shot 2",
 }
 
 // usage prints levalog --help: the synopsis and the subcommands, what

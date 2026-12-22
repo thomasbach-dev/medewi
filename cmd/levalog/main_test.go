@@ -1617,7 +1617,7 @@ func TestRunsEmptyReason(t *testing.T) {
 
 func TestUsageExamples(t *testing.T) {
 	noEnv(t)
-	var exs []string
+	exs := append([]string{}, bareExamples...)
 	for _, h := range subHelps {
 		exs = append(exs, h.examples...)
 	}
@@ -1650,8 +1650,8 @@ func TestUsageExamples(t *testing.T) {
 			}
 		}
 	}
-	if lines < 6 || lines > 20 { // shots has four, one per dial-in question
-		t.Errorf("%d example command lines, want 6 to 20", lines)
+	if lines < 6 { // each page has its own limit; shots has four, one per dial-in question
+		t.Errorf("%d example command lines, want 6 or more", lines)
 	}
 }
 

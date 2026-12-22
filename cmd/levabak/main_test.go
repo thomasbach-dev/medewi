@@ -118,8 +118,8 @@ func TestHelpBare(t *testing.T) {
 			t.Errorf("--help holds %q", w)
 		}
 	}
-	if n := strings.Count(errs, "\n"); n > 80 {
-		t.Errorf("--help has %d lines, want at most 80", n)
+	if n := strings.Count(errs, "\n"); n > 60 {
+		t.Errorf("--help has %d lines, want at most 60", n)
 	}
 	for sub, w := range map[string]string{"check": "--newest", "show": "--path PREFIX", "diff": "--path PREFIX", "write": "--newest"} {
 		_, _, page := run0(t, sub, "--help")
