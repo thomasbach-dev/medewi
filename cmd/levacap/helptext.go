@@ -22,6 +22,9 @@ func runHelpText(args []string, stdout, stderr io.Writer) int {
 	if code, done := cli.Parse("levacap", fs, args, stderr); done {
 		return code
 	}
+	if *addr == "" {
+		*addr = os.Getenv(envAddr) // after parsing: help shows no address
+	}
 	if fs.NArg() > 0 {
 		_, _ = fmt.Fprintf(stderr, "levacap: help-text takes no arguments, got %q\n", fs.Args())
 		return 2

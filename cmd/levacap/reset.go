@@ -24,6 +24,9 @@ func runSessionReset(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if *addr == "" {
+		*addr = os.Getenv(envAddr) // after parsing: help shows no address
+	}
+	if *addr == "" {
 		_, _ = fmt.Fprintf(stderr, "levacap: no target: set $%s or pass --addr\n", envAddr)
 		return 2
 	}

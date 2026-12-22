@@ -144,8 +144,25 @@ command table in `cmd/medewictl`, so they cannot drift apart.
   examples and parses each `--since` and `--until` value with
   `systime`, so a help page cannot show a time the command refuses.
 
-`levabak`, `levalog`, `levarestore` and `levacap` follow this standard
-later; issue #122 stays open for them.
+The other commands follow the same rules, each in its own shape:
+
+- Every page has a `Touches:` line. `levalog` and `levabak` touch
+  nothing on the machine: they read files (`levalog extract` writes a
+  capture, `levabak write` an MCm file). `levacap` names it per
+  subcommand: `reads the machine`, and whether it toggles the report
+  stream or the LCD mirror (global machine state). `levarestore` puts
+  `Touches: restore: ...` right after its usage lines.
+- `levacap SUBCOMMAND --help` has the usage line, a summary, notes, the
+  flags, `Touches:`, examples, and the rule of one client with the
+  exit codes and environment variables. Its bare page lists each
+  subcommand's summary and what it touches.
+- `levalog --help` and `levabak --help` print the whole text: the
+  shared rules and every subcommand's part with every example, so one
+  read gives an agent everything. `SUBCOMMAND --help` prints that part,
+  its flags, its `Touches:` line and, last, one line naming the shared
+  rules in the bare page.
+- A page never shows the value of an environment variable (it may be a
+  private host name), only its name.
 
 ## Environment variables
 

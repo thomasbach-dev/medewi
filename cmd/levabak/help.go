@@ -105,7 +105,19 @@ type subHelp struct {
 	name     string
 	text     string
 	examples []string
+	touches  string // the Touches: line; empty: reads files only
 }
+
+// touchesLine is h's Touches: line (docs/cli-conventions.md).
+func (h subHelp) touchesLine() string {
+	if h.touches == "" {
+		return "Touches: nothing: reads files only"
+	}
+	return "Touches: " + h.touches
+}
+
+// helpTouches is what levabak touches (docs/cli-conventions.md).
+const helpTouches = "Touches: nothing on the machine: levabak reads backup files; write makes\na new MCm file."
 
 // pointer is the line ending each SUBCOMMAND --help: the shared rules.
 const pointer = `BACKUP forms and pairing, --format, --firmware (before the
@@ -337,7 +349,8 @@ first; the block moves, so their offset counts from its start
 		},
 	},
 	{
-		name: "write",
+		name:    "write",
+		touches: "writes the new MCm file in --out, none with --check (nothing on the machine)",
 		text: `usage: levabak [--firmware V] write (--out FILE | --check)
              [--newest] [--set PATH=VALUE ...] [--allow-out-of-range]
              [--standard-eof] [--force] [--format F] BACKUP
@@ -417,7 +430,7 @@ diff read it.`,
 // usage prints the whole help.
 func usage(w io.Writer) {
 	var b strings.Builder
-	b.WriteString(helpHead + "\n\n" + helpShared + "\n")
+	b.WriteString(helpHead + "\n\n" + helpTouches + "\n\n" + helpShared + "\n")
 	var ex []string
 	for _, h := range subHelps {
 		b.WriteString("\n" + h.text + "\n")
@@ -436,7 +449,7 @@ func subUsage(w io.Writer, name string, fs *pflag.FlagSet) {
 		}
 		_, _ = fmt.Fprintf(w, "%s\n\nExamples:\n%s\n\n%s flags:\n", h.text, strings.Join(h.examples, "\n"), name)
 		fs.PrintDefaults()
-		_, _ = fmt.Fprintf(w, "\n%s\n", pointer)
+		_, _ = fmt.Fprintf(w, "\n%s\n\n%s\n", h.touchesLine(), pointer)
 		return
 	}
 }

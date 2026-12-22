@@ -93,25 +93,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 2
 }
 
-func usage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, `usage: levacap <subcommand> [flags]
-
-  conform [--addr host:port] [--max readonly|stream] [--yes]
-  capture --out DIR [--notes TEXT] [--display-every SPAN [--display-for SPAN]] [--addr host:port]
-                                     record the report stream into DIR until Enter
-  capture --commands --out DIR [--addr host:port]
-                                     each whitelist command once (license key inside: private)
-  session-reset [--addr host:port]   stop a stream another client left on
-  help-text [--addr host:port]       send MCh alone and print the help text
-                                     (vendor text: stdout only, never commit it)
-
-Target defaults to $MEDEWI_MACHINE_ADDR; decode spec from $MEDEWI_XML_PATH.`)
-}
-
 func newFlagSet(name string, stderr io.Writer) (*pflag.FlagSet, *string) {
-	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
-	fs.SetOutput(stderr)
-	addr := fs.String("addr", os.Getenv(envAddr), "target host:port (default $"+envAddr+")")
+	fs := cli.NewFlagSet(name, stderr, func(fs *pflag.FlagSet) { subUsage(stderr, name, fs) })
+	addr := fs.String("addr", "", "the machine's port-23 address HOST:PORT (default $"+envAddr+")")
 	return fs, addr
 }
 
@@ -121,6 +105,9 @@ func runConform(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	yes := fs.Bool("yes", false, "skip the interactive confirmation")
 	if code, done := cli.Parse("levacap", fs, args, stderr); done {
 		return code
+	}
+	if *addr == "" {
+		*addr = os.Getenv(envAddr) // after parsing: help shows no address
 	}
 	var maxClass conformance.Class
 	switch *maxFlag {
@@ -220,6 +207,9 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.Var(systime.NewSpan(&sample.dur), "display-for", "with --display-every: stay on the LCD mirror this long per sample")
 	if code, done := cli.Parse("levacap", fs, args, stderr); done {
 		return code
+	}
+	if *addr == "" {
+		*addr = os.Getenv(envAddr) // after parsing: help shows no address
 	}
 	if outDir == "" {
 		_, _ = fmt.Fprintln(stderr, "levacap: --out is required: the capture directory, e.g. captures/shot-2026-11-12")

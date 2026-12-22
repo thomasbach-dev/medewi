@@ -375,3 +375,22 @@ func TestErrors(t *testing.T) {
 		t.Errorf("no backup: %d", code)
 	}
 }
+
+// TestHelpTouches: levabak --help and each SUBCOMMAND --help say what
+// they touch: nothing on the machine; write writes one file (#122).
+func TestHelpTouches(t *testing.T) {
+	_, _, errs := run0(t, "--help")
+	if !strings.Contains(errs, "\nTouches: nothing on the machine:") {
+		t.Errorf("--help lacks its Touches: line")
+	}
+	for _, sub := range []string{"check", "show", "diff", "layout", "write"} {
+		_, _, errs := run0(t, sub, "--help")
+		want := "\nTouches: nothing: reads files only\n"
+		if sub == "write" {
+			want = "\nTouches: writes the new MCm file in --out, none with --check (nothing on the machine)\n"
+		}
+		if !strings.Contains(errs, want) {
+			t.Errorf("%s --help lacks %q", sub, want)
+		}
+	}
+}
