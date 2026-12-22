@@ -83,3 +83,23 @@ func (c *Catalog) Lookup(name string) (spec *leva.RecordSpec, problem string) {
 	c.cache[name] = r
 	return r.spec, r.problem
 }
+
+// Specs returns every spec the catalog can give: its file, or each
+// NAME.xml of its directory that parses. A session's spec is always one
+// of them, so a key in none of them is in no session's report.
+func (c *Catalog) Specs() []*leva.RecordSpec {
+	if c == nil {
+		return nil
+	}
+	if !c.isDir {
+		return []*leva.RecordSpec{c.file}
+	}
+	xmls, _ := filepath.Glob(filepath.Join(c.path, "*.xml"))
+	var out []*leva.RecordSpec
+	for _, x := range xmls {
+		if spec, _ := c.Lookup(strings.TrimSuffix(filepath.Base(x), ".xml")); spec != nil {
+			out = append(out, spec)
+		}
+	}
+	return out
+}

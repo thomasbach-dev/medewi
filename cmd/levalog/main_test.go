@@ -667,6 +667,65 @@ func TestEventsCSV(t *testing.T) {
 	}
 }
 
+// TestEventsFieldsBeforeFiles: a key in none of the XMLs --xml can give
+// is a usage error, reported before the input is read (#170). A key the
+// XMLs know still waits for the input: the missing file comes first.
+func TestEventsFieldsBeforeFiles(t *testing.T) {
+	noEnv(t)
+	missing := filepath.Join(t.TempDir(), "missing.jsonl")
+	xmlDir := t.TempDir()
+	b, err := os.ReadFile(synth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(xmlDir, "synthetic.xml"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, xml := range []string{synth, xmlDir} {
+		code, _, errs := runCmd(t, "--xml", xml, "events", "--fields", "bogus,temperature_pid1", missing)
+		if code != 2 || !strings.Contains(errs, "--fields: unknown keys bogus") {
+			t.Errorf("--xml %s: exit %d, stderr %q", xml, code, errs)
+		}
+		code, _, errs = runCmd(t, "--xml", xml, "events", "--fields", "temperature_pid1", missing)
+		if code != 1 || !strings.Contains(errs, "missing.jsonl") {
+			t.Errorf("--xml %s, a known key: exit %d, stderr %q", xml, code, errs)
+		}
+	}
+}
+
+// TestStatsKeysBeforeFiles: runs --stats and events --every --fields take
+// report fields only. A key in no XML, or one of medewi's columns other
+// than pump, is a usage error before the input is read, worded as the
+// check after the scan words it.
+func TestStatsKeysBeforeFiles(t *testing.T) {
+	noEnv(t)
+	missing := filepath.Join(t.TempDir(), "missing.jsonl")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"runs", "--stats", "bogus,temperature_pid1"}, "--stats: unknown report fields bogus"},
+		{[]string{"runs", "--stats", "wall"}, "--stats: unknown report fields wall"},
+		{[]string{"events", "--every", "1s", "--fields", "t"}, "--fields: unknown report fields t"},
+		{[]string{"events", "--every", "1s", "--fields", "bogus"}, "--fields: unknown report fields bogus"},
+	} {
+		code, _, errs := runCmd(t, append(append([]string{"--xml", synth}, c.args...), missing)...)
+		if code != 2 || !strings.Contains(errs, c.want) {
+			t.Errorf("%q: exit %d, stderr %q", c.args, code, errs)
+		}
+	}
+	// Report fields and pump pass and wait for the input.
+	for _, args := range [][]string{
+		{"runs", "--stats", "pump,temperature_pid1"},
+		{"events", "--every", "1s", "--fields", "pump,temperature_pid1"},
+	} {
+		code, _, errs := runCmd(t, append(append([]string{"--xml", synth}, args...), missing)...)
+		if code != 1 || !strings.Contains(errs, "missing.jsonl") {
+			t.Errorf("%q: exit %d, stderr %q", args, code, errs)
+		}
+	}
+}
+
 func TestEventsUsageWithoutXML(t *testing.T) {
 	noEnv(t)
 	dir := rawDir(t)

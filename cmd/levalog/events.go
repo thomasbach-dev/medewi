@@ -159,6 +159,9 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 			}
 		}
 	}
+	if code := checkKeysEarly("--fields", keys, xmlPath, every, stderr); code != 0 {
+		return code
+	}
 	sel.Match = o.match
 	sel.Margin = o.margin
 	sel.SkipStandby, sel.Changes = o.skipStandby || every, o.changes
@@ -385,6 +388,44 @@ func unknownKeys(keys []string, specs map[*leva.RecordSpec]bool, cat *logview.Ca
 		}
 	}
 	return bad
+}
+
+// checkKeysEarly reports the keys of flag that cannot be valid, before
+// the input is read: a usage error comes before a file error
+// (docs/cli-conventions.md). A key in none of the specs the XML at
+// xmlPath can give is refused; with stats (runs --stats, events --every
+// --fields: report fields only), so is a medewi column other than pump,
+// which needs no XML. The wording is the later check's (checkStats,
+// unknownKeys). A key some XML knows is checked against the input's specs
+// after the scan; an XML that does not load is left to loadCatalog.
+func checkKeysEarly(flag string, keys []string, xmlPath string, stats bool, stderr io.Writer) int {
+	what := "unknown keys"
+	if stats {
+		what = "unknown report fields"
+	}
+	var bad []string
+	if stats {
+		for _, k := range keys {
+			if k != "pump" && isMedewiKey(k) {
+				bad = append(bad, k)
+			}
+		}
+	}
+	if len(keys) > 0 && xmlPath != "" {
+		if cat, err := logview.LoadCatalog(xmlPath); err == nil {
+			specs := map[*leva.RecordSpec]bool{}
+			for _, s := range cat.Specs() {
+				specs[s] = true
+			}
+			if len(specs) > 0 { // no XML loads: loadCatalog and the scan say so
+				bad = append(bad, unknownKeys(keys, specs, nil)...)
+			}
+		}
+	}
+	if len(bad) > 0 {
+		return fail(stderr, 2, "%s: %s %s (see levalog fields)", flag, what, strings.Join(bad, ", "))
+	}
+	return 0
 }
 
 // checkEvery validates --every, --agg and the flags --every excludes; it
