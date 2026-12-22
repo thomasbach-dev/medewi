@@ -41,7 +41,7 @@ set, reports are decoded and checked too.`,
 		name: "capture",
 		usage: "capture --out DIR [--notes TEXT] [--force] [--addr HOST:PORT]\n" +
 			"         [--display-every SPAN [--display-for SPAN] | --commands]",
-		summary: "Record the report stream into DIR (or each read command once)",
+		summary: "Record the report stream (or the whitelist commands) into DIR",
 		notes: `capture turns the report stream on and writes it into DIR as
 log.jsonl and manifest.json (a fixture levalog and levasim read), until
 an empty line on stdin; "m" + Enter marks a moment. --display-every
@@ -55,7 +55,7 @@ log.jsonl or manifest.json in DIR is not overwritten without --force.`,
 		examples: []string{
 			"  levacap capture --out captures/shot-2026-11-12 --notes 'one shot, 18 g'  # Enter to stop",
 			"  levacap capture --out captures/menu --display-every 10s  # with an LCD frame every 10 s",
-			"  levacap capture --commands --out private/commands-3.2  # each read-only command once",
+			"  levacap capture --commands --out private/commands-3.2  # each whitelist command once",
 		},
 	},
 	{
