@@ -88,10 +88,11 @@ Flags:
 `
 
 const helpTail = `
-Examples:
-  levarestore "$D"/2026-11-10T094200Z_3.2.mcm.hex        # asks on the terminal, then restores
-  levarestore --machine HOST:23 --yes "$D"/2026-11-10T094200Z_3.2.mcm.hex  # the yes given before (an agent asks first)
-  levarestore --wire-log private/restore.wire "$D"       # the directory's one backup, the session kept
+Examples (D=private/backups, where medewictl settings backup wrote):
+  levarestore "$D"/2026-11-10T094200Z_3.2.mcm.hex   # asks, then restores
+  levarestore --machine HOST:23 --yes "$D"/2026-11-10T094200Z_3.2.mcm.hex
+                                       # the yes was given before (an agent asks first)
+  levarestore --wire-log private/restore.wire "$D"  # D's one backup, the session kept
 
 Environment: MEDEWI_MACHINE_ADDR is the default of --machine, not taken
 with --yes.

@@ -95,7 +95,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 func newFlagSet(name string, stderr io.Writer) (*pflag.FlagSet, *string) {
 	fs := cli.NewFlagSet(name, stderr, func(fs *pflag.FlagSet) { subUsage(stderr, name, fs) })
-	addr := fs.String("addr", "", "the machine's port-23 address HOST:PORT (default $"+envAddr+")")
+	addr := fs.String("addr", "", "the machine's port-23 address HOST:PORT (env "+envAddr+")")
 	return fs, addr
 }
 
@@ -201,7 +201,7 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&outDir, "out", "", "capture directory, e.g. captures/shot-2026-11-12 (required); log.jsonl and manifest.json go straight into it")
 	commands := fs.Bool("commands", false, "send each whitelist command once (MCh MC? MCu MCm MCb MCf) instead of recording the report stream; the output holds the license key: private storage only")
 	userNotes := fs.String("notes", "", "free text for the manifest: what was recorded")
-	force := fs.Bool("force", false, "overwrite an existing complete capture")
+	force := fs.Bool("force", false, "overwrite an existing log.jsonl or manifest.json in --out")
 	sample := displaySample{dur: 500 * time.Millisecond}
 	fs.Var(systime.NewSpan(&sample.every), "display-every", "also sample the LCD mirror (MC@) this often; 0 = off (default); costs report samples meanwhile")
 	fs.Var(systime.NewSpan(&sample.dur), "display-for", "with --display-every: stay on the LCD mirror this long per sample")

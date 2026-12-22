@@ -624,7 +624,7 @@ func TestHelp(t *testing.T) {
 		"You can run this again (it asks for the yes again).",
 		"Run the same command again now (it asks for the yes again). Do not reclaim, and do not change settings by hand.",
 		"the tool saw a report stream or display frames", "connecting alone changes nothing",
-		"Examples: levarestore ", "Environment: MEDEWI_MACHINE_ADDR",
+		"Examples (D=private/backups", "levarestore \"$D\"", "Environment: MEDEWI_MACHINE_ADDR",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help lacks %q", s)

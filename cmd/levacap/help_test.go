@@ -50,19 +50,49 @@ func TestUsagePage(t *testing.T) {
 	}
 }
 
-// TestHelpHidesEnvAddress: a page names the variable, never its value.
+// TestHelpHidesEnvAddress: a page names the variable, never its value;
+// without --addr every subcommand still dials the address from it (a
+// closed port on loopback: no network).
 func TestHelpHidesEnvAddress(t *testing.T) {
-	t.Setenv(envAddr, "private.example:23")
+	const addr = "127.0.0.1:1"
+	t.Setenv(envAddr, addr)
 	for _, h := range subHelps {
 		var out, errb bytes.Buffer
 		run([]string{h.name, "--help"}, strings.NewReader(""), &out, &errb)
-		if strings.Contains(errb.String(), "private.example") {
+		if strings.Contains(errb.String(), addr) {
 			t.Errorf("%s --help shows the address from the environment", h.name)
 		}
 	}
-	// The address still comes from the environment when --addr is not given.
+	t.Setenv(envXML, "")
+	for _, args := range [][]string{
+		{"conform", "--yes"}, {"capture", "--out", t.TempDir()}, {"session-reset"}, {"help-text"},
+	} {
+		var out, errb bytes.Buffer
+		if code := run(args, strings.NewReader(""), &out, &errb); code != 1 || !strings.Contains(out.String()+errb.String(), addr) {
+			t.Errorf("%q without --addr: exit %d, stdout %q, stderr %q; want 1 naming %s", args, code, out.String(), errb.String(), addr)
+		}
+	}
+}
+
+// TestHelpLineLength: help lines fit 80 columns; example and flag lines
+// may run longer.
+func TestHelpLineLength(t *testing.T) {
 	var out, errb bytes.Buffer
-	if code := run([]string{"help-text"}, strings.NewReader(""), &out, &errb); code != 1 || !strings.Contains(errb.String(), "private.example") {
-		t.Errorf("help-text without --addr: exit %d, %q", code, errb.String())
+	run([]string{"--help"}, strings.NewReader(""), &out, &errb)
+	texts := []string{out.String()}
+	for _, h := range subHelps {
+		var o, e bytes.Buffer
+		run([]string{h.name, "--help"}, strings.NewReader(""), &o, &e)
+		texts = append(texts, e.String())
+	}
+	for _, text := range texts {
+		for _, l := range strings.Split(text, "\n") {
+			if strings.HasPrefix(l, "  levacap ") || strings.HasPrefix(l, "      --") {
+				continue
+			}
+			if n := len([]rune(l)); n > 80 {
+				t.Errorf("help line of %d columns: %q", n, l)
+			}
+		}
 	}
 }

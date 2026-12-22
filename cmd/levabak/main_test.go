@@ -387,7 +387,7 @@ func TestHelpTouches(t *testing.T) {
 		_, _, errs := run0(t, sub, "--help")
 		want := "\nTouches: nothing: reads files only\n"
 		if sub == "write" {
-			want = "\nTouches: writes the new MCm file in --out, none with --check (nothing on the machine)\n"
+			want = "\nTouches: writes the MCm file --out names, none with --check (nothing on\n         the machine)\n"
 		}
 		if !strings.Contains(errs, want) {
 			t.Errorf("%s --help lacks %q", sub, want)

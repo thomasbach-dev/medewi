@@ -118,8 +118,8 @@ PLAN=$(medewictl settings apply --dry-run --set 'Eco/Eco=50' | sed -n '1s/^plan 
 
 ## Help pages
 
-`medewictl` is the model; the other commands follow it later (see the end
-of this section). The help has three levels, and all three come from one
+`medewictl` is the model; the other commands follow it in their own shape
+(see the end of this section). The help has three levels, and all three come from one
 command table in `cmd/medewictl`, so they cannot drift apart.
 
 - **The bare page** (`medewictl --help`) lists the groups only, one line
@@ -159,10 +159,11 @@ The other commands follow the same rules, each in its own shape:
 - `levalog --help` and `levabak --help` print the whole text: the
   shared rules and every subcommand's part with every example, so one
   read gives an agent everything. `SUBCOMMAND --help` prints that part,
-  its flags, its `Touches:` line and, last, one line naming the shared
-  rules in the bare page.
+  its examples, its flags, its `Touches:` line and, last, a pointer
+  naming the shared rules in the bare page.
 - A page never shows the value of an environment variable (it may be a
-  private host name), only its name.
+  private host name), only its name: `(env NAME)` in the flag's text, and
+  an `Environment:` line where a page sums them up.
 
 ## Environment variables
 

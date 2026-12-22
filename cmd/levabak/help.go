@@ -350,7 +350,7 @@ first; the block moves, so their offset counts from its start
 	},
 	{
 		name:    "write",
-		touches: "writes the new MCm file in --out, none with --check (nothing on the machine)",
+		touches: "writes the MCm file --out names, none with --check (nothing on\n         the machine)",
 		text: `usage: levabak [--firmware V] write (--out FILE | --check)
              [--newest] [--set PATH=VALUE ...] [--allow-out-of-range]
              [--standard-eof] [--force] [--format F] BACKUP
