@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// BucketLeadKeys are the keys --fields may name as leading columns of
+// the --every text table.
+var BucketLeadKeys = []string{"t", "wall", "run", "run_t"}
+
 // BucketWriter writes bucket rows in one format; Close flushes.
 type BucketWriter interface {
 	Write(BucketRow) error
@@ -26,7 +30,11 @@ type BucketWriter interface {
 // repeated. csv has a header row; jsonl one object per row. jsonl and csv
 // carry wall in UTC, null or empty without. noHeader (text only) leaves out
 // the comment lines and the header row: the rows alone.
-func NewBucketWriter(w io.Writer, f Format, cols []BucketCol, runCols bool, loc *time.Location, noHeader bool) BucketWriter {
+//
+// lead, when not empty, names the text table's leading columns instead of
+// t wall [run run_t] reports: any of BucketLeadKeys, in its order (run and
+// run_t need runCols). csv and jsonl keep their columns.
+func NewBucketWriter(w io.Writer, f Format, cols []BucketCol, runCols bool, loc *time.Location, noHeader bool, lead []string) BucketWriter {
 	if loc == nil {
 		loc = time.Local
 	}
@@ -35,10 +43,16 @@ func NewBucketWriter(w io.Writer, f Format, cols []BucketCol, runCols bool, loc 
 		header = append(header, "run", "run_t")
 	}
 	header = append(header, "reports")
+	if f == FormatText && len(lead) > 0 {
+		header = slices.Clone(lead)
+	}
 	for _, c := range cols {
 		header = append(header, c.Name())
 	}
 	bw := &bucketWriter{f: f, w: w, header: header, runCols: runCols, loc: loc, noHeader: noHeader}
+	if f == FormatText {
+		bw.lead = lead
+	}
 	switch f {
 	case FormatJSONL:
 	case FormatCSV:
@@ -57,6 +71,7 @@ type bucketWriter struct {
 	cw       *csv.Writer
 	header   []string
 	runCols  bool
+	lead     []string // text: the named leading columns; nil: the fixed ones
 	loc      *time.Location
 	noHeader bool   // text: no comment lines, no header row
 	started  bool   // text: a table is open
@@ -114,14 +129,25 @@ func (b *bucketWriter) Write(r BucketRow) error {
 		if r.HasWall {
 			wall = r.Wall.In(b.loc).Format(wallLayout)
 		}
-		cells := []string{fmt.Sprintf("%.3f", roundMilli(r.Start)), wall}
-		if b.runCols {
-			if r.RunT != nil {
-				runT = fmt.Sprintf("%.3f", roundMilli(*r.RunT))
-			}
-			cells = append(cells, orDash(run), orDash(runT))
+		if r.RunT != nil {
+			runT = fmt.Sprintf("%.3f", roundMilli(*r.RunT))
 		}
-		cells = append(cells, reports)
+		lead := map[string]string{
+			"t": fmt.Sprintf("%.3f", roundMilli(r.Start)), "wall": wall,
+			"run": orDash(run), "run_t": orDash(runT), "reports": reports,
+		}
+		var cells []string
+		if len(b.lead) > 0 {
+			for _, k := range b.lead {
+				cells = append(cells, lead[k])
+			}
+		} else {
+			cells = []string{lead["t"], lead["wall"]}
+			if b.runCols {
+				cells = append(cells, lead["run"], lead["run_t"])
+			}
+			cells = append(cells, reports)
+		}
 		for _, v := range r.Values {
 			cells = append(cells, aggTextCell(v))
 		}

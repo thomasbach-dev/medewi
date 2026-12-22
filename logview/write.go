@@ -41,7 +41,8 @@ type WriterOptions struct {
 	RawValues bool
 	// HideMasked omits masked report fields (text only).
 	HideMasked bool
-	// RunCols adds RUN and RUN_T after EVENT (text only).
+	// RunCols adds RUN and RUN_T after EVENT (text only). When Fields
+	// names a leading column (LeadKeys), only the named ones lead.
 	RunCols bool
 	// NoHeader leaves the "# PATH", "# notes:" and "# xml:" lines out
 	// (text only).
@@ -73,7 +74,7 @@ func NewWriter(w io.Writer, f Format, opt WriterOptions) Writer {
 	case FormatCSV:
 		return &csvWriter{base: b, cw: csv.NewWriter(w)}
 	}
-	return &textWriter{base: b, w: w}
+	return &textWriter{base: b, w: w, lead: leadFields(opt.Fields)}
 }
 
 // specCols are the XML keys of one spec.

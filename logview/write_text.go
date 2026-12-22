@@ -3,6 +3,7 @@ package logview
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,15 +13,61 @@ const wallLayout = "2006-01-02 15:04:05.000"
 
 // linePrefix is the T WALL DIR EVENT part of a text line.
 func linePrefix(e *Entry, loc *time.Location) string {
-	wall := "-"
-	if e.HasWall {
-		wall = e.Wall.In(loc).Format(wallLayout)
+	return strings.Join([]string{
+		leadCol("t", e, nil, loc), leadCol("wall", e, nil, loc),
+		leadCol("dir", e, nil, loc), leadCol("event", e, nil, loc),
+	}, " ")
+}
+
+// LeadKeys are the keys of the columns that lead a text line: by default
+// T WALL DIR EVENT, and RUN RUN_T with RunCols. When Fields names any of
+// them, those named lead instead, in Fields' order.
+var LeadKeys = []string{"t", "wall", "dir", "event", "run", "run_t"}
+
+// leadCol is one leading column of r's line, as the fixed prefix prints
+// it (padded to its width).
+func leadCol(key string, e *Entry, r *Row, loc *time.Location) string {
+	switch key {
+	case "t":
+		return fmt.Sprintf("%10.3f", e.Offset.Seconds())
+	case "wall":
+		if !e.HasWall {
+			return "-"
+		}
+		return e.Wall.In(loc).Format(wallLayout)
+	case "dir":
+		return fmt.Sprintf("%-4s", string(e.Dir))
+	case "event":
+		kind := string(e.Kind)
+		if e.Glued {
+			kind += "+"
+		}
+		return fmt.Sprintf("%-8s", kind)
+	case "run":
+		run := "-"
+		if r != nil && r.Run != nil {
+			run = strconv.Itoa(r.Run.N)
+		}
+		return fmt.Sprintf("%-3s", run)
+	case "run_t":
+		runT := "-"
+		if r != nil && r.RunT != nil {
+			runT = strconv.FormatFloat(roundMilli(*r.RunT), 'f', 3, 64)
+		}
+		return fmt.Sprintf("%6s", runT)
 	}
-	kind := string(e.Kind)
-	if e.Glued {
-		kind += "+"
+	return ""
+}
+
+// leadFields are the keys of fields that are leading columns, in order.
+func leadFields(fields []string) []string {
+	var out []string
+	for _, k := range fields {
+		if slices.Contains(LeadKeys, k) {
+			out = append(out, k)
+		}
 	}
-	return fmt.Sprintf("%10.3f %s %-4s %-8s", e.Offset.Seconds(), wall, string(e.Dir), kind)
+	return out
 }
 
 func entryText(e *Entry) string {
@@ -83,6 +130,7 @@ type textWriter struct {
 	path    string
 	xml     string
 	src     SourceInfo // the source announced last
+	lead    []string   // the leading columns Fields names (leadFields)
 }
 
 func (t *textWriter) Source(s SourceInfo) { t.src = s }
@@ -107,16 +155,15 @@ func (t *textWriter) Write(r Row) error {
 	}
 	t.started = true
 
-	parts := []string{linePrefix(e, t.opt.Loc)}
-	if t.opt.RunCols {
-		run, runT := "-", "-"
-		if r.Run != nil {
-			run = strconv.Itoa(r.Run.N)
-		}
-		if r.RunT != nil {
-			runT = strconv.FormatFloat(roundMilli(*r.RunT), 'f', 3, 64)
-		}
-		parts = append(parts, fmt.Sprintf("%-3s %6s", run, runT))
+	var parts []string
+	for _, k := range t.lead {
+		parts = append(parts, leadCol(k, e, &r, t.opt.Loc))
+	}
+	if len(t.lead) == 0 {
+		parts = append(parts, linePrefix(e, t.opt.Loc))
+	}
+	if t.opt.RunCols && len(t.lead) == 0 {
+		parts = append(parts, leadCol("run", e, &r, t.opt.Loc), leadCol("run_t", e, &r, t.opt.Loc))
 	}
 	for _, k := range t.opt.Fields {
 		switch k {
@@ -141,7 +188,11 @@ func (t *textWriter) Write(r Row) error {
 	} else {
 		parts = append(parts, entryText(e))
 	}
-	b.WriteString(strings.TrimRight(strings.Join(parts, " "), " "))
+	line := strings.TrimRight(strings.Join(parts, " "), " ")
+	if len(t.lead) > 0 { // named columns: no padding before the first
+		line = strings.TrimLeft(line, " ")
+	}
+	b.WriteString(line)
 	b.WriteByte('\n')
 	_, err := io.WriteString(t.w, b.String())
 	return err

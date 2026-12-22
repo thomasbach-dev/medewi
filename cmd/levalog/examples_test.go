@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -306,5 +307,51 @@ func TestRunsStatsSrcRelativeToDir(t *testing.T) {
 	}
 	if got := lastOf("--format", "jsonl"); !strings.Contains(got, `"pressure_srcmax":"`+dir) {
 		t.Errorf("jsonl: %s, want the full path", got)
+	}
+}
+
+// TestEventsLeadColumnsMore: named leading columns on lines outside a
+// run and on notices, the line without its leading padding, and the
+// --every table with only the named leading columns (#130).
+func TestEventsLeadColumnsMore(t *testing.T) {
+	noEnv(t)
+	dir, _ := exampleDir(t)
+	xml := runXML(t)
+	ev := func(args ...string) (int, string, string) {
+		return runCmd(t, append([]string{"--xml", xml, "events", "--dir", dir, "--no-header"}, args...)...)
+	}
+	_, out, _ := ev("--event", "notice", "--fields", "event,run_t")
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != 2 || lines[0] != "notice        - [READY]" ||
+		!regexp.MustCompile(`^notice +\d+\.\d{3} \[NEXT\]$`).MatchString(lines[1]) {
+		t.Errorf("notices: %q", lines)
+	}
+	_, out, _ = ev("--run", "2", "--event", "report", "--fields", "run_t,pressure")
+	if !strings.HasPrefix(out, "0.000 pressure=") {
+		t.Errorf("padding kept: %q", out[:min(40, len(out))])
+	}
+	code, out, errs := ev("--run", "2", "--every", "1s", "--fields", "run_t,pressure")
+	if code != 0 {
+		t.Fatalf("--every: exit %d, %s", code, errs)
+	}
+	for _, l := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+		if !regexp.MustCompile(`^\d+\.\d{3} +\S+$`).MatchString(l) {
+			t.Errorf("--every row %q: want run_t and pressure alone", l)
+		}
+	}
+	_, out, _ = ev("--every", "1s", "--fields", "pressure,t")
+	if !regexp.MustCompile(`^\d+\.\d{3} +\S+\n`).MatchString(out) {
+		t.Errorf("--every t: %q", out[:min(60, len(out))])
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--every", "1s", "--fields", "run_t,pressure"}, "--fields: run_t needs a run selection with --every"},
+		{[]string{"--every", "1s", "--fields", "dir,pressure"}, "--fields: unknown report fields dir"},
+	} {
+		if code, _, errs := ev(c.args...); code != 2 || !strings.Contains(errs, c.want) {
+			t.Errorf("%q: exit %d, stderr %q", c.args, code, errs)
+		}
 	}
 }
