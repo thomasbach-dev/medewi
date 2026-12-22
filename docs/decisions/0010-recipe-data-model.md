@@ -66,7 +66,10 @@ detail.
      profile read from the machine and the same one imported are one
      profile. Fields the library holds find that profile, unchanged; a
      new one has origin `import`. Nothing goes to the machine; loading a
-     profile into a slot is a write of its own (#180, part 2).
+     profile into a slot is a write of its own (#180, part 2). An
+     imported label must be printable ISO 8859-1, at most 9 characters;
+     a read keeps any byte, so a label with a control character goes
+     `show` → `import` only with `--label`.
    - A read is made on three occasions: on request
      (`medewictl machine read`), after an apply's read-back and when a
      client fetches the `MCm` backup. A read equal to the one before

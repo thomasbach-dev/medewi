@@ -249,3 +249,87 @@ func TestProfileImportBadFile(t *testing.T) {
 		t.Errorf("%d requests, want none", n)
 	}
 }
+
+// TestProfileImportChecksFirst: bad fields, a bad label and unknown keys
+// in a show-shaped file are usage errors, found before any request.
+func TestProfileImportChecksFirst(t *testing.T) {
+	srv := newInvServer(t, nil)
+	ok := `{"shot":[{"time_s":1,"bar":9}],"end":"stop"}`
+	for _, c := range []struct {
+		file string
+		args []string
+		want string
+	}{
+		{`{"shot":[{"time_s":1,"bar":9}],"end":"halt"}`, nil, `end: "halt"`},
+		{`{"shot":[{"time_s":1,"bar":9}],"end":"stop","pi_wait_s":0.25}`, nil, "pi_wait_s: 0.25"},
+		{ok, []string{"--label", "1234567890"}, "label"},
+		{`{"fields":` + ok + `,"lable":"X"}`, nil, `unknown key "lable"`},
+	} {
+		code, _, errs := execAt(t, srv, append([]string{"profile", "import", writeTemp(t, c.file)}, c.args...)...)
+		if code != 2 || !strings.Contains(errs, c.want) {
+			t.Errorf("%s %q: exit %d, stderr %q", c.file, c.args, code, errs)
+		}
+	}
+	if n := len(srv.seen()); n != 0 {
+		t.Errorf("%d requests, want none", n)
+	}
+}
+
+// TestProfileImportEmptyName: an empty or null name means no name: the
+// daemon names it after the label.
+func TestProfileImportEmptyName(t *testing.T) {
+	fields := `{"shot":[{"time_s":1,"bar":9}],"end":"stop"}`
+	for _, c := range []struct {
+		file string
+		args []string
+	}{
+		{`{"fields":` + fields + `,"label":"L","name":null}`, nil},
+		{`{"fields":` + fields + `,"label":"L","name":"  "}`, nil},
+		{fields, []string{"--label", "L", "--name", ""}},
+	} {
+		srv := newInvServer(t, nil)
+		srv.reply = profileImported
+		if code, _, errs := execAt(t, srv, append([]string{"profile", "import", writeTemp(t, c.file)}, c.args...)...); code != 0 {
+			t.Fatalf("%s: exit %d, %s", c.file, code, errs)
+		}
+		if b := srv.seen()[0].body; strings.Contains(b, `"name"`) {
+			t.Errorf("%s %q: body %s sends a name", c.file, c.args, b)
+		}
+	}
+}
+
+// TestProfileImportHints: a profile found again says what the library
+// kept that differs from the file, and that an archived one needs an
+// unarchive; a name equal after trimming gives no hint.
+func TestProfileImportHints(t *testing.T) {
+	fields := `{"shot":[{"time_s":1,"bar":9}],"end":"stop"}`
+	known := strings.TrimSuffix(profileTwoShow, "}") + `,"created":false}`
+	archived := strings.Replace(known, `"archived_at":null`, `"archived_at":"2026-12-07T20:00:00Z"`, 1)
+	for _, c := range []struct {
+		reply string
+		args  []string
+		want  []string
+		not   []string
+	}{
+		{known, []string{"--name", " soak, 2 s shorter "}, nil, []string{"rename", "label"}},
+		{known, []string{"--name", "other", "--label", "OTHER"}, []string{"profile set 2 --name", `keeps the label "TEST B"`}, []string{"unarchive"}},
+		{archived, nil, []string{"medewictl profile unarchive 2"}, nil},
+	} {
+		srv := newInvServer(t, nil)
+		srv.reply = c.reply
+		code, _, errs := execAt(t, srv, append([]string{"profile", "import", writeTemp(t, fields)}, c.args...)...)
+		if code != 0 {
+			t.Fatalf("exit %d, %s", code, errs)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(errs, w) {
+				t.Errorf("%q: stderr %q lacks %q", c.args, errs, w)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(errs, w) {
+				t.Errorf("%q: stderr %q has %q", c.args, errs, w)
+			}
+		}
+	}
+}

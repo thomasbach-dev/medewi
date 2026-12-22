@@ -88,7 +88,7 @@ func (a *api) importProfile(w http.ResponseWriter, r *http.Request) (any, error)
 		return nil, fieldError("label", err.Error())
 	}
 	name := ""
-	if body.Name != nil {
+	if body.Name != nil && strings.TrimSpace(*body.Name) != "" { // blank: the label names it
 		if name, err = nameField(*body.Name); err != nil {
 			return nil, err
 		}

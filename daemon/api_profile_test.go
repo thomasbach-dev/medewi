@@ -274,3 +274,17 @@ func TestAPIProfileImport(t *testing.T) {
 		wantCode(t, invDo(t, e.h, "POST", "/api/profiles", c.body), 400, c.want)
 	}
 }
+
+// TestAPIProfileImportArchived: the fields of an archived profile find
+// it, still archived; the import does not unarchive it.
+func TestAPIProfileImportArchived(t *testing.T) {
+	t.Parallel()
+	e := newProfileEnv(t)
+	e.replaceRead(t) // profile 3 leaves the slots
+	wantCode(t, invDo(t, e.h, "POST", "/api/profiles/3/archive", ""), 200, "")
+	rec := invDo(t, e.h, "POST", "/api/profiles", `{"fields":{"shot":[{"time_s":10,"bar":8}],"end":"stop"}}`)
+	wantCode(t, rec, 200, "")
+	if p := decode[map[string]any](t, rec); p["id"] != float64(3) || p["created"] != false || p["archived_at"] == nil {
+		t.Fatalf("profile = %v", p)
+	}
+}

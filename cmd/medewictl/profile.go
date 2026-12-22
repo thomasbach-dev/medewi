@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -295,6 +296,11 @@ func readProfileFile(name string, stdin io.Reader) (profileImportBody, error) {
 	if !ok {
 		return profileImportBody{Fields: b}, nil
 	}
+	for k := range top {
+		if !slices.Contains(showKeys, k) {
+			return profileImportBody{}, errUsage{fmt.Errorf("unknown key %q (a file with \"fields\" takes the keys profile show --format json prints)", k)}
+		}
+	}
 	var body profileImportBody
 	if len(raw) == 0 || raw[0] != '{' {
 		return body, errUsage{errors.New(`"fields": want a JSON object`)}
@@ -306,13 +312,20 @@ func readProfileFile(name string, stdin io.Reader) (profileImportBody, error) {
 		}
 	}
 	if n, ok := top["name"]; ok {
-		var s string
+		var s *string
 		if err := json.Unmarshal(n, &s); err != nil {
-			return body, errUsage{errors.New(`"name": want a string`)}
+			return body, errUsage{errors.New(`"name": want a string or null`)}
 		}
-		body.Name = &s
+		body.Name = s
 	}
 	return body, nil
+}
+
+// showKeys are the keys profile show --format json prints (and created,
+// which import prints): a file with "fields" may hold these and no other.
+var showKeys = []string{
+	"id", "name", "label", "origin", "created_at", "archived_at", "made_from_id",
+	"fields", "lineage", "in_slots", "created",
 }
 
 // errUsage marks a file whose content is wrong: exit 2, not 1.
@@ -340,6 +353,17 @@ func profileImport(cfg *config, args []string, e env) int {
 	if c.fs.Changed("name") {
 		body.Name = name
 	}
+	if body.Name != nil && strings.TrimSpace(*body.Name) == "" {
+		body.Name = nil // no name: the label names it
+	}
+	// The daemon checks the same; checked here, a bad file or flag is a
+	// usage error and nothing is sent.
+	if _, err := backup.ParseProfile(body.Fields); err != nil {
+		return usageErr(e, "%s: %v", c.args[0], err)
+	}
+	if body.Label, err = backup.CheckLabel(body.Label); err != nil {
+		return usageErr(e, "%v", err)
+	}
 	if code, ok := c.connect(); !ok {
 		return code
 	}
@@ -355,8 +379,14 @@ func profileImport(cfg *config, args []string, e env) int {
 	}
 	if !p.Created {
 		_, _ = fmt.Fprintln(e.stdout, "already in the library: "+p.line())
-		if body.Name != nil && *body.Name != p.Name {
+		if body.Name != nil && strings.TrimSpace(*body.Name) != p.Name {
 			_, _ = fmt.Fprintf(e.stderr, "medewictl: the library keeps its name; rename it with: medewictl profile set %d --name ...\n", p.ID)
+		}
+		if body.Label != "" && body.Label != p.Label {
+			_, _ = fmt.Fprintf(e.stderr, "medewictl: the library keeps the label %q it was first stored with\n", p.Label)
+		}
+		if p.ArchivedAt != nil {
+			_, _ = fmt.Fprintf(e.stderr, "medewictl: it is archived; a recipe can use it after: medewictl profile unarchive %d\n", p.ID)
 		}
 		return 0
 	}
