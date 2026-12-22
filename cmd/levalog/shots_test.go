@@ -312,6 +312,13 @@ func TestShotsUsage(t *testing.T) {
 	if err := os.WriteFile(mcu, []byte(strings.Join(backuptest.ValidMCu(), "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A damaged sibling: an .mcm.hex file that holds MCu text.
+	bad := filepath.Join(t.TempDir(), "2026-11-10T090000Z_3.2_y.mcu.txt")
+	for _, p := range []string{bad, strings.TrimSuffix(bad, ".mcu.txt") + ".mcm.hex"} {
+		if err := os.WriteFile(p, []byte(strings.Join(backuptest.ValidMCu(), "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, tc := range []struct {
 		args []string
 		code int
@@ -319,8 +326,9 @@ func TestShotsUsage(t *testing.T) {
 	}{
 		{[]string{"--run", "1", "--run-at", "10:00"}, 2, "--run-at does not combine with --run"},
 		{[]string{"--settings", filepath.Join(dir, "missing")}, 1, "--settings"},
-		{[]string{"--settings", mcu}, 2, "no MCm dump"},
+		{[]string{"--settings", mcu}, 2, "no MCm dump next to it: the profiles are read from the EEPROM image; give the backup's .mcm.hex file"},
 		{[]string{"--run", "x"}, 2, "--run"},
+		{[]string{"--settings", bad}, 2, "damaged backup, line 1"}, // its sibling is taken, then refused
 	} {
 		code, out, errs := runCmd(t, append([]string{"--xml", xml, "shots", "--dir", dir}, tc.args...)...)
 		if code != tc.code || out != "" || !strings.Contains(errs, tc.want) {
@@ -329,5 +337,25 @@ func TestShotsUsage(t *testing.T) {
 	}
 	if code, _, errs := runCmd(t, "shots", "--dir", dir); code != 2 || !strings.Contains(errs, "XML") {
 		t.Errorf("no XML: exit %d, %q", code, errs)
+	}
+}
+
+// TestShotsSettingsSibling: --settings with the MCu file of a backup takes
+// its MCm file from next to it, as levabak does (#122 usability run).
+func TestShotsSettingsSibling(t *testing.T) {
+	noEnv(t)
+	inCET(t)
+	xml, dir, bk := shotsXML(t), shotsDir(t), testBackup(t, "TEST A")
+	mcu := strings.TrimSuffix(bk, ".mcm.hex") + ".mcu.txt"
+	if err := os.WriteFile(mcu, []byte(strings.Join(backuptest.ValidMCu(), "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, want, _ := runCmd(t, "--xml", xml, "shots", "--dir", dir, "--settings", bk, "--format", "jsonl")
+	code, out, errs := runCmd(t, "--xml", xml, "shots", "--dir", dir, "--settings", mcu, "--format", "jsonl")
+	if code != 0 || out != want {
+		t.Errorf("--settings MCU: exit %d, stderr %q\n got %s\nwant %s", code, errs, out, want)
+	}
+	if !strings.Contains(errs, "levalog: --settings: the EEPROM image is "+bk) {
+		t.Errorf("stderr does not name the MCm file it took: %q", errs)
 	}
 }

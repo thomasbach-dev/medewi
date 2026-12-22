@@ -57,7 +57,7 @@ func (c *Catalog) Lookup(name string) (spec *leva.RecordSpec, problem string) {
 		if base := strings.TrimSuffix(filepath.Base(c.path), ".xml"); name == "" || name == base {
 			return c.file, ""
 		}
-		return nil, fmt.Sprintf("log names %s, --xml is %s", name, c.path)
+		return nil, fmt.Sprintf("log names %s, --xml is %s (if it is that XML, name it %s.xml, or give --xml a directory of NAME.xml files)", name, c.path, name)
 	}
 	if name == "" {
 		xmls, _ := filepath.Glob(filepath.Join(c.path, "*.xml"))

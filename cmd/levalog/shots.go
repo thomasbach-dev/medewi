@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"slices"
 	"time"
@@ -16,7 +17,7 @@ func shotsCmd(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.
 	var settings, run, runAtS string
 	fs := subFlags("shots", stderr)
 	in.register(fs)
-	fs.StringVar(&settings, "settings", "", "the settings backup the shots ran with (MCm dump, or a pair; see levabak): its profile in use gives the phases")
+	fs.StringVar(&settings, "settings", "", "the settings backup the shots ran with (its MCm dump, a pair, or its MCu file with the MCm file next to it; see levabak): its profile in use gives the phases")
 	fs.StringVar(&run, "run", "", "only these runs, by number as runs numbers them: 12, 3,5 or 7-9")
 	fs.StringVar(&runAtS, "run-at", "", "only the shot that holds this time, or starts at most 1 s after it (60 s for a time to the minute), as events --run-at")
 	if code, done := parse(fs, args, stderr); done {
@@ -177,11 +178,21 @@ func loadMachine(path string, stderr io.Writer) (*backup.Machine, int) {
 		return nil, fail(stderr, 2, "--settings: want one backup, %s holds %d", path, len(bks))
 	}
 	b := bks[0]
+	if b.MCmPath == "" { // an MCu file named alone: its MCm file from next to it, as levabak takes it
+		pb, sib, ok, err := backup.PairSibling(b)
+		if err != nil {
+			return nil, fail(stderr, 1, "--settings: %v", err)
+		}
+		if ok {
+			b = pb
+			_, _ = fmt.Fprintf(stderr, "levalog: --settings: the EEPROM image is %s\n", sib)
+		}
+	}
 	if err := b.Load(); err != nil {
 		return nil, fail(stderr, 1, "--settings: %v", err)
 	}
 	if b.MCm == nil {
-		return nil, fail(stderr, 2, "--settings: %s has no MCm dump: the profiles are read from the EEPROM image", path)
+		return nil, fail(stderr, 2, "--settings: %s has no MCm dump next to it: the profiles are read from the EEPROM image; give the backup's .mcm.hex file", path)
 	}
 	if len(b.MCm.Problems) > 0 {
 		p := b.MCm.Problems[0]

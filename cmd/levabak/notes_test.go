@@ -111,6 +111,22 @@ func setpointBackupOwn(t *testing.T, dir, ts string, image, blank bool, own int)
 
 const slotPID1C = 0x67
 
+// setpointBackupMachine is a blank-setpoint backup like setpointBackup
+// whose machine-wide setpoint is machine tenths of a degree.
+func setpointBackupMachine(t *testing.T, dir, ts string, machine int) {
+	t.Helper()
+	img := backuptest.Image32()
+	backuptest.SetSlot32(img, 2, "LEVER", map[int]byte{slotPID1C: 0x84, slotPID1C + 1: 0x03})
+	img[0x04F9] = 2
+	img[0x0005], img[0x0006] = byte(machine), byte(machine>>8) // the state block's PID 1 setpoint (Image32)
+	writeImage(t, dir, ts+"_3.2.mcm.hex", img)
+	write(t, dir, ts+"_3.2.mcu.txt", []string{
+		backuptest.Cell(0, "PID 1..."),
+		backuptest.Cell(1, "Setpoint      \xb0"),
+		backuptest.Cell(0, "Cancel"),
+	})
+}
+
 const hiddenNote = `PID 1/Setpoint: the menu hides the setpoint while profile 2 ("LEVER") has its own PID 1 setpoint; the stored value is unchanged: 93.0°`
 
 func TestShowSetpointNote(t *testing.T) {
@@ -178,5 +194,53 @@ func TestDiffSetpointNote(t *testing.T) {
 		if _, _, errs = run0(t, args...); strings.Contains(errs, "PID 1/Setpoint:") {
 			t.Errorf("%v: err %q", args, errs)
 		}
+	}
+}
+
+// TestDiffSetpointRowNote: the PID 1/Setpoint row says in its note which
+// side hides the number and what is stored there, so a hidden but equal
+// value does not read as a change (#122 usability run).
+func TestDiffSetpointRowNote(t *testing.T) {
+	note := func(d string) string {
+		t.Helper()
+		_, out, _ := run0(t, "diff", "--format", "jsonl", "--section", "setting", d)
+		for _, r := range jsonRows(t, out) {
+			if r["key"] == "PID 1/Setpoint" {
+				s, _ := r["note"].(string)
+				return s
+			}
+		}
+		t.Fatalf("no PID 1/Setpoint row: %q", out)
+		return ""
+	}
+	d := t.TempDir()
+	setpointBackup(t, d, "2026-11-10T094200Z", true, false)
+	setpointBackup(t, d, "2026-11-11T094200Z", true, true)
+	if got, want := note(d), "b hides it; stored 93.0°: unchanged"; got != want {
+		t.Errorf("note %q, want %q", got, want)
+	}
+	d = t.TempDir() // the other way round
+	setpointBackup(t, d, "2026-11-10T094200Z", true, true)
+	setpointBackup(t, d, "2026-11-11T094200Z", true, false)
+	if got, want := note(d), "a hides it; stored 93.0°: unchanged"; got != want {
+		t.Errorf("note %q, want %q", got, want)
+	}
+	d = t.TempDir() // the stored value changed: no "unchanged"
+	setpointBackup(t, d, "2026-11-10T094200Z", true, false)
+	setpointBackupMachine(t, d, "2026-11-11T094200Z", 920)
+	if got, want := note(d), "b hides it; stored 92.0°"; got != want {
+		t.Errorf("note %q, want %q", got, want)
+	}
+	d = t.TempDir() // the image says no own setpoint: the blank is unexplained, as on stderr
+	setpointBackup(t, d, "2026-11-10T094200Z", true, false)
+	setpointBackupOwn(t, d, "2026-11-11T094200Z", true, true, 0)
+	if got := note(d); got != "" {
+		t.Errorf("unexplained blank: note %q, want none", got)
+	}
+	d = t.TempDir() // no image on the hiding side: nothing to compare
+	setpointBackup(t, d, "2026-11-10T094200Z", true, false)
+	setpointBackup(t, d, "2026-11-11T094200Z", false, true)
+	if got, want := note(d), "b hides it"; got != want {
+		t.Errorf("note %q, want %q", got, want)
 	}
 }
