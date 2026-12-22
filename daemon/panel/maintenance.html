@@ -1,0 +1,9 @@
+{{define "maintenance"}}<section id="maintenance" hx-get="/panel/maintenance" hx-trigger="every 60s [panelIdle(this)]" hx-swap="outerHTML">
+  <h2>Maintenance</h2>
+  <table class="last">
+  {{- range .Rows}}
+    <tr><td>{{.Label}}</td>{{if .Day}}<td>{{.Day}}</td><td>{{.Ago}}</td>{{else}}<td>never</td><td></td>{{end}}</tr>
+  {{- end}}
+  </table>
+  <p class="was">Enter what was done with: medewictl maintenance add KIND</p>
+</section>{{end}}

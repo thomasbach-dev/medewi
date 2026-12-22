@@ -56,6 +56,7 @@ func (a *api) panelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /panel/static/{file}", a.panelFile)
 	mux.HandleFunc("GET /panel/top", a.panelTop)
 	a.panelMachineRoutes(mux)
+	a.panelMaintenanceRoutes(mux)
 	a.panelRegularRoutes(mux)
 	a.panelRecipeRoutes(mux)
 	a.panelShotRoutes(mux)
@@ -132,13 +133,14 @@ func deg(v *float64) string {
 // pageData is what a whole page shows: the view, the top line and the
 // view's parts.
 type pageData struct {
-	View    string
-	Other   string // the view the link at the bottom switches to
-	Top     topData
-	Regular regularData
-	Shots   shotsData
-	Recipes recipesData
-	Machine machineData
+	View        string
+	Other       string // the view the link at the bottom switches to
+	Top         topData
+	Regular     regularData
+	Shots       shotsData
+	Recipes     recipesData
+	Machine     machineData
+	Maintenance maintenanceData
 }
 
 func (a *api) panelPage(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +153,9 @@ func (a *api) panelPage(w http.ResponseWriter, r *http.Request) {
 		p.Machine = a.machinePart(st, "")
 		if p.Shots, err = a.shotsPart(r.Context()); err == nil {
 			p.Recipes, err = a.recipesPart(r.Context(), "")
+		}
+		if err == nil {
+			p.Maintenance, err = a.maintenancePart(r.Context())
 		}
 	} else {
 		p.Regular, err = a.regularPart(r.Context(), "")

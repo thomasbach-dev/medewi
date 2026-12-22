@@ -404,7 +404,8 @@ the machine's `XML=` reply (logged as an error). Ctrl-C stops the reports
 The panel is at <http://127.0.0.1:8080/>. A browser gets the regular's
 view first (pick a drink, see the steps); "barista view" at the bottom
 switches to the last shot with its curves (live while the pump runs),
-the recipes and the machine controls, and a cookie keeps that choice.
+the recipes, the machine controls and the last time each kind of
+maintenance was done, and a cookie keeps that choice.
 The machine controls' buttons send real power commands (`MCa`, `MCe`,
 `MCE`), verified against the report stream for up to 10 s. They are
 refused while a brew is open (including the few seconds after the pump
