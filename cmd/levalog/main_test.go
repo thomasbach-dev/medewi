@@ -667,6 +667,32 @@ func TestEventsCSV(t *testing.T) {
 	}
 }
 
+// TestEventsFieldsBeforeFiles: a key in none of the XMLs --xml can give
+// is a usage error, reported before the input is read (#170). A key the
+// XMLs know still waits for the input: the missing file comes first.
+func TestEventsFieldsBeforeFiles(t *testing.T) {
+	noEnv(t)
+	missing := filepath.Join(t.TempDir(), "missing.jsonl")
+	xmlDir := t.TempDir()
+	b, err := os.ReadFile(synth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(xmlDir, "synthetic.xml"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, xml := range []string{synth, xmlDir} {
+		code, _, errs := runCmd(t, "--xml", xml, "events", "--fields", "bogus,temperature_pid1", missing)
+		if code != 2 || !strings.Contains(errs, "--fields: unknown keys bogus") {
+			t.Errorf("--xml %s: exit %d, stderr %q", xml, code, errs)
+		}
+		code, _, errs = runCmd(t, "--xml", xml, "events", "--fields", "temperature_pid1", missing)
+		if code != 1 || !strings.Contains(errs, "missing.jsonl") {
+			t.Errorf("--xml %s, a known key: exit %d, stderr %q", xml, code, errs)
+		}
+	}
+}
+
 func TestEventsUsageWithoutXML(t *testing.T) {
 	noEnv(t)
 	dir := rawDir(t)

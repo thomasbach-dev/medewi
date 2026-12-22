@@ -159,6 +159,9 @@ func events(args []string, xmlPath string, stdin io.Reader, stdout, stderr io.Wr
 			}
 		}
 	}
+	if code := checkKeysEarly(keys, xmlPath, stderr); code != 0 {
+		return code
+	}
 	sel.Match = o.match
 	sel.Margin = o.margin
 	sel.SkipStandby, sel.Changes = o.skipStandby || every, o.changes
@@ -385,6 +388,32 @@ func unknownKeys(keys []string, specs map[*leva.RecordSpec]bool, cat *logview.Ca
 		}
 	}
 	return bad
+}
+
+// checkKeysEarly reports the keys of --fields that are in none of the
+// specs the XML at xmlPath can give, before the input is read: a usage
+// error comes before a file error (docs/cli-conventions.md). A key some
+// XML knows is checked against the input's specs after the scan. An XML
+// that does not load is left to loadCatalog, after the input's paths.
+func checkKeysEarly(keys []string, xmlPath string, stderr io.Writer) int {
+	if len(keys) == 0 || xmlPath == "" {
+		return 0
+	}
+	cat, err := logview.LoadCatalog(xmlPath)
+	if err != nil {
+		return 0
+	}
+	specs := map[*leva.RecordSpec]bool{}
+	for _, s := range cat.Specs() {
+		specs[s] = true
+	}
+	if len(specs) == 0 { // no XML loads: loadCatalog and the scan say so
+		return 0
+	}
+	if bad := unknownKeys(keys, specs, nil); len(bad) > 0 {
+		return fail(stderr, 2, "--fields: unknown keys %s (see levalog fields)", strings.Join(bad, ", "))
+	}
+	return 0
 }
 
 // checkEvery validates --every, --agg and the flags --every excludes; it

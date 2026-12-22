@@ -163,6 +163,13 @@ from committed files.
 | 1 | runtime or read error: a file, the network or the machine failed |
 | 2 | usage error: unknown flag, bad value, wrong combination of arguments |
 
+Usage errors are found before anything is read, so a bad flag gives
+exit 2 even when an input file is missing too. One exception:
+`levalog events --fields` names keys of the vendor XML. A key that no
+XML behind `--xml` knows is a usage error up front. A key that some XML
+knows but the input's reports lack is still exit 2, but only after the
+input has been read.
+
 Errors go to stderr as `COMMAND: message`, naming the flag in its `--name`
 spelling. A missing optional input degrades with one warning instead of
 failing (e.g. `levalog` without the vendor XML prints reports raw).
