@@ -270,13 +270,15 @@ What the lines mean:
 `conform` reads the help text but does not print it, and its `help`
 check only looks for `MCu` and `MCr` in it. So at this point nobody has
 read what the new firmware says about the other commands. Read it now,
-before anything else is sent:
+before the capture below sends the dumps and the rest:
 
 ```sh
 go run ./cmd/levacap help-text | less
 ```
 
-It waits for the banner, sends `MCh` alone and prints the reply. The
+It waits for the banner, sends `MCh` alone and prints the reply. If the
+machine swallows `MCh`, it asks again, at most three times, but only
+after 2 s without output, so never into a reply that came late. The
 text is the vendor's: read it on screen, do not save it under a
 committed path. Are `MCu`, `MCm`, `MCb`, `MCf`, `MCr`, `MC `, `MC?` and
 `MC@` still there, with the same meaning? If not, stop as for a failed

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/thomasbach-dev/medewi/internal/cli"
 	"github.com/thomasbach-dev/medewi/leva"
@@ -61,13 +62,26 @@ func runHelpText(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// helpText sends MCh up to mcqTries times, mcqSpacing apart, until a
-// reply comes: like MC?, the machine can swallow the first command after
-// the banner wait. A try that got no line is the only one repeated.
+// helpIdleGap ends the help text: a pause this long after a line. The
+// text is many lines, and a cut-off one would read as a missing command
+// in the firmware runbook (shrunk in tests).
+var helpIdleGap = time.Second
+
+// helpText sends MCh up to mcqTries times until a reply comes: like MC?,
+// the machine can swallow the first command after the banner wait. A try
+// that got no line within mcqSpacing may still be answered late, so the
+// next try first waits for mcqSpacing of silence, discarding a late
+// reply: a command sent into a running reply restarted the controller
+// once.
 func helpText(ctx context.Context, c *leva.Conn) ([]string, error) {
-	for range mcqTries {
+	for i := range mcqTries {
+		if i > 0 {
+			if err := c.WaitQuiet(ctx, mcqSpacing); err != nil {
+				return nil, err
+			}
+		}
 		cctx, cancel := context.WithTimeout(ctx, cmdTimeout)
-		lines, err := c.CommandOpts(cctx, "MCh", mcqSpacing, mcqIdleGap)
+		lines, err := c.CommandOpts(cctx, "MCh", mcqSpacing, helpIdleGap)
 		cancel()
 		if err != nil {
 			return nil, err

@@ -29,6 +29,7 @@ const testIdleGap = 30 * time.Millisecond
 func TestMain(m *testing.M) {
 	dumpIdleGap = testIdleGap
 	mcqIdleGap = testIdleGap
+	helpIdleGap = 150 * time.Millisecond // above lateMachine's line gap
 	dialOpts = []leva.Option{leva.WithIdleGap(testIdleGap)}
 	os.Exit(m.Run())
 }
