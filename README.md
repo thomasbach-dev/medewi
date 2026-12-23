@@ -78,6 +78,8 @@ environment variables (flags win):
 | `MEDEWID_DISPLAY_EVERY` | `--display-every` | `5s`; `0` disables display sampling |
 | `MEDEWID_DISPLAY_FOR` | `--display-for` | `500ms`; at most `2s` |
 | `MEDEWID_RECONNECT_MAX` | `--reconnect-max` | `10s`, at least `1s`; cap of the reconnect backoff, so a power-on is noticed within it |
+| `MEDEWID_WIFI_EVERY` | `--wifi-every` | `5min`, at least `10s`; `0` turns off reading the Wifi signal strength |
+| `MEDEWID_WIFI_ADDR` | `--wifi-addr` | the machine's host, port 80; the Wifi chip's web interface |
 | `MEDEWID_LOG_FLAVOUR` | `--log-flavour` | `text`; `systemd` drops timestamps and `level=` and prefixes syslog priorities for the journal |
 | `MEDEWID_BOOTLOADER_ADDR` | `--bootloader` | the machine's host, port 2323; for `medewictl settings apply`; its host must be the machine's host |
 

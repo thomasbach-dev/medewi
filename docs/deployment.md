@@ -193,6 +193,21 @@ services.medewid = {
 };
 ```
 
+### Wifi signal
+
+medewid reads signal strength and free memory from the web interface of
+the machine's Wifi chip (`GET /mqtt`, the only request it makes there)
+at start and every five minutes. By default it asks the machine's host
+on port 80; `wifiAddr` changes that, and `wifiEvery = "0";` turns it
+off. A port of the serial line (23, 2323) is refused. It pauses during a
+release and an apply. Each request adds a line to the chip's small debug
+log.
+
+Whether the polling disturbs the serial link has not been measured.
+After deploying, compare `medewi_decode_errors_total`,
+`medewi_fragments_total` and `medewi_reconnects_total` over some days
+with polling on and off.
+
 ### The sandbox
 
 The unit runs as a `DynamicUser` with no capabilities, a read-only
@@ -207,7 +222,8 @@ medewid` at or below 1.5. Consequences:
 - With `ipAddressAllow` set, the daemon can exchange packets only with
   loopback and the listed networks; everything else is dropped, so a
   compromised daemon cannot explore the rest of the network. The list
-  must cover the machine, every API client, the DNS server if
+  must cover the machine (its ports 23, 2323 and, for the Wifi signal,
+  80), every API client, the DNS server if
   `MEDEWID_MACHINE_ADDR` is a name (unless the host resolves through
   `systemd-resolved` on loopback) and whatever the event hook talks to.
   Without the option no IP filter applies.
@@ -368,6 +384,9 @@ services.prometheus.checkConfig = "syntax-only";
 | `medewi_decode_errors_total` | counter | report lines skipped (checksum or decode error) | flat |
 | `medewi_reconnects_total` | counter | connection attempts after the first, failed ones included | about +6/min while off (10 s cap) |
 | `medewi_fragments_total` | counter | report/frame pieces cut off at a stream switch | — |
+| `medewi_wifi_rssi_dbm` | gauge | signal strength the machine's Wifi chip reported at the last poll; closer to 0 is stronger | no series after a failed poll; also none during a release or an apply |
+| `medewi_wifi_heap_free_bytes` | gauge | free memory of the Wifi chip at the last poll | as above |
+| `medewi_wifi_poll_errors_total` | counter | failed reads of the Wifi chip | about +12/h while off |
 | `medewi_rawlog_dropped_total` | counter | raw-log events dropped, queue full | — |
 | `medewi_rawlog_write_errors_total` | counter | raw-log write, flush or close errors | — |
 | `medewi_rawlog_redacted_lines_total` | counter | received lines the raw log dropped by its allowlist | — |

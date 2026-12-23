@@ -65,7 +65,9 @@ flowchart LR
   shot into the database (the firmware itself stores no curves), executes
   recipes ("make the machine ready for coffee X / drink Y" = select
   profile, dose, setpoint), serves the HTTP API and the embedded web UI,
-  and exposes machine-health metrics for Prometheus. Runs on the
+  and exposes machine-health metrics for Prometheus, the signal strength
+  its Wifi chip reports among them (`GET /mqtt` on port 80, the one
+  request there). Runs on the
   **brewhost**; phones are thin clients.
 - **Database** — SQLite. Shots are events with identity (timestamp, coffee,
   drink, recipe version, curves, optional verdict); recipes carry their

@@ -747,6 +747,21 @@ endpoints).
   `/log/text` (the debug log), `/menu`. Pages come gzip-compressed
   only: a client must accept gzip.
 
+Read again on 2026-12-23, one GET each:
+
+- The JSON endpoints answered in HTTP/1.0, uncompressed although gzip
+  was offered.
+- The status value of `/mqtt` is a JSON text inside the JSON:
+  `"mqtt-status-value":"{\"rssi\":…, \"heap_free\":…}"`. medewid polls
+  it ([deployment.md](deployment.md), "Wifi signal").
+- `/log/text` holds about the last 1400 characters and drops the oldest.
+  Its times are milliseconds that wrap, so they give no date and no
+  uptime. Other requests add a line each, with their duration and the
+  free memory (`h=`).
+- Free memory depends on the page being served: about 23 kB during
+  `/mqtt`, 15 kB during `/system/info`.
+- `/system/info` gave the reset cause `6=external`; it has no uptime.
+
 ## Bootloader port (2323)
 
 Two sessions on 2026-11-30, both by the barista with `socat`, `picocom`
