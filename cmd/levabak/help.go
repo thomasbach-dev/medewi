@@ -66,16 +66,18 @@ refusing an edit or a file), 2 usage error (also diff with nothing to
 compare).`
 
 // helpNewest is on the pages of the subcommands that take --newest.
-const helpNewest = `check, show and write take --newest: of all the backups the BACKUPs
-resolve to, only the newest complete one (an MCu and an MCm file) is
-used, so "show --newest DIR" reads the last backup of DIR with no ls;
-diff --newest takes the two newest, the older as A.
+const helpNewest = `check, show, write and diff take --newest: of all the backups the
+BACKUPs resolve to, only the newest complete one (an MCu and an MCm
+file) is used, so "show --newest DIR" reads the last backup of DIR with
+no ls (diff: the two newest, the older as A; the same files reached
+twice count once).
 "Newest" is the time in the file names, not the modification time, so
-a copy or a touch cannot change it; of equal times the later one. Files
-without a time in their name and backups of one kind are never picked,
-which leaves an edited image out. stderr names the pick: levabak: newest
-backup: PATH (diff: newest backups: a PATH, b PATH). Too few complete
-backups (none; for diff fewer than two) is an error (exit 1).
+a copy or a touch cannot change it; of equal times the one later in
+BACKUP order (in a directory: by name). Files without a time in their
+name and backups of one kind are never picked, which leaves an edited
+image out. stderr names the pick: levabak: newest backup: PATH (diff:
+newest backups: a PATH, b PATH). Too few complete backups (none; for
+diff fewer than two) is an error (exit 1).
 Without --newest a directory means every backup in it.`
 
 // helpPath is on the pages of the subcommands that take --path.
@@ -268,20 +270,20 @@ dump or a firmware without a layout is an error (exit 1), as for write.`,
 
 diff compares exactly two backups (after resolution: two files, two pairs,
 or a directory holding two; anything else is a usage error that lists what
-it found and offers --newest), or with --newest the two newest of
-BACKUPs. Rows: section, key, a, b, note. Section setting: first one row
-per menu section that has settings on one side only (key "Label/", a or b
-"N settings", note "section only in A" or "section only in B", plus
-" (damaged)" when either backup is damaged; its paths are not listed;
-top-level leaves like Cancel are no sections), then the changed
-settings, key is the path, a and b the values (empty: absent on that
-side). --path PREFIX keeps only rows whose
-key starts with PREFIX ("PID 1/" for one menu), a section row when
-either path starts with the other, and eeprom rows of entries whose MCu
-path starts with it. Section eeprom: the changed bytes, key is the
-offset; known entries first, with the layout's name in note and the
-decoded values, then the unknown changed bytes as runs of hex. The state
-block (counters, current setpoints) is compared by meaning: if it sits at
+it found; with more than two, of them at least two complete, it offers
+--newest), or with --newest the two newest of BACKUPs. Rows: section, key,
+a, b, note. Section setting: first one row per menu section that has
+settings on one side only (key "Label/", a or b "N settings", note
+"section only in A" or "section only in B", plus " (damaged)" when either
+backup is damaged; its paths are not listed; top-level leaves like Cancel
+are no sections), then the changed settings, key is the path, a and b the
+values (empty: absent on that side). --path PREFIX keeps only rows whose
+key starts with PREFIX ("PID 1/" for one menu), a section row when either
+path starts with the other, and eeprom rows of entries whose MCu path
+starts with it. Section eeprom: the changed bytes, key is the offset;
+known entries first, with the layout's name in note and the decoded
+values, then the unknown changed bytes as runs of hex. The state block
+(counters, current setpoints) is compared by meaning: if it sits at
 different places in A and B, the first eeprom row says so (note "state
 block moved", a and b its offsets), and the block's rows have B's offset
 as key and "at 0x.... in A" in note. A test curve is compared point by
@@ -289,15 +291,15 @@ point when the test ran on either side; a side where it never ran is
 empty, with "no test data in A" (or B) in note. A setting whose value
 changes between a phase angle ("85°") and a flow rate ("3.6ML/S") has
 "display format changed" in note: after a flow test the firmware shows
-pump power as a flow rate; the stored value is not compared. A setting
-in a damaged region of a damaged backup (see check) is marked damaged in
-note instead of being reported as added or removed; with any damage a
-path on one side only is "damaged; only in A" or "damaged; only in B".
-Damaged input still diffs, with a warning. A blank PID 1/Setpoint ("°")
-in either backup's MCu gets the note show gives (on stderr, once per
-backup); its row stays, since the shown value did change, and its note
-says which side hides it and what that side stores ("b hides it; stored
-91.0°: unchanged").
+pump power as a flow rate; the stored value is not compared. A setting in
+a damaged region of a damaged backup (see check) is marked damaged in note
+instead of being reported as added or removed; with any damage a path on
+one side only is "damaged; only in A" or "damaged; only in B". Damaged
+input still diffs, with a warning. A blank PID 1/Setpoint ("°") in either
+backup's MCu gets the note show gives (on stderr, once per backup); its
+row stays, since the shown value did change, and its note says which side
+hides it and what that side stores ("b hides it; stored 91.0°:
+unchanged").
 
 A summary line says per section what was compared, after the rows in
 text and on stderr in jsonl and csv:

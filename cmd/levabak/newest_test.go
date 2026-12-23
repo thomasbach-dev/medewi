@@ -96,7 +96,8 @@ func TestDiffNewestErrors(t *testing.T) {
 	write(t, one, "2026-11-13T094200Z_3.2.mcu.txt", backuptest.ValidMCu())
 	for name, dir := range map[string]string{"empty": t.TempDir(), "one complete backup": one} {
 		code, out, errs := run0(t, "diff", "--newest", dir)
-		if code != 1 || out != "" || !strings.Contains(errs, "needs two complete backups") {
+		want := map[string]string{"empty": "found 0", "one complete backup": "found 1"}[name]
+		if code != 1 || out != "" || !strings.Contains(errs, "needs two complete backups") || !strings.Contains(errs, want) {
 			t.Errorf("%s: code %d out %q err %q", name, code, out, errs)
 		}
 	}
@@ -107,7 +108,45 @@ func TestDiffNewestErrors(t *testing.T) {
 func TestDiffManyOffersNewest(t *testing.T) {
 	d := newestDir(t)
 	code, _, errs := run0(t, "diff", d)
-	if code != 2 || !strings.Contains(errs, "levabak diff --newest") {
+	if code != 2 || !strings.HasSuffix(errs, "\nlevabak: add --newest to compare the two newest complete backups, the older as A\n") {
 		t.Errorf("code %d err %q", code, errs)
+	}
+}
+
+// The same backup reached twice counts once: diff --newest D D must not
+// diff the newest backup against itself.
+func TestDiffNewestDuplicates(t *testing.T) {
+	d := newestDir(t)
+	code, _, errs := run0(t, "diff", "--newest", "--format", "csv", d, d, filepath.Join(d, "2026-11-12T094200Z_3.2.mcu.txt"))
+	if code != 0 || !strings.Contains(errs, "newest backups: a 2026-11-11T094200Z_3.2.mcu.txt, b 2026-11-12T094200Z_3.2.mcu.txt") {
+		t.Errorf("code %d err %q", code, errs)
+	}
+}
+
+// The took-along warning names only the files of the picked backups.
+func TestDiffNewestTakenAlong(t *testing.T) {
+	d := newestDir(t)
+	var args []string
+	for _, ts := range []string{"2026-11-10", "2026-11-11", "2026-11-12"} {
+		args = append(args, filepath.Join(d, ts+"T094200Z_3.2.mcu.txt"))
+	}
+	code, _, errs := run0(t, append([]string{"diff", "--newest", "--format", "csv"}, args...)...)
+	if code != 0 || !strings.Contains(errs, "took the MCm files next to them along (") {
+		t.Fatalf("code %d err %q", code, errs)
+	}
+	if strings.Contains(errs, "2026-11-10") {
+		t.Errorf("stderr %q names the backup not picked", errs)
+	}
+}
+
+func TestDiffManyHint(t *testing.T) {
+	// Three MCu files alone: --newest would find no complete backup.
+	d := t.TempDir()
+	for _, ts := range []string{"2026-11-10", "2026-11-11", "2026-11-12"} {
+		write(t, d, ts+"T094200Z_3.2.mcu.txt", backuptest.ValidMCu())
+	}
+	code, _, errs := run0(t, "diff", d)
+	if code != 2 || strings.Contains(errs, "--newest") {
+		t.Errorf("code %d err %q; want no --newest hint", code, errs)
 	}
 }

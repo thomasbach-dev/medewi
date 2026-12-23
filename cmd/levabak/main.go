@@ -114,6 +114,20 @@ func loadBackups(args []string, newest bool, stderr io.Writer) (bks []backup.Bac
 // file named alone: the MCm files (mcm) and the MCu files (mcu).
 type taken struct{ mcm, mcu []string }
 
+// of keeps the files of tk that belong to bks.
+func (tk taken) of(bks []backup.Backup) taken {
+	var out taken
+	for _, b := range bks {
+		if slices.Contains(tk.mcm, b.MCmPath) {
+			out.mcm = append(out.mcm, b.MCmPath)
+		}
+		if slices.Contains(tk.mcu, b.MCuPath) {
+			out.mcu = append(out.mcu, b.MCuPath)
+		}
+	}
+	return out
+}
+
 // loadBackupsTaken is loadBackups that also says which files it took
 // along from next to a file named alone (backup.AddSiblings). newest > 0
 // keeps only that many of the newest complete backups (newestOf): 1 for
@@ -151,6 +165,7 @@ func loadBackupsTaken(args []string, newest int, stderr io.Writer) (bks []backup
 			}
 			return nil, tk, fail(stderr, 1, "diff --newest needs two complete backups (an MCu and an MCm file each), found %d in %v", found, args)
 		}
+		tk = tk.of(bks)
 		if newest == 1 {
 			warn(stderr, "newest backup: %s", shortSrc(bks[0].Src))
 		} else {
@@ -164,20 +179,36 @@ func loadBackupsTaken(args []string, newest int, stderr io.Writer) (bks []backup
 // newestOf picks the n newest complete backups (both an MCu and an MCm
 // file) by the time in their file names, which a copy or a touch does not
 // change; of equal times the later one counts as newer. Backups without
-// a time in their names are never picked. picked is oldest first; found
-// is the number of complete backups; ok is false when found < n.
+// a time in their names are never picked, and the same files reached
+// twice (diff --newest D D) count once. picked is oldest first; found is
+// the number of complete backups; ok is false when found < n.
 func newestOf(bks []backup.Backup, n int) (picked []backup.Backup, found int, ok bool) {
 	var complete []backup.Backup
+	seen := map[[2]string]bool{}
 	for _, b := range bks {
-		if b.MCuPath != "" && b.MCmPath != "" && !b.Time.IsZero() {
-			complete = append(complete, b)
+		if b.MCuPath == "" || b.MCmPath == "" || b.Time.IsZero() {
+			continue
 		}
+		k := [2]string{absPath(b.MCuPath), absPath(b.MCmPath)}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		complete = append(complete, b)
 	}
 	if len(complete) < n {
 		return nil, len(complete), false
 	}
 	slices.SortStableFunc(complete, func(a, b backup.Backup) int { return a.Time.Compare(b.Time) })
 	return complete[len(complete)-n:], len(complete), true
+}
+
+// absPath is p made absolute, or p cleaned if that fails.
+func absPath(p string) string {
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return filepath.Clean(p)
 }
 
 // loadResolved warns the notes and loads the files of bks.

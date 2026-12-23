@@ -64,11 +64,11 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		for _, b := range bks {
 			found = append(found, "  "+shortSrc(b.Src)+" ("+kinds(b)+")")
 		}
-		hint := ""
-		if len(bks) > 2 {
-			hint = "\nlevabak diff --newest " + strings.Join(fs.Args(), " ") + " compares the two newest complete ones"
+		code := fail(stderr, 2, "diff needs exactly two backups, found %d:\n%s", len(bks), strings.Join(found, "\n"))
+		if _, n, _ := newestOf(bks, 2); n >= 2 {
+			warn(stderr, "add --newest to compare the two newest complete backups, the older as A")
 		}
-		return fail(stderr, 2, "diff needs exactly two backups, found %d:\n%s%s", len(bks), strings.Join(found, "\n"), hint)
+		return code
 	}
 	a, b := &bks[0], &bks[1]
 	if (a.MCu == nil || b.MCu == nil) && (a.MCm == nil || b.MCm == nil) {
