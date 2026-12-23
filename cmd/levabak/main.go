@@ -102,7 +102,11 @@ func fwOf(b *backup.Backup, override string) string {
 // loadBackups resolves and loads the BACKUP arguments. Resolve notes go to
 // stderr as warnings. A non-zero code means the caller returns it.
 func loadBackups(args []string, newest bool, stderr io.Writer) (bks []backup.Backup, code int) {
-	bks, _, code = loadBackupsTaken(args, newest, stderr)
+	n := 0
+	if newest {
+		n = 1
+	}
+	bks, _, code = loadBackupsTaken(args, n, stderr)
 	return bks, code
 }
 
@@ -110,9 +114,25 @@ func loadBackups(args []string, newest bool, stderr io.Writer) (bks []backup.Bac
 // file named alone: the MCm files (mcm) and the MCu files (mcu).
 type taken struct{ mcm, mcu []string }
 
+// of keeps the files of tk that belong to bks.
+func (tk taken) of(bks []backup.Backup) taken {
+	var out taken
+	for _, b := range bks {
+		if slices.Contains(tk.mcm, b.MCmPath) {
+			out.mcm = append(out.mcm, b.MCmPath)
+		}
+		if slices.Contains(tk.mcu, b.MCuPath) {
+			out.mcu = append(out.mcu, b.MCuPath)
+		}
+	}
+	return out
+}
+
 // loadBackupsTaken is loadBackups that also says which files it took
-// along from next to a file named alone (backup.AddSiblings).
-func loadBackupsTaken(args []string, newest bool, stderr io.Writer) (bks []backup.Backup, tk taken, code int) {
+// along from next to a file named alone (backup.AddSiblings). newest > 0
+// keeps only that many of the newest complete backups (newestOf): 1 for
+// --newest, 2 for diff --newest.
+func loadBackupsTaken(args []string, newest int, stderr io.Writer) (bks []backup.Backup, tk taken, code int) {
 	if len(args) == 0 {
 		return nil, tk, fail(stderr, 2, "no BACKUP given (a *.mcu.txt or *.mcm.hex file, or a directory)")
 	}
@@ -133,38 +153,62 @@ func loadBackupsTaken(args []string, newest bool, stderr io.Writer) (bks []backu
 			tk.mcu = append(tk.mcu, bks[i].MCuPath)
 		}
 	}
-	if newest {
+	if newest > 0 {
 		var ok bool
-		if bks, ok = newestOf(bks); !ok {
+		var found int
+		if bks, found, ok = newestOf(bks, newest); !ok {
 			for _, n := range notes {
 				warn(stderr, "%s", shortNote(n))
 			}
-			return nil, tk, fail(stderr, 1, "no complete backup (an MCu and an MCm file) in %v", args)
+			if newest == 1 {
+				return nil, tk, fail(stderr, 1, "no complete backup (an MCu and an MCm file) in %v", args)
+			}
+			return nil, tk, fail(stderr, 1, "diff --newest needs two complete backups (an MCu and an MCm file each), found %d in %v", found, args)
 		}
-		warn(stderr, "newest backup: %s", shortSrc(bks[0].Src))
+		tk = tk.of(bks)
+		if newest == 1 {
+			warn(stderr, "newest backup: %s", shortSrc(bks[0].Src))
+		} else {
+			warn(stderr, "newest backups: a %s, b %s", shortSrc(bks[0].Src), shortSrc(bks[1].Src))
+		}
 	}
 	bks, code = loadResolved(bks, notes, args, stderr)
 	return bks, tk, code
 }
 
-// newestOf picks the newest complete backup (both an MCu and an MCm
-// file) by the time in its file names, which a copy or a touch does not
-// change; of equal times the later one. Backups without a time in their
-// names are never picked. ok is false when there is none.
-func newestOf(bks []backup.Backup) (picked []backup.Backup, ok bool) {
-	best := -1
-	for i, b := range bks {
+// newestOf picks the n newest complete backups (both an MCu and an MCm
+// file) by the time in their file names, which a copy or a touch does not
+// change; of equal times the later one counts as newer. Backups without
+// a time in their names are never picked, and the same files reached
+// twice (diff --newest D D) count once. picked is oldest first; found is
+// the number of complete backups; ok is false when found < n.
+func newestOf(bks []backup.Backup, n int) (picked []backup.Backup, found int, ok bool) {
+	var complete []backup.Backup
+	seen := map[[2]string]bool{}
+	for _, b := range bks {
 		if b.MCuPath == "" || b.MCmPath == "" || b.Time.IsZero() {
 			continue
 		}
-		if best < 0 || !b.Time.Before(bks[best].Time) {
-			best = i
+		k := [2]string{absPath(b.MCuPath), absPath(b.MCmPath)}
+		if seen[k] {
+			continue
 		}
+		seen[k] = true
+		complete = append(complete, b)
 	}
-	if best < 0 {
-		return nil, false
+	if len(complete) < n {
+		return nil, len(complete), false
 	}
-	return bks[best : best+1], true
+	slices.SortStableFunc(complete, func(a, b backup.Backup) int { return a.Time.Compare(b.Time) })
+	return complete[len(complete)-n:], len(complete), true
+}
+
+// absPath is p made absolute, or p cleaned if that fails.
+func absPath(p string) string {
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return filepath.Clean(p)
 }
 
 // loadResolved warns the notes and loads the files of bks.

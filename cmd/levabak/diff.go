@@ -28,6 +28,7 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	prefix := addPath(fs)
 	section := fs.String("section", "", "keep only the rows of section S: setting or eeprom")
 	limit := fs.Int("limit", defaultLimit, "text only: print at most N rows (0: all)")
+	newestFlag := fs.Bool("newest", false, "compare the two newest complete backups, the older as A")
 	if code, done := parse(fs, args, format, stderr); done {
 		return code
 	}
@@ -42,7 +43,11 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 	if fs.Changed("limit") && *format != "text" {
 		return fail(stderr, 2, "--limit is for --format text; jsonl and csv print every row (use --section or --path to narrow them)")
 	}
-	bks, tk, code := loadBackupsTaken(fs.Args(), false, stderr)
+	newest := 0
+	if *newestFlag {
+		newest = 2
+	}
+	bks, tk, code := loadBackupsTaken(fs.Args(), newest, stderr)
 	if code != 0 {
 		return code
 	}
@@ -59,7 +64,11 @@ func diffCmd(args []string, firmware string, stdout, stderr io.Writer) int {
 		for _, b := range bks {
 			found = append(found, "  "+shortSrc(b.Src)+" ("+kinds(b)+")")
 		}
-		return fail(stderr, 2, "diff needs exactly two backups, found %d:\n%s", len(bks), strings.Join(found, "\n"))
+		code := fail(stderr, 2, "diff needs exactly two backups, found %d:\n%s", len(bks), strings.Join(found, "\n"))
+		if _, n, _ := newestOf(bks, 2); n >= 2 {
+			warn(stderr, "add --newest to compare the two newest complete backups, the older as A")
+		}
+		return code
 	}
 	a, b := &bks[0], &bks[1]
 	if (a.MCu == nil || b.MCu == nil) && (a.MCm == nil || b.MCm == nil) {
