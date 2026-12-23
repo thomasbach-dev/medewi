@@ -68,12 +68,14 @@ compare).`
 // helpNewest is on the pages of the subcommands that take --newest.
 const helpNewest = `check, show and write take --newest: of all the backups the BACKUPs
 resolve to, only the newest complete one (an MCu and an MCm file) is
-used, so "show --newest DIR" reads the last backup of DIR with no ls.
+used, so "show --newest DIR" reads the last backup of DIR with no ls;
+diff --newest takes the two newest, the older as A.
 "Newest" is the time in the file names, not the modification time, so
 a copy or a touch cannot change it; of equal times the later one. Files
 without a time in their name and backups of one kind are never picked,
 which leaves an edited image out. stderr names the pick: levabak: newest
-backup: PATH. A directory with no complete backup is an error (exit 1).
+backup: PATH (diff: newest backups: a PATH, b PATH). Too few complete
+backups (none; for diff fewer than two) is an error (exit 1).
 Without --newest a directory means every backup in it.`
 
 // helpPath is on the pages of the subcommands that take --path.
@@ -256,15 +258,18 @@ dump or a firmware without a layout is an error (exit 1), as for write.`,
 		},
 	},
 	{
-		name: "diff",
-		more: "A file named alone takes its other half from next to it, so \"diff\na.mcu.txt b.mcu.txt\" compares the EEPROM too when a.mcm.hex and b.mcm.hex\nare there, and says so in one line on stderr; use diff --section setting\nfor the settings alone. Without a known EEPROM layout for the firmware,\ndiff shows changed EEPROM bytes raw.",
-		path: true,
+		name:   "diff",
+		newest: true,
+		more:   "A file named alone takes its other half from next to it, so \"diff\na.mcu.txt b.mcu.txt\" compares the EEPROM too when a.mcm.hex and b.mcm.hex\nare there, and says so in one line on stderr; use diff --section setting\nfor the settings alone. Without a known EEPROM layout for the firmware,\ndiff shows changed EEPROM bytes raw.",
+		path:   true,
 		text: `usage: levabak [--firmware V] diff [--format F] [--path PREFIX]
              [--section S] [--limit N] A B
+       levabak [--firmware V] diff --newest [OPTIONS] BACKUP ...
 
 diff compares exactly two backups (after resolution: two files, two pairs,
 or a directory holding two; anything else is a usage error that lists what
-it found). Rows: section, key, a, b, note. Section setting: first one row
+it found and offers --newest), or with --newest the two newest of
+BACKUPs. Rows: section, key, a, b, note. Section setting: first one row
 per menu section that has settings on one side only (key "Label/", a or b
 "N settings", note "section only in A" or "section only in B", plus
 " (damaged)" when either backup is damaged; its paths are not listed;
@@ -318,7 +323,7 @@ about a missing layout come only when EEPROM bytes changed. Exit 0
 whether or not the backups differ.`,
 		examples: []string{
 			"  levabak diff \"$D\"/*_pre-x.* \"$D\"/*_post-x.*   # two pairs, A = pre",
-			"  levabak diff --section setting a.mcu.txt b.mcu.txt          # the settings only",
+			"  levabak diff --newest DIR   # what changed since the backup before",
 			"  levabak diff --format jsonl a.mcu.txt b.mcu.txt | jq -r '.key'     # changed keys",
 		},
 	},

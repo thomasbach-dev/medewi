@@ -67,3 +67,47 @@ func TestNewestErrors(t *testing.T) {
 		}
 	}
 }
+
+// diff --newest compares the two newest complete backups, the older as A.
+func TestDiffNewest(t *testing.T) {
+	d := newestDir(t)
+	// The two newest differ in Gain: the row shows the older as a.
+	write(t, d, "2026-11-11T094200Z_3.2.mcu.txt", mcu("1.0"))
+	write(t, d, "2026-11-12T094200Z_3.2.mcu.txt", mcu("2.0"))
+	code, out, errs := run0(t, "diff", "--newest", "--format", "csv", d)
+	if code != 0 {
+		t.Fatalf("code %d err %q", code, errs)
+	}
+	if !strings.Contains(errs, "newest backups: a 2026-11-11T094200Z_3.2.mcu.txt, b 2026-11-12T094200Z_3.2.mcu.txt") {
+		t.Errorf("stderr %q does not name the pick, older as a", errs)
+	}
+	if strings.Contains(errs, "2026-11-10") {
+		t.Errorf("stderr %q names the oldest backup", errs)
+	}
+	if !strings.HasPrefix(out, "section,key,a,b,note\n") || !strings.Contains(out, "Alpha/Gain,1.0%°,2.0%°,") {
+		t.Errorf("stdout %q; want the Gain row with a 1.0, b 2.0", out)
+	}
+}
+
+func TestDiffNewestErrors(t *testing.T) {
+	one := t.TempDir()
+	write(t, one, "2026-11-12T094200Z_3.2.mcu.txt", backuptest.ValidMCu())
+	write(t, one, "2026-11-12T094200Z_3.2.mcm.hex", eeprom(88))
+	write(t, one, "2026-11-13T094200Z_3.2.mcu.txt", backuptest.ValidMCu())
+	for name, dir := range map[string]string{"empty": t.TempDir(), "one complete backup": one} {
+		code, out, errs := run0(t, "diff", "--newest", dir)
+		if code != 1 || out != "" || !strings.Contains(errs, "needs two complete backups") {
+			t.Errorf("%s: code %d out %q err %q", name, code, out, errs)
+		}
+	}
+}
+
+// Without --newest, more than two backups is a usage error that offers
+// --newest.
+func TestDiffManyOffersNewest(t *testing.T) {
+	d := newestDir(t)
+	code, _, errs := run0(t, "diff", d)
+	if code != 2 || !strings.Contains(errs, "levabak diff --newest") {
+		t.Errorf("code %d err %q", code, errs)
+	}
+}

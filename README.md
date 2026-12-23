@@ -335,7 +335,7 @@ works); the release survives a daemon restart and ends by itself, or with
 `<ts>` looks like `2026-11-03T041500Z` and `<fw>` is the firmware version;
 `--note` adds `<note>`. A damaged MCu dump is refused. Read the files with
 `levabak check|show|diff DIR` (offline; `levabak SUBCOMMAND --help`; `--newest` takes
-the newest backup of `DIR`; `levabak write` makes an edited image file, or
+the newest backup of `DIR`, `diff --newest DIR` the two newest; `levabak write` makes an edited image file, or
 with `--check` only checks the edit). The files contain
 the license key: they are written `0600` and must never be committed. If the
 `mcm` dump fails, the `mcu` file already written stays in `DIR`.
