@@ -40,13 +40,19 @@ set, reports are decoded and checked too.`,
 	{
 		name: "capture",
 		usage: "capture --out DIR [--notes TEXT] [--force] [--addr HOST:PORT]\n" +
-			"         [--display-every SPAN [--display-for SPAN] | --commands]",
+			"         [--for SPAN] [--display-every SPAN [--display-for SPAN]]\n" +
+			"       levacap capture --commands --out DIR [--notes TEXT] [--force]\n" +
+			"         [--addr HOST:PORT]",
 		summary: "Record the report stream (or the whitelist commands) into DIR",
 		notes: `capture turns the report stream on and writes it into DIR as
 log.jsonl and manifest.json (a fixture levalog and levasim read), until
-an empty line on stdin; "m" + Enter marks a moment. --display-every
-also samples the LCD mirror (MC@) this often, which costs report
-samples meanwhile. --commands sends each whitelist command once
+an empty line on stdin, or EOF; "m" + Enter marks a moment. --for SPAN
+stops it after SPAN, and the manifest notes say so: an empty line still
+stops earlier, and EOF does not stop it, so stdin may be closed.
+An Enter, an EOF or a --for stop ends alike: exit 0, log.jsonl and
+manifest.json; a lost connection writes log.partial.jsonl (exit 1).
+--display-every also samples the LCD mirror (MC@) this often, which
+costs report samples meanwhile. --commands sends each whitelist command once
 (MCh MC? MCu MCm MCb MCf) instead: the output holds the license key, so
 it goes to private storage only (private/, never the repo). An existing
 log.jsonl or manifest.json in DIR is not overwritten without --force.`,
@@ -54,7 +60,7 @@ log.jsonl or manifest.json in DIR is not overwritten without --force.`,
 			"         also the LCD mirror (MC@); --commands toggles nothing",
 		examples: []string{
 			"  levacap capture --out captures/shot-2026-11-12 --notes 'one shot, 18 g'  # Enter to stop",
-			"  levacap capture --out captures/menu --display-every 10s  # with an LCD frame every 10 s",
+			"  levacap capture --out captures/menu --for 2min --display-every 10s  # stops after 2 min",
 			"  levacap capture --commands --out private/commands-3.2  # each whitelist command once",
 		},
 	},
