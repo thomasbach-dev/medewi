@@ -23,7 +23,8 @@ func TestMachineSmoke(t *testing.T) {
 	clearEnv(t)
 	r := start(t, "--machine", machine, "--xml", xml,
 		"--db", filepath.Join(t.TempDir(), "m.db"),
-		"--listen", "127.0.0.1:0", "--health-addr", "127.0.0.1:0", "--insecure-http")
+		"--listen", "127.0.0.1:0", "--health-addr", "127.0.0.1:0", "--insecure-http",
+		"--wifi-every", "0")
 	waitStatus(t, "http://"+r.addr, http.DefaultClient, func(m map[string]any) bool {
 		return m["connected"] == true && m["spec_ok"] == true
 	})

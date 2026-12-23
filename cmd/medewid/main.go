@@ -62,6 +62,8 @@ const (
 	// much of that heat-up a late reconnect misses (issue #66).
 	defaultReconnectMax = 10 * time.Second
 	minReconnectMax     = time.Second // the daemon's first reconnect delay
+	defaultWifiEvery    = 5 * time.Minute
+	minWifiEvery        = 10 * time.Second // each poll adds a line to the chip's small debug log
 
 	shutdownTimeout = 5 * time.Second
 )
@@ -116,6 +118,9 @@ func run(args []string, stderr io.Writer, ready chan<- boundAddrs, done <-chan s
 	fset.Var(systime.NewSpan(&displayFor), "display-for", "length of one display sample (env MEDEWID_DISPLAY_FOR)")
 	reconnectMax := defaultReconnectMax
 	fset.Var(systime.NewSpan(&reconnectMax), "reconnect-max", "cap of the reconnect backoff, how late a power-on is noticed at worst (env MEDEWID_RECONNECT_MAX)")
+	wifiEvery := defaultWifiEvery
+	fset.Var(systime.NewSpan(&wifiEvery), "wifi-every", "read the signal strength from the Wifi chip's web interface (GET /mqtt) this often, at least 10s; 0 disables it (env MEDEWID_WIFI_EVERY)")
+	wifiFlag := fset.String("wifi-addr", os.Getenv("MEDEWID_WIFI_ADDR"), "the Wifi chip's web interface host:port (default: the machine's host, port 80) (env MEDEWID_WIFI_ADDR)")
 	logFlavour := fset.String("log-flavour", cli.Env("text", "MEDEWID_LOG_FLAVOUR"), "log format: text, or systemd (no timestamps, syslog priority prefixes) (env MEDEWID_LOG_FLAVOUR)")
 	insecure := fset.Bool("insecure-http", false, "serve the API without TLS")
 	exit := func(code int, format string, a ...any) int {
@@ -129,6 +134,7 @@ func run(args []string, stderr io.Writer, ready chan<- boundAddrs, done <-chan s
 		"MEDEWID_DISPLAY_EVERY": &displayEvery,
 		"MEDEWID_DISPLAY_FOR":   &displayFor,
 		"MEDEWID_RECONNECT_MAX": &reconnectMax,
+		"MEDEWID_WIFI_EVERY":    &wifiEvery,
 	} {
 		if v := os.Getenv(name); v != "" {
 			p, err := systime.ParseSpan(v)
@@ -178,6 +184,15 @@ func run(args []string, stderr io.Writer, ready chan<- boundAddrs, done <-chan s
 	}
 	if reconnectMax < minReconnectMax {
 		return exit(2, "--reconnect-max must be at least %v", minReconnectMax)
+	}
+	if wifiEvery != 0 && wifiEvery < minWifiEvery {
+		return exit(2, "--wifi-every must be 0 (off) or at least %v", minWifiEvery)
+	}
+	var wifi string // empty: not polled
+	if wifiEvery > 0 {
+		if wifi, err = wifiAddr(*machine, blAddr, *wifiFlag); err != nil {
+			return exit(2, "%v", err)
+		}
 	}
 	nTLS := 0
 	for _, s := range []string{*certFile, *keyFile, *caFile} {
@@ -304,6 +319,8 @@ func run(args []string, stderr io.Writer, ready chan<- boundAddrs, done <-chan s
 		DisplayEvery:   displayEvery,
 		DisplayFor:     displayFor,
 		BackoffMax:     reconnectMax,
+		WifiAddr:       wifi,
+		WifiEvery:      wifiEvery,
 	})
 
 	handler := daemon.NewHandler(d, promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
@@ -396,6 +413,42 @@ func bootloaderAddr(machine, flag string) (string, error) {
 		return "", fmt.Errorf("%s %w", name, err)
 	}
 	return addr, err
+}
+
+// wifiAddr returns the address of the Wifi chip's web interface: explicit,
+// or for none the machine's host with port 80. It refuses the ports of the
+// serial line: an HTTP request sent there would be typed into the
+// controller, and on the bootloader port it resets it. bootloader is the
+// apply's address; machine and bootloader have passed bootloaderAddr.
+func wifiAddr(machine, bootloader, explicit string) (string, error) {
+	addr := explicit
+	if addr == "" {
+		host, _, err := net.SplitHostPort(machine)
+		if err != nil {
+			return "", fmt.Errorf("--wifi-addr: no default from --machine: %w", err)
+		}
+		addr = net.JoinHostPort(host, "80")
+	}
+	host, service, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return "", fmt.Errorf("--wifi-addr %q: not host:port", addr)
+	}
+	port, err := net.LookupPort("tcp", service)
+	if err != nil {
+		return "", fmt.Errorf("--wifi-addr %q: %w", addr, err)
+	}
+	serial := []int{23, 2323}
+	for _, a := range []string{machine, bootloader} {
+		if _, s, err := net.SplitHostPort(a); err == nil {
+			if p, err := net.LookupPort("tcp", s); err == nil {
+				serial = append(serial, p)
+			}
+		}
+	}
+	if slices.Contains(serial, port) {
+		return "", fmt.Errorf("--wifi-addr %q: port %d belongs to the serial line, where an HTTP request would type into the controller or reset it (--wifi-every 0 turns the polling off)", addr, port)
+	}
+	return addr, nil
 }
 
 // loadTLS builds the server config: TLS 1.3 and a verified client
