@@ -18,6 +18,10 @@
 // edited one, or the old one for a rollback) to the bootloader port
 // through restore.Send, so through bootloader.Restore. The daemon's own
 // code writes no byte to that connection.
+//
+// Beside that, with Config.WifiAddr set, it reads GET /mqtt of the
+// machine's Wifi chip for the signal strength, not during a release or an
+// apply.
 package daemon
 
 import (
@@ -124,6 +128,11 @@ type tuning struct {
 	// Tests tick by hand.
 	displayTicks  func(every time.Duration) (<-chan time.Time, func())
 	displayTicked func(sampled bool)
+	// wifiTicks gives the Wifi poll's ticks and their stop; wifiPolled runs
+	// after each poll, a skipped one too. wifiTimeout bounds one request.
+	wifiTicks   func(every time.Duration) (<-chan time.Time, func())
+	wifiPolled  func()
+	wifiTimeout time.Duration
 }
 
 func defaultTuning() tuning {
@@ -158,6 +167,12 @@ func defaultTuning() tuning {
 			return t.C, t.Stop
 		},
 		displayTicked: func(bool) {},
+		wifiTicks: func(every time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(every)
+			return t.C, t.Stop
+		},
+		wifiPolled:  func() {},
+		wifiTimeout: wifiTimeout,
 	}
 }
 
@@ -191,6 +206,11 @@ type Config struct {
 	// DisplayFor (default 500 ms) between reports, not during a shot or a
 	// flush; zero disables sampling.
 	DisplayEvery, DisplayFor time.Duration
+	// WifiAddr is the web interface of the machine's Wifi chip, host:port,
+	// polled for the signal strength every WifiEvery; an empty address or a
+	// zero interval disables it. It must not be a port of the serial line.
+	WifiAddr  string
+	WifiEvery time.Duration
 	// Registry receives the Prometheus metrics; nil disables them.
 	Registry prometheus.Registerer
 	// Raw logs the raw machine traffic of every session; nil disables it.
@@ -341,6 +361,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	defer d.applyWG.Wait()
 	go d.worker(ctx)
 	defer func() { <-d.workerDone }()
+	var wifi sync.WaitGroup
+	wifi.Go(func() { d.wifiLoop(ctx) })
+	defer wifi.Wait()
 	if resume != nil {
 		d.startResume(resume)
 	}

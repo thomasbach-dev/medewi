@@ -240,6 +240,7 @@ func (d *Daemon) hold() *sessionHandle {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.applyHold = true
+	d.met.wifi.clear()
 	h := d.sess
 	if h != nil {
 		h.cancel(errApplying)
