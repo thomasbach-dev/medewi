@@ -76,7 +76,7 @@ pkgs.testers.runNixOSTest {
       serviceConfig = {
         ExecStart = "${
           self.packages.${system}.levasim
-        }/bin/levasim --addr 127.0.0.1:2300 --tripwire 127.0.0.1:2323 --fixtures ${fixtures}";
+        }/bin/levasim --addr 127.0.0.1:2300 --tripwire 127.0.0.1:2323 --wifi 127.0.0.1:8080 --fixtures ${fixtures}";
         DynamicUser = true;
       };
     };
@@ -92,6 +92,9 @@ pkgs.testers.runNixOSTest {
       tlsKey = "/etc/medewi/server.key";
       tlsClientCA = "/etc/medewi/ca.crt";
       tlsMetricsCA = "/etc/medewi/metrics-ca.crt";
+      wifiAddr = "127.0.0.1:8080";
+      # A first poll before levasim listens must not cost five minutes.
+      wifiEvery = "10s";
       openFirewall = true;
       ipAddressAllow = [ "192.168.1.0/24" ];
     };
@@ -131,6 +134,9 @@ pkgs.testers.runNixOSTest {
     assert status["connected"] and status["spec_ok"], status
     brewhost.succeed(mtls + api + "/metrics | grep '^medewi_machine_connected 1' >/dev/null")
     brewhost.fail(curl + api + "/api/status")  # no client certificate
+    # The Wifi chip's values come through the sandbox; the first poll is at start.
+    brewhost.wait_until_succeeds(
+      mtls + api + "/metrics | grep '^medewi_wifi_rssi_dbm -70' >/dev/null", timeout=timedelta(seconds=30))
 
     # The scrape-only certificate reaches /metrics and nothing else.
     scraper = curl + "--cert ${pki}/scraper.crt --key ${pki}/scraper.key "

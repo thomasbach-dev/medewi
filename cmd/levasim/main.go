@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -31,6 +33,10 @@ const (
 	// bannerInterval: the machine's idle banner comes about once a second
 	// (docs/machine-behaviour.md). It is not scaled by --speed.
 	bannerInterval = time.Second
+
+	// The values --wifi serves; made up.
+	wifiRSSI     = -70
+	wifiHeapFree = 20000
 
 	logFile       = "log.jsonl"
 	responsesFile = "responses.json"
@@ -63,6 +69,7 @@ func run(args []string, stdout, stderr io.Writer, ready chan<- string, done <-ch
 	addr := fset.String("addr", "127.0.0.1:2300", "main listen address")
 	tripwire := fset.String("tripwire", "127.0.0.1:2323", `tripwire listen address ("" disables it)`)
 	bootloader := fset.String("bootloader", "", "bootloader listen address (off by default; the first byte resets the simulated controller)")
+	wifi := fset.String("wifi", "", "listen address for the Wifi chip's web interface, GET /mqtt only (off by default)")
 	speed := fset.Float64("speed", 1.0, "stream replay speed factor")
 	fixtures := fset.String("fixtures", "", "fixture directory with "+logFile+" and/or "+responsesFile)
 	if code, done := cli.Parse("levasim", fset, args, stderr); done {
@@ -96,6 +103,18 @@ func run(args []string, stdout, stderr io.Writer, ready chan<- string, done <-ch
 	if err := s.Start(); err != nil {
 		_, _ = fmt.Fprintf(stderr, "levasim: %v\n", err)
 		return 1
+	}
+	if *wifi != "" {
+		ln, err := net.Listen("tcp", *wifi)
+		if err != nil {
+			_ = s.Stop()
+			_, _ = fmt.Fprintf(stderr, "levasim: wifi listen: %v\n", err)
+			return 1
+		}
+		srv := &http.Server{Handler: sim.WifiHandler(wifiRSSI, wifiHeapFree), ReadHeaderTimeout: 5 * time.Second}
+		go func() { _ = srv.Serve(ln) }()
+		defer func() { _ = srv.Close() }()
+		_, _ = fmt.Fprintf(stdout, "levasim: wifi on %s\n", ln.Addr())
 	}
 	trip := "off"
 	if a := s.TripwireAddr(); a != nil {

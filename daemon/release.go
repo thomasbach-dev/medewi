@@ -76,6 +76,7 @@ func (d *Daemon) Release(ctx context.Context, until time.Time) (ReleaseResult, e
 	u := until
 	d.st.ReleasedUntil = &u
 	d.met.status(d.st)
+	d.met.wifi.clear()
 	h := d.sess
 	if h != nil {
 		h.cancel(errReleased)

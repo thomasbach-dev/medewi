@@ -9,7 +9,8 @@ controller firmware. Phase 1 (complete): protocol library (`leva/`),
 machine simulator (`sim/`, `cmd/levasim`), conformance suite
 (`conformance/`), capture tooling (`cmd/levacap`). Phase 2 (implemented):
 the always-on daemon `medewid` (`daemon/`, `watch/`, `brew/`, `store/`, `rawlog/`:
-exporter, brew DB, power control, release/reclaim of the machine, the panel, raw traffic log), the client `cmd/medewictl`,
+exporter, brew DB, power control, release/reclaim of the machine, the panel, raw traffic log,
+the Wifi chip's signal strength), the client `cmd/medewictl`,
 the settings-backup reader `cmd/levabak` (`backup/`: check, show, diff; `write` makes an edited EEPROM image file),
 the log decoder `cmd/levalog` (`logview/`, `systime/`, `program/`, `shotphase/`; its `extract`
 turns a raw-log window into a fixture, its `programs` finds program runs,
@@ -152,7 +153,9 @@ local, gitignored `.envrc` — see the README's Configuration section.
   login, and its POST endpoints reset the controller, send text to it
   and change Wifi, MQTT and serial settings
   ([docs/machine-behaviour.md](docs/machine-behaviour.md)). Never POST
-  there, and fetch only the known pages and status endpoints.
+  there, and fetch only the known pages and status endpoints. medewid's
+  one request there is `GET /mqtt` (`daemon/wifi.go`); a port of the
+  serial line is refused as its address.
 - **Never commit:** vendor-authored content (the Status-Monitor XML, help
   text), real `MCu`/`MCm` dumps (license key inside), private hostnames or
   paths. `private/` and `captures/` are gitignored;

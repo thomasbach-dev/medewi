@@ -25,6 +25,52 @@ type metrics struct {
 	releasedUntil                     prometheus.Gauge
 	applyOpen                         prometheus.Gauge
 	applies                           *prometheus.CounterVec
+	wifi                              wifiGauges
+	wifiErrors                        prometheus.Counter
+}
+
+// wifiGauges are the Wifi chip's two values. They have no series unless the
+// last poll was good: a kept value would look like a signal that is there.
+type wifiGauges struct {
+	mu             sync.Mutex
+	ok             bool
+	rssi, heapFree int
+}
+
+var (
+	wifiRSSIDesc = prometheus.NewDesc("medewi_wifi_rssi_dbm",
+		"Signal strength the machine's Wifi chip reported at the last poll.", nil, nil)
+	wifiHeapDesc = prometheus.NewDesc("medewi_wifi_heap_free_bytes",
+		"Free memory of the machine's Wifi chip at the last poll.", nil, nil)
+)
+
+func (w *wifiGauges) set(rssi, heapFree int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ok, w.rssi, w.heapFree = true, rssi, heapFree
+}
+
+func (w *wifiGauges) clear() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ok = false
+}
+
+// Describe implements prometheus.Collector.
+func (w *wifiGauges) Describe(ch chan<- *prometheus.Desc) {
+	ch <- wifiRSSIDesc
+	ch <- wifiHeapDesc
+}
+
+// Collect implements prometheus.Collector.
+func (w *wifiGauges) Collect(ch chan<- prometheus.Metric) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.ok {
+		return
+	}
+	ch <- prometheus.MustNewConstMetric(wifiRSSIDesc, prometheus.GaugeValue, float64(w.rssi))
+	ch <- prometheus.MustNewConstMetric(wifiHeapDesc, prometheus.GaugeValue, float64(w.heapFree))
 }
 
 // fragmenter is the part of *leva.Conn the fragment count reads.
@@ -100,6 +146,7 @@ func newMetrics(reg prometheus.Registerer) *metrics {
 		applies: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "medewi_applies_total", Help: "Applies closed, by result.",
 		}, []string{"result"}),
+		wifiErrors: c("medewi_wifi_poll_errors_total", "Failed reads of the Wifi chip's signal strength."),
 	}
 	m.fragments = prometheus.NewCounterFunc(prometheus.CounterOpts{
 		Name: "medewi_fragments_total", Help: "Report or frame pieces cut off at a stream switch.",
@@ -112,7 +159,7 @@ func newMetrics(reg prometheus.Registerer) *metrics {
 			m.connected, m.specMismatch, m.ready, m.machineReady, m.boilerC, m.setpointC, m.heaterPercent, m.power,
 			m.shots, m.flushes, m.pumpSeconds, m.volumeLiters, m.waterDraws, m.waterL,
 			m.lines, m.decodeErrors, m.reconnects, m.fragments, m.releasedUntil,
-			m.applyOpen, m.applies,
+			m.applyOpen, m.applies, &m.wifi, m.wifiErrors,
 		} {
 			if err := reg.Register(col); err != nil {
 				slog.Error("registering metric", "err", err)

@@ -130,6 +130,9 @@ func baseArgs(t *testing.T, machine, xml string) []string {
 		"--listen", "127.0.0.1:0",
 		"--raw-dir", filepath.Join(t.TempDir(), "raw"),
 		"--health-addr", "127.0.0.1:0",
+		// Off, so that no test sends a request to port 80 of its host; a
+		// test of the polling appends its own flags.
+		"--wifi-every", "0",
 	}
 }
 
@@ -206,6 +209,7 @@ func TestRawLogEnv(t *testing.T) {
 	args := []string{
 		"--machine", machine, "--xml", xml, "--insecure-http", "--listen", "127.0.0.1:0",
 		"--health-addr", "127.0.0.1:0", "--db", filepath.Join(t.TempDir(), "m.db"),
+		"--wifi-every", "0",
 	}
 	r := start(t, args...)
 	if code := r.shutdown(); code != 0 {
@@ -348,6 +352,7 @@ func clearEnv(t *testing.T) {
 		"MEDEWID_TLS_CLIENT_CA", "MEDEWID_TLS_METRICS_CA", "MEDEWID_HEALTH_ADDR", "MEDEWID_EVENT_EXEC",
 		"MEDEWID_RAW_DIR", "MEDEWID_RAW_RETENTION", "MEDEWID_RAW_MAX_MB",
 		"MEDEWID_DISPLAY_EVERY", "MEDEWID_DISPLAY_FOR", "MEDEWID_RECONNECT_MAX", "MEDEWID_BOOTLOADER_ADDR",
+		"MEDEWID_WIFI_EVERY", "MEDEWID_WIFI_ADDR",
 	} {
 		t.Setenv(k, "")
 	}

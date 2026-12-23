@@ -3,11 +3,14 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/thomasbach-dev/medewi/sim"
 )
 
 // dashboardPath is the Grafana dashboard for medewid's metrics. The flake's
@@ -241,10 +244,14 @@ func TestPromMetrics(t *testing.T) {
 func scrapeExported(t *testing.T) (names, labels map[string]bool) {
 	t.Helper()
 	machine, xml := startSim(t)
-	r := start(t, append(baseArgs(t, machine, xml), "--insecure-http")...)
+	chip := httptest.NewServer(sim.WifiHandler(-70, 20000))
+	t.Cleanup(chip.Close)
+	r := start(t, append(baseArgs(t, machine, xml), "--insecure-http",
+		"--wifi-every", "5m", "--wifi-addr", chip.Listener.Addr().String())...)
 	waitStatus(t, "http://"+r.addr, http.DefaultClient, func(m map[string]any) bool {
 		return m["connected"] == true
 	})
+	waitMetric(t, r, "medewi_wifi_rssi_dbm ") // no series before the first poll
 	names, labels = map[string]bool{}, map[string]bool{}
 	sample := regexp.MustCompile(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})? `)
 	for _, line := range strings.Split(metricsText(t, r), "\n") {

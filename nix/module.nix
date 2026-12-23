@@ -110,6 +110,29 @@ in
       '';
     };
 
+    wifiAddr = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "192.168.178.50:80";
+      description = ''
+        The web interface `HOST:PORT` of the machine's Wifi chip, which
+        medewid reads the signal strength from (`GET /mqtt`). `null` (the
+        default) takes the host of `MEDEWID_MACHINE_ADDR` with port 80.
+        A port of the serial line (23, 2323) is refused.
+      '';
+    };
+
+    wifiEvery = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "0";
+      description = ''
+        How often medewid reads the Wifi signal strength, a
+        `systemd.time(7)` span of at least 10s; `"0"` turns it off. `null`
+        keeps medewid's default of 5min.
+      '';
+    };
+
     listen = lib.mkOption {
       type = lib.types.str;
       default = ":8443";
@@ -167,7 +190,9 @@ in
           "--tls-client-ca ${credArg "tls-client-ca"}"
         ]
         + lib.optionalString (cfg.tlsMetricsCA != null) " --tls-metrics-ca ${credArg "tls-metrics-ca"}"
-        + lib.optionalString (cfg.bootloader != null) " --bootloader ${lib.escapeShellArg cfg.bootloader}";
+        + lib.optionalString (cfg.bootloader != null) " --bootloader ${lib.escapeShellArg cfg.bootloader}"
+        + lib.optionalString (cfg.wifiAddr != null) " --wifi-addr ${lib.escapeShellArg cfg.wifiAddr}"
+        + lib.optionalString (cfg.wifiEvery != null) " --wifi-every ${lib.escapeShellArg cfg.wifiEvery}";
         EnvironmentFile = cfg.environmentFile;
         LoadCredential = [
           "${xmlName}:${cfg.xmlFile}"
