@@ -14,6 +14,29 @@ back on the machine. `medewictl settings apply` changes settings through medewid
 with the same kind of restore. The only writes to the machine are the
 power toggles and these restores.
 
+## Use at your own risk
+
+medewi is licensed under the [Apache License 2.0](LICENSE) and comes with
+no warranty (sections 7 and 8 of the license). In plain words:
+
+- **It can change your machine.** Besides reading, medewi switches the
+  machine on and off, and `levarestore` and `medewictl settings apply` write
+  a new EEPROM image through the bootloader. That resets the controller, and
+  a failed or cut transfer leaves a partly written image. Wrong settings can
+  heat, pump or run the machine in ways it was not meant to. You run
+  medewi at your own risk; the author is not liable for damage to your
+  machine, your controller or anything else, to the extent the law allows.
+- **Tested with one firmware only: leva! 3.2** on one machine. Other
+  versions (the 3.3 beta, say) and other machines are untested; the protocol,
+  the menu layout and the EEPROM image can differ. Run the conformance
+  suite and take a backup first
+  ([firmware update runbook](docs/runbooks/firmware-update.md)).
+- **Not affiliated with leva!**, its author or its module vendors. leva!,
+  its manuals and its Status Monitor are theirs; no vendor-authored content
+  is in this repository.
+
+Third-party components and their licenses: [docs/third-party.md](docs/third-party.md).
+
 ## Documentation
 
 - [Use cases](docs/use-cases.md)
