@@ -48,6 +48,10 @@ an object of MQTT settings (which may hold a user name and password).
   default 5 min, `0` off) and `--wifi-addr` (`MEDEWID_WIFI_ADDR`,
   host:port, default the machine's host with port 80). The NixOS module
   gets matching options.
+- **Guard:** with polling on, medewid refuses to start if the address
+  names port 23 or 2323, or the machine's or bootloader's address: an
+  HTTP request there would type into the controller or reset it.
+  The interval is at least 10 s.
 - **Request:** `GET /mqtt` and nothing else. No redirects followed, no
   proxy, no connection reuse, a timeout of 10 s, the body read up to a
   fixed limit. The first poll is at start.
