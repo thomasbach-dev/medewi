@@ -262,6 +262,60 @@ func TestCaptureStreamStopsOnEnter(t *testing.T) {
 	}
 }
 
+// --for stops the recording by itself: stdin may be closed from the start
+// (a script, an agent), and EOF must not end the capture early.
+func TestCaptureStreamForStopsAfterSpan(t *testing.T) {
+	old := cmdWait
+	cmdWait = 50 * time.Millisecond
+	t.Cleanup(func() { cmdWait = old })
+	s := startSim(t, sim.Config{})
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	begin := time.Now()
+	code := run([]string{"capture", "--addr", s.Addr().String(), "--out", dir, "--for", "300ms"}, strings.NewReader(""), &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit %d stderr %s", code, errb.String())
+	}
+	if d := time.Since(begin); d < 300*time.Millisecond {
+		t.Errorf("capture ended after %v, before --for 300ms", d)
+	}
+	if !strings.Contains(out.String(), "for 300ms") {
+		t.Errorf("stdout %q does not name the span", out.String())
+	}
+	m, err := fixture.LoadManifest(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(m.Notes, "stopped after 300ms") {
+		t.Errorf("manifest notes %q; want the --for stop", m.Notes)
+	}
+}
+
+// With --for an empty line still stops at once.
+func TestCaptureStreamForEnterStopsEarly(t *testing.T) {
+	old := cmdWait
+	cmdWait = 50 * time.Millisecond
+	t.Cleanup(func() { cmdWait = old })
+	s := startSim(t, sim.Config{})
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	begin := time.Now()
+	code := run([]string{"capture", "--addr", s.Addr().String(), "--out", dir, "--for", "1h"}, strings.NewReader("\n"), &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit %d stderr %s", code, errb.String())
+	}
+	if d := time.Since(begin); d > 30*time.Second {
+		t.Errorf("capture ran %v; the empty line should stop it", d)
+	}
+	m, err := fixture.LoadManifest(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(m.Notes, "stopped after") {
+		t.Errorf("manifest notes %q; an Enter stop is no --for stop", m.Notes)
+	}
+}
+
 func TestUsage(t *testing.T) {
 	var out, errb bytes.Buffer
 	if run(nil, strings.NewReader(""), &out, &errb) != 2 {
@@ -280,6 +334,9 @@ func TestCaptureUsageErrors(t *testing.T) {
 		"no --out":              {[]string{"capture", "--addr", "127.0.0.1:1"}, "--out"},
 		"commands with display": {[]string{"capture", "--commands", "--display-every", "10s", "--addr", "127.0.0.1:1", "--out", "x"}, "--commands"},
 		"display-for too long":  {[]string{"capture", "--display-every", "1s", "--display-for", "1s", "--addr", "127.0.0.1:1", "--out", "x"}, "--display-for"},
+		"commands with for":     {[]string{"capture", "--commands", "--for", "10s", "--addr", "127.0.0.1:1", "--out", "x"}, "--for"},
+		"for not a span":        {[]string{"capture", "--for", "ten", "--addr", "127.0.0.1:1", "--out", "x"}, "--for"},
+		"for negative":          {[]string{"capture", "--for", "-1s", "--addr", "127.0.0.1:1", "--out", "x"}, "--for"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out, errb bytes.Buffer

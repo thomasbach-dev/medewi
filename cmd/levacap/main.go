@@ -205,6 +205,8 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	sample := displaySample{dur: 500 * time.Millisecond}
 	fs.Var(systime.NewSpan(&sample.every), "display-every", "also sample the LCD mirror (MC@) this often; 0 = off (default); costs report samples meanwhile")
 	fs.Var(systime.NewSpan(&sample.dur), "display-for", "with --display-every: stay on the LCD mirror this long per sample")
+	var forSpan time.Duration
+	fs.Var(systime.NewSpan(&forSpan), "for", "stop recording after this span, e.g. 10s or 2min; an empty line still stops earlier, and stdin may be closed")
 	if code, done := cli.Parse("levacap", fs, args, stderr); done {
 		return code
 	}
@@ -217,6 +219,14 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if *commands && sample.every > 0 {
 		_, _ = fmt.Fprintln(stderr, "levacap: --commands records no stream; --display-every needs the stream")
+		return 2
+	}
+	if forSpan < 0 {
+		_, _ = fmt.Fprintln(stderr, "levacap: --for must be a positive span, e.g. 10s")
+		return 2
+	}
+	if *commands && forSpan > 0 {
+		_, _ = fmt.Fprintln(stderr, "levacap: --commands records no stream; --for needs the stream")
 		return 2
 	}
 	if sample.every > 0 && (sample.dur <= 0 || sample.dur >= sample.every) {
@@ -291,7 +301,10 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	xmlName := ""
-	var marks []int64
+	var (
+		marks   []int64
+		timedUp bool
+	)
 	capErr := func() error {
 		if *commands {
 			return captureCommands(ctx, c, &xmlName)
@@ -301,7 +314,7 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return err
 		}
 		xmlName = name
-		marks, err = captureStream(ctx, c, sample, start, stdin, stdout)
+		marks, timedUp, err = captureStream(ctx, c, sample, forSpan, start, stdin, stdout)
 		return err
 	}()
 
@@ -311,6 +324,9 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if sample.every > 0 {
 		notes = append(notes, fmt.Sprintf("display sampled %v every %v", sample.dur, sample.every))
+	}
+	if timedUp {
+		notes = append(notes, fmt.Sprintf("stopped after %v (--for)", forSpan))
 	}
 	if len(marks) > 0 {
 		ms := make([]string, len(marks))
@@ -489,12 +505,14 @@ func ignoreCanceled(ctx context.Context, err error) error {
 }
 
 // captureStream records the report stream (for "display" interleaved with
-// LCD mirror samples) until an empty line or EOF on stdin. A line "m"
-// records a mark: milliseconds since start, e.g. when the READY beeps sound.
-func captureStream(ctx context.Context, c *leva.Conn, sample displaySample, start time.Time, stdin io.Reader, stdout io.Writer) ([]int64, error) {
+// LCD mirror samples) until an empty line on stdin, or EOF without forSpan.
+// A forSpan > 0 also stops it after that span (timedUp); EOF then only ends
+// reading, so a closed stdin records the whole span. A line "m" records a
+// mark: milliseconds since start, e.g. when the READY beeps sound.
+func captureStream(ctx context.Context, c *leva.Conn, sample displaySample, forSpan time.Duration, start time.Time, stdin io.Reader, stdout io.Writer) (_ []int64, timedUp bool, err error) {
 	reports, err := c.StartReports(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("start reports: %w", err)
+		return nil, false, fmt.Errorf("start reports: %w", err)
 	}
 	// Raw traffic is recorded by the tap; just drain the channel. The read
 	// loop closes it when the connection dies.
@@ -535,21 +553,26 @@ func captureStream(ctx context.Context, c *leva.Conn, sample displaySample, star
 			<-sampled
 			return errors.Join(sampleErr, stopReports())
 		}
-		_, _ = fmt.Fprintf(stdout, "recording reports, display every %v: type m + Enter to mark a moment, Enter to stop\n", sample.every)
-	} else {
-		_, _ = fmt.Fprintln(stdout, "recording reports: type m + Enter to mark a moment, Enter to stop")
 	}
+	what := "recording reports"
+	if sample.every > 0 {
+		what += fmt.Sprintf(", display every %v", sample.every)
+	}
+	if forSpan > 0 {
+		what += fmt.Sprintf(" for %v", forSpan)
+	}
+	_, _ = fmt.Fprintln(stdout, what+": type m + Enter to mark a moment, Enter to stop")
 	var (
 		mu    sync.Mutex
 		marks []int64
 	)
 	enter := make(chan struct{})
 	go func() {
-		defer close(enter)
 		sc := bufio.NewScanner(stdin)
 		for sc.Scan() {
 			switch strings.TrimSpace(sc.Text()) {
 			case "":
+				close(enter)
 				return
 			case "m":
 			default:
@@ -563,18 +586,30 @@ func captureStream(ctx context.Context, c *leva.Conn, sample displaySample, star
 			mu.Unlock()
 			_, _ = fmt.Fprintf(stdout, "mark %d at %s\n", n, (time.Duration(ms) * time.Millisecond).Round(time.Second))
 		}
+		if forSpan == 0 { // EOF stops only a capture without --for
+			close(enter)
+		}
 	}()
+	var timeUp <-chan time.Time
+	if forSpan > 0 {
+		t := time.NewTimer(forSpan)
+		defer t.Stop()
+		timeUp = t.C
+	}
 	// Without the last two cases a dead connection keeps "recording" until
 	// the operator presses Enter.
 	select {
 	case <-enter:
+	case <-timeUp:
+		timedUp = true
 	case <-ctx.Done():
 	case <-lost:
 	case <-sampled:
 	}
+	err = stop()
 	mu.Lock()
 	defer mu.Unlock()
-	return marks, stop()
+	return append([]int64(nil), marks...), timedUp, err
 }
 
 // writeOutput writes both files under temp names and renames them into place
