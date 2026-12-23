@@ -272,22 +272,52 @@ func TestCaptureStreamForStopsAfterSpan(t *testing.T) {
 	dir := t.TempDir()
 	var out, errb bytes.Buffer
 	begin := time.Now()
-	code := run([]string{"capture", "--addr", s.Addr().String(), "--out", dir, "--for", "300ms"}, strings.NewReader(""), &out, &errb)
+	code := run([]string{"capture", "--addr", s.Addr().String(), "--out", dir, "--for", "1500ms"}, strings.NewReader(""), &out, &errb)
 	if code != 0 {
 		t.Fatalf("exit %d stderr %s", code, errb.String())
 	}
-	if d := time.Since(begin); d < 300*time.Millisecond {
-		t.Errorf("capture ended after %v, before --for 300ms", d)
+	if d := time.Since(begin); d < 1500*time.Millisecond {
+		t.Errorf("capture ended after %v, before --for 1500ms", d)
 	}
-	if !strings.Contains(out.String(), "for 300ms") {
+	// Spans are printed in the systemd form, as they are given.
+	if !strings.Contains(out.String(), "for 1s 500ms:") {
 		t.Errorf("stdout %q does not name the span", out.String())
 	}
 	m, err := fixture.LoadManifest(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(m.Notes, "stopped after 300ms") {
+	if !strings.Contains(m.Notes, "stopped after 1s 500ms (--for)") {
 		t.Errorf("manifest notes %q; want the --for stop", m.Notes)
+	}
+}
+
+// Without --for, EOF on stdin stops the capture, as an empty line does.
+func TestCaptureStreamStopsOnEOF(t *testing.T) {
+	old := cmdWait
+	cmdWait = 50 * time.Millisecond
+	t.Cleanup(func() { cmdWait = old })
+	s := startSim(t, sim.Config{})
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"capture", "--addr", s.Addr().String(), "--out", dir}, strings.NewReader(""), &out, &errb)
+	}()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit %d stderr %s", code, errb.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("capture still recording after EOF on stdin")
+	}
+	m, err := fixture.LoadManifest(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(m.Notes, "stopped after") {
+		t.Errorf("manifest notes %q; an EOF stop is no --for stop", m.Notes)
 	}
 }
 
@@ -336,7 +366,7 @@ func TestCaptureUsageErrors(t *testing.T) {
 		"display-for too long":  {[]string{"capture", "--display-every", "1s", "--display-for", "1s", "--addr", "127.0.0.1:1", "--out", "x"}, "--display-for"},
 		"commands with for":     {[]string{"capture", "--commands", "--for", "10s", "--addr", "127.0.0.1:1", "--out", "x"}, "--for"},
 		"for not a span":        {[]string{"capture", "--for", "ten", "--addr", "127.0.0.1:1", "--out", "x"}, "--for"},
-		"for negative":          {[]string{"capture", "--for", "-1s", "--addr", "127.0.0.1:1", "--out", "x"}, "--for"},
+		"for negative":          {[]string{"capture", "--for", "-1s", "--addr", "127.0.0.1:1", "--out", "x"}, "--for"}, // ParseSpan refuses it
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out, errb bytes.Buffer

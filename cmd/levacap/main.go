@@ -206,7 +206,7 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.Var(systime.NewSpan(&sample.every), "display-every", "also sample the LCD mirror (MC@) this often; 0 = off (default); costs report samples meanwhile")
 	fs.Var(systime.NewSpan(&sample.dur), "display-for", "with --display-every: stay on the LCD mirror this long per sample")
 	var forSpan time.Duration
-	fs.Var(systime.NewSpan(&forSpan), "for", "stop recording after this span, e.g. 10s or 2min; an empty line still stops earlier, and stdin may be closed")
+	fs.Var(systime.NewSpan(&forSpan), "for", "stop recording after this span, e.g. 10s or 2min; 0 = off (default); an empty line still stops earlier, and stdin may be closed")
 	if code, done := cli.Parse("levacap", fs, args, stderr); done {
 		return code
 	}
@@ -219,10 +219,6 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if *commands && sample.every > 0 {
 		_, _ = fmt.Fprintln(stderr, "levacap: --commands records no stream; --display-every needs the stream")
-		return 2
-	}
-	if forSpan < 0 {
-		_, _ = fmt.Fprintln(stderr, "levacap: --for must be a positive span, e.g. 10s")
 		return 2
 	}
 	if *commands && forSpan > 0 {
@@ -323,10 +319,10 @@ func runCapture(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		notes = append(notes, *userNotes)
 	}
 	if sample.every > 0 {
-		notes = append(notes, fmt.Sprintf("display sampled %v every %v", sample.dur, sample.every))
+		notes = append(notes, fmt.Sprintf("display sampled %s every %s", systime.FormatSpan(sample.dur), systime.FormatSpan(sample.every)))
 	}
 	if timedUp {
-		notes = append(notes, fmt.Sprintf("stopped after %v (--for)", forSpan))
+		notes = append(notes, fmt.Sprintf("stopped after %s (--for)", systime.FormatSpan(forSpan)))
 	}
 	if len(marks) > 0 {
 		ms := make([]string, len(marks))
@@ -556,10 +552,10 @@ func captureStream(ctx context.Context, c *leva.Conn, sample displaySample, forS
 	}
 	what := "recording reports"
 	if sample.every > 0 {
-		what += fmt.Sprintf(", display every %v", sample.every)
+		what += ", display every " + systime.FormatSpan(sample.every)
 	}
 	if forSpan > 0 {
-		what += fmt.Sprintf(" for %v", forSpan)
+		what += " for " + systime.FormatSpan(forSpan)
 	}
 	_, _ = fmt.Fprintln(stdout, what+": type m + Enter to mark a moment, Enter to stop")
 	var (

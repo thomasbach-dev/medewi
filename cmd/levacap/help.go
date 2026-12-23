@@ -49,9 +49,10 @@ log.jsonl and manifest.json (a fixture levalog and levasim read), until
 an empty line on stdin, or EOF; "m" + Enter marks a moment. --for SPAN
 stops it after SPAN, and the manifest notes say so: an empty line still
 stops earlier, and EOF does not stop it, so stdin may be closed.
-Both stops end alike: exit 0, log.jsonl and manifest.json. --display-every
-also samples the LCD mirror (MC@) this often, which costs report
-samples meanwhile. --commands sends each whitelist command once
+An Enter, an EOF or a --for stop ends alike: exit 0, log.jsonl and
+manifest.json; a lost connection writes log.partial.jsonl (exit 1).
+--display-every also samples the LCD mirror (MC@) this often, which
+costs report samples meanwhile. --commands sends each whitelist command once
 (MCh MC? MCu MCm MCb MCf) instead: the output holds the license key, so
 it goes to private storage only (private/, never the repo). An existing
 log.jsonl or manifest.json in DIR is not overwritten without --force.`,
